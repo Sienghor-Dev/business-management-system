@@ -20,20 +20,20 @@ No finding was judged invalid. Every finding was first reproduced (the auditor's
 | F-02 | P1 | Cash refund of an unpaid credit sale | ✅ Resolved |
 | F-03 | P1 | Period lock bypassed before the earliest period | ✅ Resolved |
 | F-04 | P1 | Ledger misses activity during a Finance lapse | ✅ Resolved |
-| F-05 | P1 | NSSF health care / occupational risk not capped | ✅ Resolved (legal values per secondary sources) |
-| F-06 | P1 | Hyperdrive caching serves stale auth reads | 🟡 Mitigated — staging check needs Cloudflare account |
+| F-05 | P1 | NSSF health care / occupational risk not capped | ✅ Resolved · Phase 8: sourced thresholds, verification status — 🟡 pending adviser verification |
+| F-06 | P1 | Hyperdrive caching serves stale auth reads | 🟡 Mitigated · Phase 8: full deploy gate + behavioural staging check written; **not yet run against Cloudflare** |
 | F-07 | P2 | Successive partial refunds lose a minor unit | ✅ Resolved |
 | F-08 | P2 | Void after customer payments strands them | ✅ Resolved |
 | F-09 | P2 | Concurrent checkout retries get 409; POS reports false failure | ✅ Resolved |
 | F-10 | P2 | AR/AP aging uses current balances, operational documents only | ✅ Resolved |
-| F-11 | P2 | NSSF pension history not versioned | ✅ Resolved (2027 rate change not seeded) |
+| F-11 | P2 | NSSF pension history not versioned | ✅ Resolved · Phase 8: 4% + 4% from Oct 2027 seeded — 🟡 pending adviser verification |
 | F-12 | P2 | Expense self-approval | ✅ Resolved |
-| F-13 | P2 | Tax report insufficient for a VAT return | 🟡 Partially resolved — prepayment of tax on income needs a decision |
+| F-13 | P2 | Tax report insufficient for a VAT return | ✅ Resolved in code (Phase 8 PToI) — 🟡 pending adviser verification |
 | F-14 | P3 | Journal party not validated | ✅ Resolved |
 | F-15 | P3 | `requires()` mixes entitlement and permission | ✅ Resolved |
-| F-16 | P3 | Module coupling and cycles | 🟡 Partially resolved — Finance cycle removed; platform-core cycle documented and guarded |
+| F-16 | P3 | Module coupling and cycles | ✅ Resolved (Phase 8: onboarding orchestrator + ports; no cycles allowed) |
 | F-17 | P3 | Base currency / timezone guards incomplete | ✅ Resolved |
-| F-18 | P3 (P1 at go-live) | Operational readiness gaps | ⛔ Blocker — needs owner's accounts; placeholder deploy guard added |
+| F-18 | P3 (P1 at go-live) | Operational readiness gaps | ⛔ Blocker · Phase 8: Sentry, Workers Issues, staging env + pipeline implemented; **staging not executed** (needs accounts) |
 
 Test commands used for every "Test execution result" below:
 
@@ -267,3 +267,58 @@ The auditor's reproductions in `apps/api/audit/` were kept unchanged in behaviou
 2. **F-16:** Approve a follow-up refactor of registration orchestration to break the platform-core cycle.
 3. **F-05 / F-11:** Have a Cambodian adviser confirm the NSSF bands and supply the Oct 2027 pension rate.
 4. **F-06 / F-18:** Provide the Cloudflare/Neon accounts so Hyperdrive caching, rate limiting, cron, backups and the restore drill can be verified on staging, and choose an error-monitoring provider.
+
+---
+
+## Phase 8 — owner decisions implemented (2026-11-30)
+
+Baseline: commit `c938224`, tag `phase-7-baseline` (all suites green, re-verified before any change). Work on branch `phase-8`. Full report: [`../reports/phase-8-implementation-report.md`](../reports/phase-8-implementation-report.md); test evidence: [`../reports/regression-test-report.md`](../reports/regression-test-report.md).
+
+### F-13 — Monthly prepayment of tax on income (decision 1)
+
+* **Status:** Resolved in code; **pending Cambodian tax-adviser verification** (no compliance claim).
+* **Files:** `packages/database/src/schema/tax.ts`, `migrations/0006_income_tax_prepayment_and_nssf_versions.sql`, `apps/api/src/modules/tax/domain/income-tax.ts` (+ test), `tax/infrastructure/income-tax-repository.ts`, `tax/application/income-tax-service.ts`, `tax/presentation/routes.ts`, `tax/infrastructure/tax-provisioning.ts`, `finance/domain/chart-of-accounts.ts`, `packages/contracts/src/schemas/finance.ts`.
+* **Implemented:** effective-dated rules (prepayment 1%, basis turnover incl. taxes except VAT, due the 20th; annual minimum tax as a separate kind), opt-in per business with a start month, taxpayer class and regime applicability, QIP flag, QIP holidays and statutory exemptions by date (exempt days excluded from the base), calculate → record (Dr 1440 / Cr 2251) → pay (Dr 2251 / Cr cash), annual settlement (max(tax on income, minimum tax), FIFO credits, expiry if a limit is configured, carry-forward lots, Dr 7900 / Cr 1440 / Cr 2250) and a credit/ledger reconciliation. No rate appears in business logic.
+* **Tests:** `src/modules/tax/domain/income-tax.test.ts` (19) and `test/income-tax-prepayment.test.ts` (16): normal business, VAT-inclusive sales, discounts and refunds, non-VAT taxes, rule versions, tax-exempt QIP, holiday ending and starting mid-month, exemption over recorded month refused, monthly calculation/record/pay journals, annual reconciliation over two years, unused and expired credits, minimum tax binding and exempt, not auto-enabled, tenant/permission checks.
+
+### F-16 — Registration/subscription import cycle (decision 2)
+
+* **Status:** Resolved.
+* **Files:** `modules/onboarding/application/{ports,business-onboarding}.ts` (new), `identity/application/ports.ts` (new), `identity/presentation/routes.ts` (`createIdentityRoutes`), `tenancy/application/organization-provisioning.ts` (new), `tenancy/application/organization-service.ts`, `subscriptions/application/{ports,subscription-service}.ts`, `access-control/application/member-service.ts`, `modules/integrations.ts`, `app.ts`, `test/architecture.test.ts`.
+* **Fix:** onboarding orchestrator owns the single transaction and talks to tenancy, access control and subscriptions only through ports bound in the composition root; identity depends on its own port; subscriptions reaches access control through an entitlement-change port. No lazy imports, no global service locator beyond the existing composition-root registration pattern.
+* **Tests:** `test/onboarding.test.ts` (7: order and atomicity with fake ports, rollback on failure, owner-role guard, API contract unchanged, rollback with no default plan leaves no rows, second business isolated, wiring complete). `test/architecture.test.ts` (8): no module cycles, no runtime file cycles, no dynamic imports, platform-core boundaries — shown to fail on the Phase 7 source and on a planted cycle. All registration, onboarding, role and subscription tests pass.
+
+### F-05 / F-11 — NSSF configuration (decision 3)
+
+* **Status:** Resolved in code; **pending adviser verification** of thresholds, calculation method and wage table.
+* **Files:** `tax-provisioning.ts` (`nssfSchemes`, `NSSF_SOURCES`, `NSSF_PENSION_PHASE_2`), schema/migration 0006 (`calculation_method`, `verification_status`, `source_references`, `verified_by/at`, `verification_note`, `created_by`), `tax/application/tax-service.ts` (`addContributionVersion`, `setContributionVerification`), `tax/presentation/routes.ts`.
+* **Implemented:** pension 2% + 2% to Sep 2027 and 4% + 4% from Oct 2027; band 600,000–1,500,000 from Nov 2026 with Prakas 234/26 and Notification 3135/26 cited; history untouched (data migration only closes the open version's end date). Forward-only admin versions and audited verification.
+* **Tests:** `test/payroll-nssf.test.ts` (9): seeded versions/sources/no overlap, Sep vs Oct 2027 employer and employee pension, historical payroll unchanged after a new version, admin version + audit, verification + audit + permission, 0006 data migration on a Phase 7-seeded business (idempotent).
+* **Open:** Prakas 449 defined OR/HC on an assumed-wage table; whether 234/26 keeps one is unverified → production blocker.
+
+### F-06 — Hyperdrive (decision 4)
+
+* **Status:** Mitigated; **not executed against Cloudflare** (no account in this environment).
+* **Files:** `apps/api/scripts/verify-deployment.ts` (new), `scripts/staging-verification.ts` (new), `wrangler.jsonc` (staging env), `.github/workflows/{ci,staging}.yml`, `test/deployment-config.test.ts`.
+* **Implemented:** pre-migration Cloudflare check and post-migration full gate: live Hyperdrive config must have caching disabled and point at the migrated database; bindings, secrets, staging/production isolation, connectivity, migrations. Post-deploy: a deactivated member must be refused on the next request; stock/sales visible to the next read. One cache-disabled connection only.
+* **Tests:** `deployment-config.test.ts` (12). The gate was run against the local database (detected the two pending migrations, then passed after migrating) and fails closed on the placeholder configuration.
+
+### F-18 — Monitoring and staging (decisions 5 and 7)
+
+* **Status:** Implemented; **staging deployment not executed** — requires Cloudflare, Neon and Sentry credentials. See [`../reports/staging-deployment-report.md`](../reports/staging-deployment-report.md).
+* **Files:** `packages/shared/src/monitoring.ts` (+ test), `apps/api/src/shared/monitoring.ts`, `src/index.ts` (`withSentry`), `src/shared/errors.ts`, `src/app.ts` (`/health`), `src/modules/scheduled.ts`, platform test-error endpoint, `apps/web/src/app/monitoring.ts` (+ test), `main.ts`, `session.ts`, `vite.config.ts` (hidden source maps + upload), `wrangler.jsonc` (Issues, query-string redaction, version metadata).
+* **Tests:** `packages/shared/src/monitoring.test.ts` (5), `apps/api/test/monitoring.test.ts` (6), `apps/web/src/app/monitoring.test.ts` (4). The staging verification script was rehearsed against the local Workers runtime: 11/12 PASS, Sentry check NOT RUN (no credentials) — this is **not** a staging result.
+
+### Decision 6 — approval workflows and aging
+
+* **Files:** schema/migration `0007_approval_policies.sql`, `expenses/application/expense-service.ts`, `expenses/infrastructure/expense-repository.ts`, finance settings contract/service, `finance/infrastructure/financial-report-queries.ts`, `finance/presentation/closing-routes.ts`.
+* **Implemented:** `selfApprovalPolicy` (sole-owner self-approval kept), `expenseSecondApprovalThreshold` (two different approvers; waived and recorded for a sole approver), `expenses.self_approved` + `first_approved_by/at` (backfilled), aging `allocation=fifo|explicit`.
+* **Tests:** `test/expense-approval.test.ts` (+3), `test/aging.test.ts` (+2: explicit vs FIFO for AR and AP, as-of date, totals = control accounts).
+
+### Additional defects found during Phase 8
+
+| # | Defect | Fix |
+|---|---|---|
+| E | Adding Sentry brought `@opentelemetry/api`, an optional peer of drizzle-orm, so pnpm created a second drizzle-orm instance and types diverged (`count()` typed as `{}`) | `@opentelemetry/api` added to `@bms/database` so every package resolves one drizzle-orm |
+| F | `OrganizationService` was the only place that knew how to build a business; registration and "add a business" shared it through a cross-module import | Replaced by the onboarding orchestrator (F-16) |
+

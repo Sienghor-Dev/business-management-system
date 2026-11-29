@@ -7,6 +7,7 @@ import { created, ok } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
 import { SubscriptionService } from '../../subscriptions/application/subscription-service';
 import { PlatformService } from '../application/platform-service';
+import { MonitoringTestError } from '../../../shared/monitoring';
 
 const svc = (c: { get: (k: 'db') => AppEnv['Variables']['db'] } & { get: (k: 'user') => AppEnv['Variables']['user'] }) =>
   new PlatformService(c.get('db'), c.get('user')!.id);
@@ -15,6 +16,17 @@ const superAdmin = requirePlatformAdmin(['super_admin']);
 
 export const platformRoutes = new Hono<AppEnv>()
   .use('*', requirePlatformAdmin())
+  /**
+   * Controlled exception for verifying error monitoring (Phase 8). Super admins only. The body is
+   * echoed into the error's context on purpose so the deployment check can prove sensitive fields
+   * (password, token, salary, …) arrive redacted in Sentry.
+   */
+  .post('/monitoring/test-error', superAdmin, validate('json', z.object({ verificationId: z.string().min(8).max(64).regex(/^[A-Za-z0-9-]+$/) }).passthrough()), async (c) => {
+    const body = c.req.valid('json');
+    const err = new MonitoringTestError(body.verificationId);
+    (err as Error & { context?: unknown }).context = body;
+    throw err;
+  })
   .get('/organizations', validate('query', z.object({ search: z.string().max(100).optional() })), async (c) => ok(c, await svc(c).listOrganizations(c.req.valid('query').search)))
   .get('/organizations/:id', validate('param', orgParam), async (c) => ok(c, await svc(c).getOrganization(c.req.valid('param').id)))
   .post('/organizations/:id/status', superAdmin, validate('param', orgParam), validate('json', z.object({ status: z.enum(['active', 'suspended']), reason: requiredText(300) })), async (c) => {

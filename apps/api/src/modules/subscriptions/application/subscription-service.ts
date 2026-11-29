@@ -5,7 +5,7 @@ import type { SubscriptionStatus } from '../domain/entitlements';
 import { nextStatus } from '../domain/entitlements';
 import { SubscriptionRepository } from '../infrastructure/subscription-repository';
 import { loadEntitlements } from './entitlement-service';
-import { installModuleRoleTemplates } from '../../access-control/infrastructure/role-provisioning';
+import { getEntitlementChangeHandler } from './ports';
 import { logger } from '../../../shared/logger';
 
 export interface Actor {
@@ -24,24 +24,27 @@ const TRANSITIONS: Record<SubscriptionStatus, SubscriptionStatus[]> = {
   expired: [],
 };
 
+/**
+ * Give a newly registered business the default (free) plan, inside the onboarding transaction
+ * (implements onboarding's `PlanProvisioning` port).
+ */
+export async function activateDefaultPlan(tx: DbExecutor, organizationId: string, actor: Actor) {
+  const repo = new SubscriptionRepository(tx);
+  const plan = await repo.findDefaultPlan();
+  if (!plan) throw new BusinessRuleError('No default plan is configured. A platform administrator must configure one.');
+  const sub = await repo.insertSubscription({
+    organizationId,
+    planId: plan.id,
+    status: 'free',
+    currentPeriodStart: new Date(),
+    createdBy: actor.userId,
+  });
+  await repo.recordEvent({ subscriptionId: sub.id, organizationId, eventType: 'created', toStatus: 'free', actorUserId: actor.userId });
+  return sub;
+}
+
 export class SubscriptionService {
   constructor(private readonly db: Database) {}
-
-  /** Give a newly registered business the default (free) plan. */
-  async assignDefaultPlan(tx: DbExecutor, organizationId: string, actor: Actor) {
-    const repo = new SubscriptionRepository(tx);
-    const plan = await repo.findDefaultPlan();
-    if (!plan) throw new BusinessRuleError('No default plan is configured. A platform administrator must configure one.');
-    const sub = await repo.insertSubscription({
-      organizationId,
-      planId: plan.id,
-      status: 'free',
-      currentPeriodStart: new Date(),
-      createdBy: actor.userId,
-    });
-    await repo.recordEvent({ subscriptionId: sub.id, organizationId, eventType: 'created', toStatus: 'free', actorUserId: actor.userId });
-    return sub;
-  }
 
   /** Activate (or start a trial of) a plan for an organization — manual billing provider. */
   async assignPlan(
@@ -129,6 +132,6 @@ export class SubscriptionService {
 
   private async afterEntitlementChange(tx: DbExecutor, organizationId: string) {
     const entitlements = await loadEntitlements(tx, organizationId);
-    await installModuleRoleTemplates(tx, organizationId, entitlements);
+    await getEntitlementChangeHandler()(tx, organizationId, entitlements);
   }
 }

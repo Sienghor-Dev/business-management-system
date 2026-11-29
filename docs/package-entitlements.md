@@ -58,6 +58,12 @@ pending ─▶ trial ─▶ active ─▶ past_due ─▶ grace_period ─▶ ex
 
 Prices in the seed (USD 29/month Finance, USD 15/month Multi-warehouse, USD 12/month Payroll) are placeholders for platform admins to change.
 
+## Activation at registration and on plan changes (Phase 8)
+
+* Every new business gets the default (free) plan inside the registration transaction, through the onboarding orchestrator's `PlanProvisioning` port (`subscriptions/application/subscription-service.ts → activateDefaultPlan`). If no default plan is configured, registration of the business fails and nothing is left behind.
+* When a plan is assigned, trialled, renewed or changes status, subscriptions recomputes the entitlement snapshot in the same transaction and calls the `EntitlementChangeHandler` port; the composition root wires it to access control's `installModuleRoleTemplates` (e.g. the Accountant role appears when Finance becomes available). Subscriptions does not import access control.
+* Activation and expiry take effect on the very next request (entitlements are read per request, never cached — Hyperdrive caching is disabled); `scripts/staging-verification.ts` checks this on a deployed environment.
+
 ## Billing provider
 
 `subscriptions.provider = 'manual'` today: businesses start trials themselves or send activation requests; platform admins activate after payment. A provider integration will implement webhooks that call the same `SubscriptionService` transitions — no provider is assumed until requirements are confirmed.

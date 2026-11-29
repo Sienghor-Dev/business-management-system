@@ -1,47 +1,19 @@
-import type { tables, Database, DbExecutor } from '@bms/database';
+import type { tables, DbExecutor } from '@bms/database';
 import { BusinessRuleError, NotFoundError } from '@bms/shared';
 import type { ThemeSettings } from '@bms/contracts';
 import { audit, diff } from '../../../shared/audit';
-import type { RequestMeta, ServiceScope } from '../../../shared/context';
+import type { ServiceScope } from '../../../shared/context';
 import { can } from '../../../shared/context';
-import { installBaseRoles } from '../../access-control/infrastructure/role-provisioning';
-import { SubscriptionService } from '../../subscriptions/application/subscription-service';
-import { assertWithinLimit, slugify } from '../domain/limits';
-import { OrganizationProvisioningRepository, OrganizationRepository } from '../infrastructure/organization-repository';
-
-const DEFAULT_UNITS = [
-  { code: 'pcs', name: 'Piece', allowFraction: false },
-  { code: 'box', name: 'Box', allowFraction: false },
-  { code: 'pack', name: 'Pack', allowFraction: false },
-  { code: 'kg', name: 'Kilogram', allowFraction: true },
-  { code: 'l', name: 'Litre', allowFraction: true },
-];
+import { assertWithinLimit } from '../domain/limits';
+import { OrganizationRepository } from '../infrastructure/organization-repository';
 
 export const DEFAULT_THEME: ThemeSettings = { primary: '#4f46e5', accent: '#0ea5e9', neutral: 'slate', radius: 'default', density: 'comfortable' };
 
-/** Create a business with its owner, default roles, location, units and the free plan — atomically. */
-export async function createOrganization(db: Database, owner: { id: string }, input: { name: string }, meta: RequestMeta) {
-  return db.transaction(async (tx) => {
-    const repo = new OrganizationProvisioningRepository(tx);
-    const org = await repo.insertOrganization({ name: input.name, slug: slugify(input.name), createdBy: owner.id }, DEFAULT_THEME);
-    const location = await repo.insertLocation({ organizationId: org.id, name: 'Main Store', code: 'MAIN', isDefault: true });
-    const roleIds = await installBaseRoles(tx, org.id);
-    const member = await repo.insertOwner(org.id, owner.id, roleIds.get('owner')!);
-    await repo.insertUnits(org.id, DEFAULT_UNITS);
-    await new SubscriptionService(db).assignDefaultPlan(tx, org.id, { userId: owner.id });
-    await repo.insertAuditLog({
-      organizationId: org.id,
-      actorUserId: owner.id,
-      action: 'organization.created',
-      entityType: 'organization',
-      entityId: org.id,
-      summary: `Business "${input.name}" registered`,
-      requestId: meta.requestId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-    });
-    return { organization: org, location, memberId: member.id };
-  });
+/** The business and its settings (theme defaulted) for a signed-in member's UI context. */
+export async function organizationContext(db: DbExecutor, organizationId: string) {
+  const repo = new OrganizationRepository(db, organizationId);
+  const [organization, settings] = await Promise.all([repo.organization(), repo.settings()]);
+  return { organization, settings, theme: settings?.theme ?? DEFAULT_THEME };
 }
 
 export class OrganizationService {

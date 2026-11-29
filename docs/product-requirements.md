@@ -21,7 +21,9 @@ A modular, subscription-based business management platform for small and medium 
 
 **Finance & Accounting (paid):** suppliers; purchases with landed costs, partial receipts, returns and payments; moving-average costing and inventory valuation; expenses with approval, partial payments, recurring templates and attachments; cash & bank accounts, transfers, reconciliation; chart of accounts, journals, ledger, trial balance; automatic posting engine; opening balances; daily cash closing; period closing/reopening; financial statements and operational financial reports; customers and receivables.
 
-**Tax (bundled with Finance):** business tax profile; versioned VAT codes and rates; withholding rules; tax summaries. **Payroll (bundled, separately entitled):** employee payroll profiles, effective-dated compensation, components, advances/loans, Cambodian salary tax, NSSF, approval workflow, payslips, payment and accounting.
+**Tax (bundled with Finance):** business tax profile (class, regime, QIP); versioned VAT codes and rates; withholding rules; tax summaries and VAT return bases; monthly prepayment of tax on income (opt-in, configurable, with exemptions and tax holidays) and the annual tax-on-income settlement with carried-forward credits and minimum-tax interaction (Phase 8 — pending adviser verification). **Payroll (bundled, separately entitled):** employee payroll profiles, effective-dated compensation, components, advances/loans, Cambodian salary tax, NSSF, approval workflow, payslips, payment and accounting.
+
+**Approvals (Finance):** configurable self-approval policy and second-approval threshold for expenses; AR/AP aging with FIFO (default) or explicit allocation.
 
 **Platform:** plan/module/price/limit management, subscription lifecycle and history, trials, overrides, activation requests, tenant suspension.
 

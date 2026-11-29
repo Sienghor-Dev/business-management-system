@@ -43,6 +43,20 @@
       "when": 1795967223018,
       "tag": "0005_expense_self_approval_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795968806679,
+      "tag": "0006_income_tax_prepayment_and_nssf_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795981879987,
+      "tag": "0007_approval_policies",
+      "breakpoints": true
     }
   ]
 }

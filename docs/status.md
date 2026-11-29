@@ -55,7 +55,22 @@ Found and fixed during this work: PATCH requests silently reset omitted fields t
 ## Independent audit (2026-11-29) and fixes
 An independent audit (`docs/audits/audit-report-phase-7.md`) found 18 issues (6 P1). All were verified and fixed in priority order with regression tests; see `docs/audits/fix-tracking-phase-7.md`. Highlights: balanced partial VAT refunds and exact refund remainders; refunds of credit sales settle the receivable first; closed periods and the books start can no longer be bypassed (also enforced by a trigger); the ledger keeps recording during a Finance lapse; NSSF bands are versioned and apply to all three schemes; Hyperdrive must run with caching disabled (deploy gate); idempotent checkout under concurrent retries; ledger-based AR/AP aging; expense self-approval policy; VAT return bases. Open: F-06 staging check and F-18 need your accounts; F-13 prepayment of tax on income and the F-16 platform-core cycle need a decision.
 
+## Phase 8 — Final audit resolution & staging readiness ✅ (code) · ⏳ (staging, adviser review)
+Baseline committed and tagged (`phase-7-baseline`); work on branch `phase-8`. Implemented: monthly prepayment of tax on income with exemptions, QIP holidays, annual settlement, credit carry-forward and minimum-tax interaction (F-13); registration through an onboarding orchestrator with ports — no module or runtime import cycles remain (F-16); NSSF thresholds with sources, pension 4% + 4% from Oct 2027, verification status and audited change history (F-05/F-11); full deploy gate against Cloudflare/Neon (F-06); Sentry on Worker and Vue plus Workers Issues, with redaction (F-18); configurable self-approval and second approval; explicit AR/AP aging allocation; separate staging environment, workflow and 12-check verifier.
+
+| Suite | Result |
+|---|---|
+| API (incl. real-PostgreSQL concurrency) | ✅ 252 / 252 (was 183) |
+| Packages + web | ✅ 41 / 41 (was 32) |
+| Audit reproductions | ✅ 12 / 12 |
+| E2E | ✅ 4 / 4 |
+| Lint / typecheck / build | ✅ 0 errors / 7 of 7 / OK (1.35 MB gzip) |
+| Staging | ⏸ **not executed** — needs accounts |
+
+Reports: `docs/reports/` (implementation, regression, staging, production blockers). **Not production-ready** — see `docs/reports/production-blockers.md`.
+
 ## What needs your accounts (not doable from code)
+* Staging first (Phase 8): Neon staging branch, staging Hyperdrive (`--caching-disabled`), R2 `bms-files-staging`, Sentry projects, GitHub `staging` environment — then run the **Staging** workflow (`docs/deployment-guide.md` → *Staging*).
 * Create the Neon project and Hyperdrive config; put the Hyperdrive id and your domain (`APP_URL`) in `apps/api/wrangler.jsonc` (`env.production`).
 * Create R2 buckets `bms-files` and `bms-backups` (+ lifecycle rule ≥ 7 years on backups).
 * Add the GitHub `production` environment secrets/variables listed in `docs/deployment-guide.md`, and required reviewers.

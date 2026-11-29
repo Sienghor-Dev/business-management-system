@@ -40,6 +40,8 @@ export const journalListQuery = paginationQuery.extend({
 });
 export const ledgerQuery = z.object({ accountId: uuid, from: isoDate.optional(), to: isoDate.optional() });
 export const periodRangeQuery = z.object({ from: isoDate.optional(), to: isoDate.optional(), asOf: isoDate.optional(), format: z.enum(['json', 'csv', 'pdf']).default('json') });
+/** Aging: FIFO allocation by default; 'explicit' settles the document each payment was recorded against (Phase 8). */
+export const agingQuery = periodRangeQuery.extend({ allocation: z.enum(['fifo', 'explicit']).default('fifo') });
 
 // Purchasing
 export const supplierSchema = z.object({
@@ -216,5 +218,84 @@ export const taxProfileSchema = z.object({
   defaultPurchaseTaxCodeId: uuid.optional().nullable(),
   registrationDate: isoDate.optional().nullable(),
 });
-export const financeSettingsSchema = z.object({ costingMethod: z.enum(['weighted_average']).optional(), cashVarianceApprovalThreshold: nonNegativeMoney.optional(), expenseSelfApprovalLimit: nonNegativeMoney.optional(), fiscalYearStartMonth: z.number().int().min(1).max(12).optional() });
+
+// Phase 8 (F-13): prepayment of tax on income, minimum tax and exemptions ---------------------------
+const percentRate = z.string().regex(/^\d{1,3}(\.\d{1,6})?$/, { message: 'A percentage such as 1 or 0.5' });
+const taxpayerClass = z.enum(['small', 'medium', 'large', 'unregistered']);
+const incomeTaxRegime = z.enum(['self_assessment', 'exempt_entity']);
+export const sourceReferenceSchema = z.object({
+  title: requiredText(300),
+  reference: optionalText(200),
+  issuedOn: isoDate.optional().nullable(),
+  kind: z.enum(['primary', 'secondary']),
+  language: z.enum(['km', 'en']).optional().nullable(),
+  url: z.url().max(500).optional().nullable(),
+});
+export const incomeTaxProfileSchema = z
+  .object({
+    incomeTaxRegime,
+    prepaymentEnabled: z.boolean(),
+    prepaymentEnabledFrom: isoDate.optional().nullable(),
+    qualifiedInvestmentProject: z.boolean(),
+    qipReference: optionalText(120),
+    subjectToMinimumTax: z.boolean(),
+  })
+  .refine((v) => !v.prepaymentEnabled || !!v.prepaymentEnabledFrom, { message: 'Choose the month prepayments start', path: ['prepaymentEnabledFrom'] });
+export const incomeTaxRuleSchema = z.object({
+  kind: z.enum(['prepayment', 'minimum_tax']),
+  name: requiredText(120),
+  rate: percentRate,
+  paymentDueDay: z.number().int().min(1).max(28).optional().nullable(),
+  applicableClasses: z.array(taxpayerClass).min(1).optional(),
+  applicableRegimes: z.array(incomeTaxRegime).min(1).optional(),
+  creditCarryForwardYears: z.number().int().min(0).max(50).optional().nullable(),
+  creditableAgainstMinimumTax: z.boolean().optional(),
+  effectiveFrom: isoDate,
+  legalReference: requiredText(300),
+  sourceReferences: z.array(sourceReferenceSchema).max(10).optional(),
+  notes: optionalText(1000),
+});
+export const incomeTaxExemptionSchema = z
+  .object({
+    kind: z.enum(['qip_tax_holiday', 'statutory_exemption']),
+    description: requiredText(300),
+    reference: optionalText(200),
+    effectiveFrom: isoDate,
+    effectiveTo: isoDate.optional().nullable(),
+    exemptsPrepayment: z.boolean(),
+    exemptsMinimumTax: z.boolean(),
+  })
+  .refine((v) => !v.effectiveTo || v.effectiveTo >= v.effectiveFrom, { message: 'The end date is before the start date', path: ['effectiveTo'] });
+export const prepaymentCalculateSchema = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'Month must be YYYY-MM' }) });
+export const prepaymentPaymentSchema = z.object({ cashAccountId: uuid, paymentDate: isoDate, reference: optionalText(120) });
+export const incomeTaxSettlementSchema = z.object({
+  taxYear: z.number().int().min(2000).max(2100),
+  /** Annual tax on income from the return prepared with the tax adviser. */
+  taxOnIncome: nonNegativeMoney,
+  postingDate: isoDate.optional(),
+  notes: optionalText(1000),
+});
+
+// Phase 8 (F-05 / F-11): effective-dated NSSF scheme versions with verification status --------------
+export const contributionVersionSchema = z
+  .object({
+    employeeRate: percentRate,
+    employerRate: percentRate,
+    wageFloor: nonNegativeMoney.optional().nullable(),
+    wageCeiling: nonNegativeMoney.optional().nullable(),
+    effectiveFrom: isoDate,
+    legalReference: requiredText(300),
+    sourceReferences: z.array(sourceReferenceSchema).max(10).optional(),
+    notes: optionalText(1000),
+  })
+  .refine((v) => !v.wageFloor || !v.wageCeiling || Number(v.wageCeiling) >= Number(v.wageFloor), { message: 'The ceiling is below the floor', path: ['wageCeiling'] });
+export const contributionVerificationSchema = z.object({ status: z.enum(['verified', 'pending_adviser_verification']), note: requiredText(1000) });
+
+export const financeSettingsSchema = z.object({
+  costingMethod: z.enum(['weighted_average']).optional(), cashVarianceApprovalThreshold: nonNegativeMoney.optional(), expenseSelfApprovalLimit: nonNegativeMoney.optional(), fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+  /** Phase 8: 'sole_approver_only' refuses self-approval while another approver exists. */
+  selfApprovalPolicy: z.enum(['allowed', 'sole_approver_only']).optional(),
+  /** Phase 8: two different approvers at or above this amount (base currency); null turns it off. */
+  expenseSecondApprovalThreshold: positiveMoney.nullable().optional(),
+});
 export const inventoryRevaluationSchema = z.object({ productId: uuid, locationId: uuid.optional(), unitCost: nonNegativeMoney, reason: requiredText(300) });

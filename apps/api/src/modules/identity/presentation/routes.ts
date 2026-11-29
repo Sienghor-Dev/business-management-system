@@ -6,9 +6,9 @@ import { rateLimit, requestMeta, requireUser } from '../../../middleware/core';
 import { tenant } from '../../../middleware/tenant';
 import { created, ok } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
-import { createOrganization, DEFAULT_THEME } from '../../tenancy/application/organization-service';
-import { OrganizationRepository } from '../../tenancy/infrastructure/organization-repository';
+import { organizationContext } from '../../tenancy/application/organization-service';
 import { UserAccountRepository } from '../infrastructure/user-account-repository';
+import type { BusinessProvisioner } from '../application/ports';
 
 function mapAuthError(err: unknown): never {
   const e = err as { statusCode?: number; status?: string | number; body?: { code?: string; message?: string }; message?: string };
@@ -20,7 +20,9 @@ function mapAuthError(err: unknown): never {
   throw err;
 }
 
-export const identityRoutes = new Hono<AppEnv>()
+/** Identity routes. Business creation is injected (composition root) so identity stays free of tenancy/roles/plans internals. */
+export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
+  new Hono<AppEnv>()
   /** Register an account and its business in one step (Free plan assigned automatically). */
   .post('/registration', rateLimit('auth'), validate('json', registerSchema), async (c) => {
     const input = c.req.valid('json');
@@ -29,14 +31,14 @@ export const identityRoutes = new Hono<AppEnv>()
       .signUpEmail({ body: { name: input.name, email: input.email, password: input.password }, returnHeaders: true, headers: c.req.raw.headers })
       .catch(mapAuthError);
     const userId = result.response.user.id;
-    const { organization } = await createOrganization(c.get('db'), { id: userId }, { name: input.businessName }, requestMeta(c));
+    const { organization } = await businesses.provisionBusiness(c.get('db'), { id: userId }, { name: input.businessName }, requestMeta(c));
     for (const cookie of result.headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true });
     return created(c, { user: { id: userId, name: input.name, email: input.email }, organization: { id: organization.id, name: organization.name } });
   })
 
   /** Create an additional business for the signed-in user (or recover a registration whose business step failed). */
   .post('/organizations', requireUser(), rateLimit('api'), validate('json', registerSchema.pick({ businessName: true })), async (c) => {
-    const { organization } = await createOrganization(c.get('db'), c.get('user')!, { name: c.req.valid('json').businessName }, requestMeta(c));
+    const { organization } = await businesses.provisionBusiness(c.get('db'), c.get('user')!, { name: c.req.valid('json').businessName }, requestMeta(c));
     return created(c, { id: organization.id, name: organization.name });
   })
 
@@ -54,8 +56,10 @@ export const identityRoutes = new Hono<AppEnv>()
   /** Everything the UI needs to render for the active business: permissions, entitlements, theme. */
   .get('/me/context', requireUser(), tenant(), async (c) => {
     const t = c.get('tenant');
-    const orgRepo = new OrganizationRepository(c.get('db'), t.organizationId);
-    const [org, settings, preferences] = await Promise.all([orgRepo.organization(), orgRepo.settings(), new UserAccountRepository(c.get('db'), t.userId).touchMembership(t.memberId)]);
+    const [{ organization: org, settings, theme }, preferences] = await Promise.all([
+      organizationContext(c.get('db'), t.organizationId),
+      new UserAccountRepository(c.get('db'), t.userId).touchMembership(t.memberId),
+    ]);
     return ok(c, {
       organization: {
         id: org.id, name: org.name, legalName: org.legalName, baseCurrency: org.baseCurrency, timezone: org.timezone,
@@ -64,7 +68,7 @@ export const identityRoutes = new Hono<AppEnv>()
       member: { id: t.memberId, isOwner: t.isOwner, mustChangePassword: t.mustChangePassword, preferences: preferences ?? { colorMode: 'system' } },
       permissions: t.isOwner ? 'all' : [...t.permissions],
       entitlements: t.entitlements,
-      theme: settings?.theme ?? DEFAULT_THEME,
+      theme,
       settings: { allowNegativeStock: settings?.allowNegativeStock ?? false, receiptHeader: settings?.receiptHeader, receiptFooter: settings?.receiptFooter },
       capabilities: { email: c.get('email').deliverable, attachments: !!c.get('storage') },
     });

@@ -92,3 +92,25 @@ Files on approved/posted documents are retained and cannot be removed.
 `POST /api/auth/request-password-reset` and `POST /api/auth/reset-password` (Better Auth). Links are single-use,
 expire in 1 hour and sign the user out everywhere. Creating a user without `temporaryPassword` emails an
 invitation instead (only when email delivery is configured — `GET /me/context` → `capabilities.email`).
+
+## Phase 8 endpoints
+
+| Method | Path | Permission | Purpose |
+|---|---|---|---|
+| GET | `/finance/tax/income-tax` | `tax.view` | Income-tax profile, rules, exemptions, prepayments, settlements, credit reconciliation |
+| PUT | `/finance/tax/income-tax/profile` | `tax.manage` | Regime, prepayment enablement (from month), QIP, minimum-tax subjectivity |
+| POST | `/finance/tax/income-tax/rules` | `tax.manage` | New rule version (forward-only) |
+| POST | `/finance/tax/income-tax/exemptions` | `tax.manage` | QIP tax holiday or statutory exemption |
+| POST | `/finance/tax/income-tax/prepayments` | `tax.manage` | Calculate a month `{ month: "YYYY-MM" }` |
+| POST | `/finance/tax/income-tax/prepayments/:id/record` | `tax.manage` | Recalculate and post the liability |
+| POST | `/finance/tax/income-tax/prepayments/:id/payment` | `tax.manage` | Pay from a cash/bank account |
+| POST | `/finance/tax/income-tax/settlements` | `tax.manage` | Annual settlement `{ taxYear, taxOnIncome }` |
+| POST | `/finance/tax/contributions/:code/versions` | `tax.manage` | New NSSF scheme version (forward-only) |
+| POST | `/finance/tax/contributions/:id/verification` | `tax.manage` | Record adviser verification |
+| GET | `/finance/reports/receivables-aging`, `/payables-aging` | as before | New `allocation=fifo|explicit` query parameter |
+| PATCH | `/finance/settings` | as before | New `selfApprovalPolicy`, `expenseSecondApprovalThreshold` |
+| POST | `/platform/monitoring/test-error` | super admin | Controlled exception for monitoring verification |
+| GET | `/health` | public | Now also returns `environment`, `release`, `monitoring` |
+
+All are in the generated OpenAPI document (`/api/v1/openapi.json`) with request and response schemas.
+

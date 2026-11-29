@@ -7,6 +7,19 @@
 | Auditor role | Independent architecture, accounting, security and QA review. No application code, schema, configuration or migration was changed. |
 | Audit artifacts added | `docs/audits/audit-report-phase-7.md` (this file) and isolated reproduction tests in `apps/api/audit/` (excluded from `pnpm test`; see §10) |
 
+### Phase 8 update (2026-11-30)
+
+Owner decisions were implemented (see [`fix-tracking-phase-7.md`](fix-tracking-phase-7.md) → *Phase 8* and [`../reports/phase-8-implementation-report.md`](../reports/phase-8-implementation-report.md)):
+
+* **F-13** — monthly prepayment of tax on income implemented as configurable, opt-in data with exemptions and annual settlement → *Resolved in code, pending adviser verification*.
+* **F-16** — platform-core cycle removed (onboarding orchestrator + ports); the architecture test now allows no cycle at all → *Resolved*.
+* **F-05 / F-11** — NSSF thresholds sourced, pension phase 2 (4% + 4% from Oct 2027) seeded, verification status and change history → *Resolved in code, pending adviser verification* (calculation method/wage table open).
+* **F-06** — full pre-deploy gate against Cloudflare and Neon; behavioural staleness check in the staging verification → *Mitigated; not yet executed against Cloudflare*.
+* **F-18** — Sentry (Worker + Vue) and Workers Issues, staging environment and pipeline → *Implemented; staging not yet executed* (no Cloudflare/Neon/Sentry credentials in this environment).
+* **F-10 / F-12** — extended: explicit aging allocation; configurable self-approval and second approval.
+
+The system remains **not production-ready**; see [`../reports/production-blockers.md`](../reports/production-blockers.md).
+
 ---
 
 ## 0. Resolution status (added 2026-11-29, after the fixes)

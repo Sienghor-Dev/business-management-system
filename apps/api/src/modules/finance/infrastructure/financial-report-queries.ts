@@ -7,6 +7,9 @@ type Row = Record<string, string | number | null>;
 const SECTION_ORDER = ['revenue', 'cogs', 'expense', 'other_income', 'other_expense'] as const;
 
 /** Financial statements and operational finance reports — always from posted journal lines. */
+/** How payments are matched to charges in the aging reports (Phase 8). FIFO is the default policy. */
+export type AgingAllocation = 'fifo' | 'explicit';
+
 export class FinancialReports {
   constructor(private readonly scope: ServiceScope) {}
   private get orgId() {
@@ -106,8 +109,14 @@ export class FinancialReports {
    * charges (payments settle the oldest first), each aged from its due date. Opening balances and
    * manual journals with a party are included, lines without a party appear as "Unassigned", and
    * the report total always equals the control account balance on that date.
+   *
+   * Allocation policy (Phase 8): 'fifo' (default) as above. 'explicit' first nets every document with
+   * the payments, refunds and returns recorded against it (a customer payment settles its sale; a bill
+   * payment its purchase or expense; a refund its sale; a purchase return its purchase), then applies
+   * FIFO only to what is not linked to a document (manual journals, opening balances, over-payments).
+   * Either way the total equals the control account on `asOf`.
    */
-  private async ledgerAging(asOf: string, side: 'receivable' | 'payable') {
+  private async ledgerAging(asOf: string, side: 'receivable' | 'payable', allocation: AgingAllocation = 'fifo') {
     const sign = side === 'receivable' ? sql`(jl.debit - jl.credit)` : sql`(jl.credit - jl.debit)`;
     const due =
       side === 'receivable'
@@ -120,21 +129,44 @@ export class FinancialReports {
               LEFT JOIN purchases pu ON je.source_type = 'purchase' AND pu.id = je.source_id AND pu.organization_id = je.organization_id
               LEFT JOIN expenses ex ON je.source_type = 'expense' AND ex.id = je.source_id AND ex.organization_id = je.organization_id`;
     const name = side === 'receivable' ? sql`c.name` : sql`su.name`;
+    // The document a ledger line belongs to (explicit allocation); NULL = unallocated.
+    const doc =
+      allocation === 'fifo'
+        ? sql`NULL::text`
+        : side === 'receivable'
+          ? sql`CASE je.source_type
+                  WHEN 'sale' THEN 'sale:' || je.source_id
+                  WHEN 'customer_payment' THEN (SELECT 'sale:' || cp.sale_id FROM customer_payments cp WHERE cp.id = je.source_id AND cp.organization_id = je.organization_id)
+                  WHEN 'refund' THEN (SELECT 'sale:' || sr.sale_id FROM sale_refunds sr WHERE sr.id = je.source_id AND sr.organization_id = je.organization_id)
+                END`
+          : sql`CASE je.source_type
+                  WHEN 'purchase' THEN 'purchase:' || je.source_id
+                  WHEN 'expense' THEN 'expense:' || je.source_id
+                  WHEN 'bill_payment' THEN (SELECT bp.document_type || ':' || bp.document_id FROM bill_payments bp WHERE bp.id = je.source_id AND bp.organization_id = je.organization_id)
+                  WHEN 'purchase_return' THEN (SELECT 'purchase:' || pr.purchase_id FROM purchase_returns pr WHERE pr.id = je.source_id AND pr.organization_id = je.organization_id)
+                END`;
     return rowsOf<Row>(
       await this.scope.db.execute(sql`
         WITH lines AS (
-          SELECT jl.id, jl.party_id, ${name} AS party_name, jl.entry_date, ${due} AS due, ${sign} AS amount
+          SELECT jl.id::text AS id, jl.party_id, ${name} AS party_name, jl.entry_date, ${due} AS due, ${sign} AS amount, ${doc} AS doc
           FROM journal_lines jl
           JOIN journal_entries je ON je.id = jl.entry_id AND je.status = 'posted'
           JOIN accounts a ON a.id = jl.account_id AND a.subtype = ${side}
           ${joins}
           WHERE jl.organization_id = ${this.orgId} AND jl.entry_date <= ${asOf}
+        ), items AS ( -- documents netted with what was recorded against them; unallocated lines as they are
+          SELECT min(id) AS id, party_id, max(party_name) AS party_name,
+                 coalesce(min(entry_date) FILTER (WHERE amount > 0), min(entry_date)) AS entry_date,
+                 coalesce(min(due) FILTER (WHERE amount > 0), min(due)) AS due, sum(amount) AS amount
+          FROM lines WHERE doc IS NOT NULL GROUP BY party_id, doc
+          UNION ALL
+          SELECT id, party_id, party_name, entry_date, due, amount FROM lines WHERE doc IS NULL
         ), balances AS (
-          SELECT party_id, max(party_name) AS party_name, sum(amount) AS balance FROM lines GROUP BY party_id
+          SELECT party_id, max(party_name) AS party_name, sum(amount) AS balance FROM items GROUP BY party_id
         ), charges AS (
           SELECT l.party_id, l.due, l.amount,
                  sum(l.amount) OVER (PARTITION BY l.party_id ORDER BY l.entry_date DESC, l.id DESC ROWS UNBOUNDED PRECEDING) - l.amount AS newer
-          FROM lines l WHERE l.amount > 0
+          FROM items l WHERE l.amount > 0
         ), open_items AS (
           SELECT ch.party_id, ch.due, least(ch.amount, b.balance - ch.newer) AS amount
           FROM charges ch JOIN balances b ON b.party_id IS NOT DISTINCT FROM ch.party_id
@@ -154,13 +186,13 @@ export class FinancialReports {
     );
   }
 
-  async receivablesAging(asOf: string) {
-    const rows = await this.ledgerAging(asOf, 'receivable');
+  async receivablesAging(asOf: string, allocation: AgingAllocation = 'fifo') {
+    const rows = await this.ledgerAging(asOf, 'receivable', allocation);
     return rows.map(({ party_id, party, ...r }) => ({ customer_id: party_id, customer: party, ...r }));
   }
 
-  async payablesAging(asOf: string) {
-    const rows = await this.ledgerAging(asOf, 'payable');
+  async payablesAging(asOf: string, allocation: AgingAllocation = 'fifo') {
+    const rows = await this.ledgerAging(asOf, 'payable', allocation);
     return rows.map(({ party_id, party, ...r }) => ({ supplier_id: party_id, supplier: party === 'Unassigned' ? 'No supplier' : party, ...r }));
   }
 

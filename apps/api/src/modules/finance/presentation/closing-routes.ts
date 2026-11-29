@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { FinanceSettingsService } from '../application/finance-settings-service';
 import { RevaluationService } from '../application/revaluation-service';
-import { closePeriodSchema, financeSettingsSchema, inventoryRevaluationSchema, openingBalanceSchema, periodRangeQuery, postOpeningBalanceSchema, reopenPeriodSchema, uuid } from '@bms/contracts';
+import { agingQuery, closePeriodSchema, financeSettingsSchema, inventoryRevaluationSchema, openingBalanceSchema, periodRangeQuery, postOpeningBalanceSchema, reopenPeriodSchema, uuid } from '@bms/contracts';
 import { toBusinessDate } from '@bms/shared';
 import type { AppEnv } from '../../../config/env';
 import { requires, scopeOf } from '../../../middleware/tenant';
@@ -58,15 +58,15 @@ export const closingRoutes = new Hono<AppEnv>()
     const data = await reports(c).cashFlow(q.from ?? monthStart(to), to);
     return q.format === 'pdf' ? respondPdf(c, `cash-flow-${to}`, await cashFlowPdf(scopeOf(c), data)) : ok(c, data);
   })
-  .get('/finance/reports/receivables-aging', requires('finance_reports.view', 'customers.view'), validate('query', periodRangeQuery), async (c) => {
+  .get('/finance/reports/receivables-aging', requires('finance_reports.view', 'customers.view'), validate('query', agingQuery), async (c) => {
     const q = c.req.valid('query');
     const asOf = q.asOf ?? today(c);
-    return table(c, 'ar-aging', q.format, await reports(c).receivablesAging(asOf), { title: 'Accounts Receivable Aging', subtitle: `As of ${fmtDate(asOf)}`, columns: [{ key: 'customer', label: 'Customer', width: 3 }, ...AGING], totals: AGING_TOTALS, landscape: true });
+    return table(c, 'ar-aging', q.format, await reports(c).receivablesAging(asOf, q.allocation), { title: 'Accounts Receivable Aging', subtitle: `As of ${fmtDate(asOf)}`, columns: [{ key: 'customer', label: 'Customer', width: 3 }, ...AGING], totals: AGING_TOTALS, landscape: true });
   })
-  .get('/finance/reports/payables-aging', requires('finance_reports.view'), validate('query', periodRangeQuery), async (c) => {
+  .get('/finance/reports/payables-aging', requires('finance_reports.view'), validate('query', agingQuery), async (c) => {
     const q = c.req.valid('query');
     const asOf = q.asOf ?? today(c);
-    return table(c, 'ap-aging', q.format, await reports(c).payablesAging(asOf), { title: 'Accounts Payable Aging', subtitle: `As of ${fmtDate(asOf)}`, columns: [{ key: 'supplier', label: 'Supplier', width: 3 }, ...AGING], totals: AGING_TOTALS, landscape: true });
+    return table(c, 'ap-aging', q.format, await reports(c).payablesAging(asOf, q.allocation), { title: 'Accounts Payable Aging', subtitle: `As of ${fmtDate(asOf)}`, columns: [{ key: 'supplier', label: 'Supplier', width: 3 }, ...AGING], totals: AGING_TOTALS, landscape: true });
   })
   .get('/finance/reports/inventory-valuation', requires('finance_reports.view', 'costing.view'), validate('query', periodRangeQuery.extend({ locationId: uuid.optional() })), async (c) => {
     const q = c.req.valid('query');

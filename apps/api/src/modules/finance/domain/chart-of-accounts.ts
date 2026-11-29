@@ -6,6 +6,8 @@ export const MAPPING_KEYS = [
   'social_security_payable', 'salaries_payable', 'retained_earnings', 'opening_balance_equity', 'sales_revenue', 'sales_returns',
   'other_income', 'cogs', 'inventory_adjustment', 'salary_expense', 'employer_contribution_expense', 'fringe_benefit_expense',
   'cash_over_short', 'fx_gain_loss',
+  // Phase 8 (F-13): prepayment of tax on income and annual settlement.
+  'income_tax_prepaid', 'income_tax_prepayment_payable', 'income_tax_payable', 'income_tax_expense',
 ] as const;
 export type MappingKey = (typeof MAPPING_KEYS)[number];
 
@@ -39,7 +41,7 @@ export const CAMBODIA_COA: AccountTemplate[] = [
   { code: '1410', name: 'VAT recoverable (input VAT)', type: 'asset', subtype: 'tax', parent: '1400', mapping: 'input_vat' },
   { code: '1420', name: 'Staff advances & loans', type: 'asset', parent: '1400', mapping: 'employee_advances' },
   { code: '1430', name: 'Prepaid expenses', type: 'asset', parent: '1400' },
-  { code: '1440', name: 'Prepayment of tax on profit', type: 'asset', subtype: 'tax', parent: '1400' },
+  { code: '1440', name: 'Prepayment of tax on profit', type: 'asset', subtype: 'tax', parent: '1400', mapping: 'income_tax_prepaid' },
   { code: '1500', name: 'Property, plant & equipment', type: 'asset', parent: '1000', header: true },
   { code: '1510', name: 'Furniture & equipment', type: 'asset', subtype: 'fixed_asset', parent: '1500' },
   { code: '1520', name: 'Vehicles', type: 'asset', subtype: 'fixed_asset', parent: '1500' },
@@ -52,7 +54,8 @@ export const CAMBODIA_COA: AccountTemplate[] = [
   { code: '2230', name: 'Tax on salary payable', type: 'liability', subtype: 'tax', parent: '2200', mapping: 'salary_tax_payable' },
   { code: '2231', name: 'Fringe benefit tax payable', type: 'liability', subtype: 'tax', parent: '2200', mapping: 'fringe_benefit_tax_payable' },
   { code: '2240', name: 'NSSF contributions payable', type: 'liability', parent: '2200', mapping: 'social_security_payable' },
-  { code: '2250', name: 'Tax on profit payable', type: 'liability', subtype: 'tax', parent: '2200' },
+  { code: '2250', name: 'Tax on profit payable', type: 'liability', subtype: 'tax', parent: '2200', mapping: 'income_tax_payable' },
+  { code: '2251', name: 'Prepayment of tax on income payable', type: 'liability', subtype: 'tax', parent: '2200', mapping: 'income_tax_prepayment_payable' },
   { code: '2300', name: 'Salaries payable', type: 'liability', parent: '2000', mapping: 'salaries_payable' },
   { code: '2400', name: 'Customer deposits', type: 'liability', parent: '2000' },
   { code: '2500', name: 'Loans payable', type: 'liability', subtype: 'loan', parent: '2000' },
@@ -88,7 +91,7 @@ export const CAMBODIA_COA: AccountTemplate[] = [
   { code: '6900', name: 'Cash over / short', type: 'expense', parent: '6000', mapping: 'cash_over_short' },
   { code: '7000', name: 'Other expenses', type: 'other_expense', header: true },
   { code: '7100', name: 'Exchange gain / loss', type: 'other_expense', parent: '7000', mapping: 'fx_gain_loss' },
-  { code: '7900', name: 'Tax on profit expense', type: 'other_expense', parent: '7000' },
+  { code: '7900', name: 'Tax on profit expense', type: 'other_expense', parent: '7000', mapping: 'income_tax_expense' },
 ];
 
 export const DEFAULT_EXPENSE_CATEGORIES: { name: string; account: string }[] = [

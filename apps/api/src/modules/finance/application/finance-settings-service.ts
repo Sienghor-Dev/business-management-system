@@ -5,7 +5,10 @@ import type { ServiceScope } from '../../../shared/context';
 import { COSTING_POLICIES, type CostingMethod } from '../../inventory/domain/costing';
 import { FinanceSettingsRepository } from '../infrastructure/finance-settings-repository';
 
-export interface FinanceSettingsInput { costingMethod?: CostingMethod; cashVarianceApprovalThreshold?: string; expenseSelfApprovalLimit?: string; fiscalYearStartMonth?: number }
+export interface FinanceSettingsInput {
+  costingMethod?: CostingMethod; cashVarianceApprovalThreshold?: string; expenseSelfApprovalLimit?: string; fiscalYearStartMonth?: number;
+  selfApprovalPolicy?: 'allowed' | 'sole_approver_only'; expenseSecondApprovalThreshold?: string | null;
+}
 
 export class FinanceSettingsService {
   constructor(private readonly scope: ServiceScope) {}

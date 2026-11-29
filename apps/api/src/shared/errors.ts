@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception';
 import { AppError } from '@bms/shared';
 import type { AppEnv } from '../config/env';
 import { logger } from './logger';
+import { monitoring } from './monitoring';
 
 interface PgError {
   code?: string;
@@ -37,6 +38,7 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
 export function errorResponse(c: Context<AppEnv>, err: unknown) {
   const requestId = c.get('requestId');
   if (err instanceof AppError) {
+    if (err.status >= 500) monitoring.captureServerError(c, err);
     return c.json({ error: { code: err.code, message: err.message, details: err.details, requestId } }, err.status as 400);
   }
   if (err instanceof HTTPException) {
@@ -64,5 +66,6 @@ export function errorResponse(c: Context<AppEnv>, err: unknown) {
     }
   }
   logger.error('unhandled_error', { requestId, error: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : String(err) });
+  monitoring.captureServerError(c, err);
   return c.json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred', requestId } }, 500);
 }

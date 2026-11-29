@@ -21,6 +21,13 @@ export const financeSettings = pgTable('finance_settings', {
   cashVarianceApprovalThreshold: money().notNull().default('0'),
   /** Largest expense (base currency) a non-owner may approve when they created it. 0 = never (segregation of duties, audit F-12). */
   expenseSelfApprovalLimit: money().notNull().default('0'),
+  /**
+   * Phase 8: 'allowed' keeps self-approval (owner always; staff up to the limit). 'sole_approver_only'
+   * refuses any self-approval while someone else can approve — sole-owner businesses still can.
+   */
+  selfApprovalPolicy: text().$type<'allowed' | 'sole_approver_only'>().notNull().default('allowed'),
+  /** Expenses at or above this base-currency amount need two different approvers. NULL = single approval. */
+  expenseSecondApprovalThreshold: money(),
   initializedAt: tstz(),
   updatedAt: updatedAt(),
 });
@@ -680,6 +687,11 @@ export const expenses = pgTable(
     paymentStatus: text().$type<'unpaid' | 'partial' | 'paid'>().notNull().default('unpaid'),
     approvedBy: text().references(() => user.id),
     approvedAt: tstz(),
+    /** First of two approvals when the second-approval threshold applies (Phase 8). */
+    firstApprovedBy: text().references(() => user.id),
+    firstApprovedAt: tstz(),
+    /** The creator approved it (at either level) — identifiable without reading the audit log. */
+    selfApproved: boolean().notNull().default(false),
     rejectionReason: text(),
     recurringExpenseId: uuid().references(() => recurringExpenses.id),
     journalEntryId: uuid().references(() => journalEntries.id),
