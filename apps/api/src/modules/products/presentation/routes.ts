@@ -1,0 +1,50 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { categorySchema, createProductSchema, createVariantsSchema, csvImportSchema, productListQuery, unitSchema, updateProductSchema, uuid, patchSchema } from '@bms/contracts';
+import type { AppEnv } from '../../../config/env';
+import { requires, scopeOf } from '../../../middleware/tenant';
+import { created, ok, offsetOf, pageMeta, paginated } from '../../../shared/response';
+import { validate } from '../../../shared/validation';
+import { CatalogService } from '../application/catalog-service';
+import { ProductService } from '../application/product-service';
+
+const idParam = z.object({ id: uuid });
+type C = Parameters<typeof scopeOf>[0];
+const products = (c: C) => new ProductService(scopeOf(c));
+const catalog = (c: C) => new CatalogService(scopeOf(c));
+
+export const productRoutes = new Hono<AppEnv>()
+  .get('/categories', requires('products.view'), async (c) => ok(c, await catalog(c).listCategories()))
+  .post('/categories', requires('categories.manage'), validate('json', categorySchema), async (c) => created(c, await catalog(c).createCategory(c.req.valid('json'))))
+  .patch('/categories/:id', requires('categories.manage'), validate('param', idParam), validate('json', patchSchema(categorySchema)), async (c) =>
+    ok(c, await catalog(c).updateCategory(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .get('/units', requires('products.view'), async (c) => ok(c, await catalog(c).listUnits()))
+  .post('/units', requires('categories.manage'), validate('json', unitSchema), async (c) => created(c, await catalog(c).createUnit(c.req.valid('json'))))
+  .patch('/units/:id', requires('categories.manage'), validate('param', idParam), validate('json', patchSchema(unitSchema)), async (c) =>
+    ok(c, await catalog(c).updateUnit(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .get('/products', requires('products.view'), validate('query', productListQuery), async (c) => {
+    const q = c.req.valid('query');
+    const r = await products(c).list({ ...q, limit: q.pageSize, offset: offsetOf(q.page, q.pageSize) });
+    return paginated(c, r.rows, pageMeta(q.page, q.pageSize, r.total));
+  })
+  .get('/products/export', requires('products.view'), async (c) => {
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="products.csv"');
+    return c.body(await products(c).exportCsv());
+  })
+  .post('/products/import', requires('products.import'), validate('json', csvImportSchema), async (c) => {
+    const { csv, ...opts } = c.req.valid('json');
+    return ok(c, await products(c).importCsv(csv, opts));
+  })
+  .post('/products', requires('products.create'), validate('json', createProductSchema), async (c) => created(c, await products(c).create(c.req.valid('json'))))
+  .get('/products/:id', requires('products.view'), validate('param', idParam), async (c) => ok(c, await products(c).get(c.req.valid('param').id)))
+  .patch('/products/:id', requires('products.edit'), validate('param', idParam), validate('json', updateProductSchema), async (c) =>
+    ok(c, await products(c).update(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .post('/products/:id/variants', requires('products.create'), validate('param', idParam), validate('json', createVariantsSchema), async (c) =>
+    created(c, await products(c).createVariants(c.req.valid('param').id, c.req.valid('json').variants)),
+  )
+  .post('/products/:id/deactivate', requires('products.deactivate'), validate('param', idParam), async (c) => ok(c, await products(c).setStatus(c.req.valid('param').id, 'inactive')))
+  .post('/products/:id/activate', requires('products.deactivate'), validate('param', idParam), async (c) => ok(c, await products(c).setStatus(c.req.valid('param').id, 'active')));

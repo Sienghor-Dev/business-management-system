@@ -1,0 +1,30 @@
+/* App-level layout helpers (component styles live in @bms/ui). */
+.page { padding: var(--space-8) var(--space-8) var(--space-12); max-width: 1440px; margin: 0 auto; }
+.page--narrow { max-width: 960px; }
+.page--wide { max-width: none; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--density-gap); margin-bottom: var(--space-6); }
+.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--density-gap); }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.form-grid .span-2 { grid-column: span 2; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-6); }
+.kv dt { color: var(--text-muted); }
+.kv dd { margin: 0; font-weight: var(--weight-medium); }
+.num-pos { color: var(--success-text); }
+.num-neg { color: var(--danger-text); }
+.cell-title { font-weight: var(--weight-medium); color: var(--text); }
+.cell-sub { font-size: var(--text-xs); color: var(--text-subtle); }
+.toolbar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.spacer { flex: 1; }
+@media (max-width: 1024px) { .split { grid-template-columns: 1fr; } }
+@media (max-width: 720px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+  .page { padding: var(--space-5) var(--space-4) var(--space-10); }
+  .form-grid { grid-template-columns: 1fr; }
+  .form-grid .span-2 { grid-column: auto; }
+}
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+}
+/* Controls inside toolbars size to content instead of filling the row. */
+.toolbar > .ui-control, .toolbar > select.ui-control, .toolbar > input.ui-control { width: auto; min-width: 150px; height: var(--control-h-sm); }

@@ -1,0 +1,1 @@
+ALTER TABLE "sale_refunds" ADD COLUMN "receivable_credit" numeric(19, 4) DEFAULT '0' NOT NULL;

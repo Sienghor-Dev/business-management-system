@@ -1,0 +1,63 @@
+# Packages, modules and entitlements
+
+## Concepts
+
+* **Module** — a product area (Stock Management, Finance & Accounting, Payroll, …). Catalog lives in code (`packages/contracts/src/catalog/modules.ts`) because code implements it; seeded into `modules`.
+* **Feature** — the unit of entitlement (`inventory.stock`, `finance.ledger`, `payroll.core`, …). Every permission belongs to exactly one feature.
+* **Plan** — a sellable package (bundle) or add-on: a set of features + usage limits + prices + trial/grace days. Plans are **data** managed by platform administrators; seeds only provide starting values.
+* **Subscription** — an organization's subscription to a plan with a lifecycle status. An organization can hold several (Free base + Finance add-on + Multi-location add-on).
+* **Override** — a per-organization grant or revoke of a single feature (support, extended trials), optionally expiring.
+
+## Resolution (`subscriptions/domain/entitlements.ts`)
+
+For each feature the organization gets the strongest of:
+
+| Source | Access |
+|---|---|
+| Subscription in an entitling state (`free`, `active`, `past_due`, `trial` before trial end, `grace_period` before grace end, `cancelled` before period end) | **full** |
+| Subscription no longer entitling (`expired`, ended trial/grace/cancellation) | **read_only** — historical data stays viewable, new operations blocked |
+| `pending` subscription | none |
+| Grant override | full · Revoke override → downgrades full to read_only |
+| Core features (`core.*`) | always full |
+
+Limits (`users.max`, `products.max`, `locations.max`): highest value across entitling subscriptions; `null` = unlimited wins.
+
+## Enforcement
+
+* API: `requires(...permissions)` lets a request through only if the member holds one of the permissions **and** the feature that owns that same permission is entitled at the required level (GET → read, else full). Locked → HTTP 402 `FEATURE_LOCKED`; lapsed → 402 `FEATURE_READ_ONLY`; no permission → 403.
+* Limits are enforced in services when creating users, products and locations.
+* UI: navigation is built from the catalog + entitlements; locked items show a lock and route to an upgrade page; `FeatureGate` renders upgrade prompts or read-only notices. UX only.
+
+## Lifecycle
+
+```
+free ──────────────────────────────────────────────▶ (base plan, never expires)
+pending ─▶ trial ─▶ active ─▶ past_due ─▶ grace_period ─▶ expired
+              └──────▶ expired      └─▶ cancelled (access until period end) ─▶ expired
+```
+
+* Manual transitions by platform admins are validated against an allow-list.
+* Time-based transitions run in the scheduled Worker (hourly cron): ended trials expire, ended paid periods enter grace, ended grace expires.
+* Every transition writes `subscription_events` (who, when, from → to, note).
+* Downgrade/expiry **never deletes data**.
+* Module role templates (Accountant, Payroll Officer) are installed when the module first becomes entitled — the permission system itself never changes.
+
+## Initial matrix (seed)
+
+| Feature | Free | Finance & Accounting (add-on, 14-day trial) | Payroll (hidden add-on) | Multi-warehouse (add-on) |
+|---|:-:|:-:|:-:|:-:|
+| core.users / core.settings / core.audit | ✓ | (core) | (core) | (core) |
+| inventory.products / stock / counts / transfers | ✓ | | | |
+| sales.pos / sales.refunds | ✓ | | | |
+| reports.basic | ✓ | | | |
+| finance.purchasing / costing / expenses / ledger / cash_bank / cash_closing / closing / receivables / reports | | ✓ | | |
+| tax.engine / tax.reports | | ✓ | | |
+| payroll.core | | ✓ (bundled) | ✓ | |
+| multi_location.locations | | | | ✓ |
+| Limits | 5 users · 2,000 products · 1 location | 15 users | — | unlimited locations |
+
+Prices in the seed (USD 29/month Finance, USD 15/month Multi-warehouse, USD 12/month Payroll) are placeholders for platform admins to change.
+
+## Billing provider
+
+`subscriptions.provider = 'manual'` today: businesses start trials themselves or send activation requests; platform admins activate after payment. A provider integration will implement webhooks that call the same `SubscriptionService` transitions — no provider is assumed until requirements are confirmed.

@@ -1,0 +1,166 @@
+import { date, index, integer, pgTable, text, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { createdAt, fxRate, money, percent, pk, quantity, tstz, updatedAt } from './_helpers';
+import { user } from './identity';
+import { locations, organizations } from './tenancy';
+import { products } from './catalog';
+import { taxCodes } from './tax';
+import { cashSessions, customers } from './finance';
+
+export const sales = pgTable(
+  'sales',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    locationId: uuid()
+      .notNull()
+      .references(() => locations.id),
+    saleNo: text().notNull(),
+    status: text().$type<'completed' | 'voided'>().notNull().default('completed'),
+    currency: text().notNull(),
+    subtotal: money().notNull(),
+    discountTotal: money().notNull().default('0'),
+    taxTotal: money().notNull().default('0'),
+    total: money().notNull(),
+    amountPaid: money().notNull(),
+    changeDue: money().notNull().default('0'),
+    /** Unpaid amount on credit sales (Finance: receivables). */
+    balanceDue: money().notNull().default('0'),
+    refundedTotal: money().notNull().default('0'),
+    pricesIncludeTax: boolean().notNull().default(false),
+    customerId: uuid().references(() => customers.id),
+    customerName: text(),
+    note: text(),
+    cashierId: text()
+      .notNull()
+      .references(() => user.id),
+    cashSessionId: uuid().references(() => cashSessions.id),
+    businessDate: date().notNull(),
+    completedAt: tstz().notNull().defaultNow(),
+    voidedAt: tstz(),
+    voidedBy: text().references(() => user.id),
+    voidReason: text(),
+    idempotencyKey: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex().on(t.organizationId, t.saleNo),
+    uniqueIndex('sales_idempotency').on(t.organizationId, t.idempotencyKey).where(sql`${t.idempotencyKey} IS NOT NULL`),
+    index().on(t.organizationId, t.businessDate),
+    index().on(t.organizationId, t.cashierId, t.businessDate),
+  ],
+);
+
+export const saleLines = pgTable(
+  'sale_lines',
+  {
+    id: pk(),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    lineNo: integer().notNull(),
+    productId: uuid()
+      .notNull()
+      .references(() => products.id),
+    productName: text().notNull(),
+    sku: text().notNull(),
+    quantity: quantity().notNull(),
+    unitPrice: money().notNull(),
+    /** Line discount + allocated order discount. */
+    discountAmount: money().notNull().default('0'),
+    taxCodeId: uuid().references(() => taxCodes.id),
+    taxRate: percent().notNull().default('0'),
+    taxAmount: money().notNull().default('0'),
+    /** Revenue excluding tax, after discounts. */
+    netAmount: money().notNull(),
+    lineTotal: money().notNull(),
+    /** Cost of goods sold at sale time (moving average), base currency. Finance-visible only. */
+    costTotal: money().notNull().default('0'),
+    refundedQuantity: quantity().notNull().default('0'),
+  },
+  (t) => [index().on(t.saleId), index().on(t.organizationId, t.productId)],
+);
+
+export const salePayments = pgTable(
+  'sale_payments',
+  {
+    id: pk(),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    method: text().$type<'cash' | 'card' | 'bank_transfer' | 'qr' | 'credit' | 'other'>().notNull(),
+    currency: text().notNull(),
+    /** Amount tendered in `currency`. */
+    amount: money().notNull(),
+    exchangeRate: fxRate().notNull().default('1'),
+    /** Amount applied to the sale, in sale currency (after change). */
+    amountApplied: money().notNull(),
+    reference: text(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.saleId)],
+);
+
+export const saleRefunds = pgTable(
+  'sale_refunds',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id),
+    refundNo: text().notNull(),
+    reason: text().notNull(),
+    restock: boolean().notNull(),
+    method: text().notNull(),
+    subtotal: money().notNull(),
+    taxTotal: money().notNull().default('0'),
+    total: money().notNull(),
+    /** Part of `total` applied against the sale's open balance due (credit note, Cr AR). The rest is paid out by `method`. */
+    receivableCredit: money().notNull().default('0'),
+    costTotal: money().notNull().default('0'),
+    cashSessionId: uuid().references(() => cashSessions.id),
+    businessDate: date().notNull(),
+    createdBy: text()
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex().on(t.organizationId, t.refundNo), index().on(t.saleId), index().on(t.organizationId, t.businessDate)],
+);
+
+export const saleRefundLines = pgTable(
+  'sale_refund_lines',
+  {
+    id: pk(),
+    refundId: uuid()
+      .notNull()
+      .references(() => saleRefunds.id, { onDelete: 'cascade' }),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    saleLineId: uuid()
+      .notNull()
+      .references(() => saleLines.id),
+    productId: uuid()
+      .notNull()
+      .references(() => products.id),
+    quantity: quantity().notNull(),
+    netAmount: money().notNull(),
+    taxAmount: money().notNull().default('0'),
+    amount: money().notNull(),
+    costTotal: money().notNull().default('0'),
+  },
+  (t) => [index().on(t.refundId)],
+);

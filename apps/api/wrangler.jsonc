@@ -1,0 +1,49 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "business-management-system",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // postgres.js (TCP sockets) and Better Auth (AsyncLocalStorage) need Node.js compatibility.
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // The Vue SPA is served by Workers Static Assets; /api/* runs the Worker first.
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // Replace with `wrangler hyperdrive create bms-db --connection-string=<neon url> --caching-disabled` output.
+      // Caching MUST be disabled (audit F-06): auth, permission and entitlement reads must never be stale.
+      "id": "00000000000000000000000000000000",
+      "localConnectionString": "postgres://postgres:postgres@localhost:54329/bms"
+    }
+  ],
+  "ratelimits": [
+    { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "API_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }
+  ],
+  // Private supporting documents (expense receipts, supplier invoices).
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files" }],
+  // Subscription lifecycle transitions (trial expiry, grace periods) and recurring jobs.
+  "triggers": { "crons": ["15 * * * *"] },
+  "vars": {
+    "ENVIRONMENT": "development",
+    "APP_URL": "http://localhost:5180"
+  },
+  "env": {
+    "production": {
+      "vars": { "ENVIRONMENT": "production", "APP_URL": "https://app.example.com" },
+      // Created with --caching-disabled; the deploy job verifies it (scripts/hyperdrive-config.ts).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files" }],
+      "ratelimits": [
+        { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+        { "name": "API_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }
+      ]
+    }
+  }
+}

@@ -1,0 +1,45 @@
+import type { Database } from '@bms/database';
+import type { AuthInstance } from '../modules/identity/infrastructure/auth';
+import type { TenantContext } from '../shared/context';
+import type { FileStorage } from '../shared/storage';
+import type { EmailSender } from '../shared/email';
+
+/** Cloudflare bindings and secrets (see wrangler.jsonc and .dev.vars). */
+export interface Env {
+  ENVIRONMENT: 'development' | 'staging' | 'production' | 'test';
+  /** Public origin of the app, e.g. https://app.example.com */
+  APP_URL: string;
+  BETTER_AUTH_SECRET: string;
+  /** Hyperdrive binding in deployed environments. */
+  HYPERDRIVE?: { connectionString: string };
+  /** Direct connection string (local development / tests without Hyperdrive). */
+  DATABASE_URL?: string;
+  ASSETS?: { fetch: (req: Request) => Promise<Response> };
+  /** Cloudflare Workers rate limiting binding. */
+  AUTH_RATE_LIMITER?: { limit: (opts: { key: string }) => Promise<{ success: boolean }> };
+  API_RATE_LIMITER?: { limit: (opts: { key: string }) => Promise<{ success: boolean }> };
+  FILES?: R2Bucket;
+  /** Transactional email (optional). Without it, staff onboarding uses temporary passwords. */
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+}
+
+export interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AppVariables {
+  requestId: string;
+  db: Database;
+  auth: AuthInstance;
+  user: SessionUser | null;
+  sessionId: string | null;
+  tenant: TenantContext;
+  platformRole: 'super_admin' | 'support' | null;
+  storage: FileStorage | null;
+  email: EmailSender;
+}
+
+export type AppEnv = { Bindings: Env; Variables: AppVariables };

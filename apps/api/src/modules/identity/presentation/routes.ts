@@ -1,0 +1,90 @@
+import { Hono } from 'hono';
+import { changePasswordSchema, registerSchema, userPreferencesSchema } from '@bms/contracts';
+import { AppError, BusinessRuleError, ConflictError } from '@bms/shared';
+import type { AppEnv } from '../../../config/env';
+import { rateLimit, requestMeta, requireUser } from '../../../middleware/core';
+import { tenant } from '../../../middleware/tenant';
+import { created, ok } from '../../../shared/response';
+import { validate } from '../../../shared/validation';
+import { createOrganization, DEFAULT_THEME } from '../../tenancy/application/organization-service';
+import { OrganizationRepository } from '../../tenancy/infrastructure/organization-repository';
+import { UserAccountRepository } from '../infrastructure/user-account-repository';
+
+function mapAuthError(err: unknown): never {
+  const e = err as { statusCode?: number; status?: string | number; body?: { code?: string; message?: string }; message?: string };
+  if (e && typeof e === 'object' && 'statusCode' in e && typeof e.statusCode === 'number') {
+    const code = e.body?.code ?? '';
+    if (code.includes('USER_ALREADY_EXISTS') || e.statusCode === 422) throw new ConflictError(e.body?.message ?? 'An account with this email already exists');
+    throw new AppError(e.statusCode === 401 ? 'UNAUTHENTICATED' : 'VALIDATION_ERROR', e.body?.message ?? e.message ?? 'Authentication error', e.statusCode);
+  }
+  throw err;
+}
+
+export const identityRoutes = new Hono<AppEnv>()
+  /** Register an account and its business in one step (Free plan assigned automatically). */
+  .post('/registration', rateLimit('auth'), validate('json', registerSchema), async (c) => {
+    const input = c.req.valid('json');
+    const auth = c.get('auth');
+    const result = await auth.api
+      .signUpEmail({ body: { name: input.name, email: input.email, password: input.password }, returnHeaders: true, headers: c.req.raw.headers })
+      .catch(mapAuthError);
+    const userId = result.response.user.id;
+    const { organization } = await createOrganization(c.get('db'), { id: userId }, { name: input.businessName }, requestMeta(c));
+    for (const cookie of result.headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true });
+    return created(c, { user: { id: userId, name: input.name, email: input.email }, organization: { id: organization.id, name: organization.name } });
+  })
+
+  /** Create an additional business for the signed-in user (or recover a registration whose business step failed). */
+  .post('/organizations', requireUser(), rateLimit('api'), validate('json', registerSchema.pick({ businessName: true })), async (c) => {
+    const { organization } = await createOrganization(c.get('db'), c.get('user')!, { name: c.req.valid('json').businessName }, requestMeta(c));
+    return created(c, { id: organization.id, name: organization.name });
+  })
+
+  .get('/me', requireUser(), async (c) => {
+    const u = c.get('user')!;
+    const account = new UserAccountRepository(c.get('db'), u.id);
+    const [memberships, platformRole] = await Promise.all([account.memberships(), account.platformRole()]);
+    return ok(c, {
+      user: u,
+      memberships: memberships.map((m) => ({ ...m, onboardingCompleted: !!m.onboardingCompleted })),
+      platformRole,
+    });
+  })
+
+  /** Everything the UI needs to render for the active business: permissions, entitlements, theme. */
+  .get('/me/context', requireUser(), tenant(), async (c) => {
+    const t = c.get('tenant');
+    const orgRepo = new OrganizationRepository(c.get('db'), t.organizationId);
+    const [org, settings, preferences] = await Promise.all([orgRepo.organization(), orgRepo.settings(), new UserAccountRepository(c.get('db'), t.userId).touchMembership(t.memberId)]);
+    return ok(c, {
+      organization: {
+        id: org.id, name: org.name, legalName: org.legalName, baseCurrency: org.baseCurrency, timezone: org.timezone,
+        onboardingCompleted: !!org.onboardingCompletedAt, taxId: org.taxId, address: org.address, phone: org.phone,
+      },
+      member: { id: t.memberId, isOwner: t.isOwner, mustChangePassword: t.mustChangePassword, preferences: preferences ?? { colorMode: 'system' } },
+      permissions: t.isOwner ? 'all' : [...t.permissions],
+      entitlements: t.entitlements,
+      theme: settings?.theme ?? DEFAULT_THEME,
+      settings: { allowNegativeStock: settings?.allowNegativeStock ?? false, receiptHeader: settings?.receiptHeader, receiptFooter: settings?.receiptFooter },
+      capabilities: { email: c.get('email').deliverable, attachments: !!c.get('storage') },
+    });
+  })
+
+  .patch('/me/preferences', requireUser(), tenant(), validate('json', userPreferencesSchema), async (c) => {
+    const t = c.get('tenant');
+    const prefs = c.req.valid('json');
+    await new UserAccountRepository(c.get('db'), t.userId).setPreferences(t.memberId, prefs);
+    return ok(c, prefs);
+  })
+
+  .post('/me/password', requireUser(), rateLimit('auth'), validate('json', changePasswordSchema), async (c) => {
+    const input = c.req.valid('json');
+    if (input.currentPassword === input.newPassword) throw new BusinessRuleError('Choose a password different from the current one');
+    const result = await c
+      .get('auth')
+      .api.changePassword({ body: { ...input, revokeOtherSessions: true }, headers: c.req.raw.headers, returnHeaders: true })
+      .catch(mapAuthError);
+    await new UserAccountRepository(c.get('db'), c.get('user')!.id).clearMustChangePassword();
+    for (const cookie of result.headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true });
+    return ok(c, { changed: true });
+  });

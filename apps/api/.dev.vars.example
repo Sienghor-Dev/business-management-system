@@ -1,0 +1,5 @@
+# Copy to .dev.vars for `wrangler dev`. Production: `wrangler secret put BETTER_AUTH_SECRET`.
+BETTER_AUTH_SECRET=replace-with-at-least-32-random-characters
+# Optional: real email delivery (otherwise emails are printed to the wrangler log in development).
+# RESEND_API_KEY=re_...
+# EMAIL_FROM=Business Management <no-reply@yourdomain.com>

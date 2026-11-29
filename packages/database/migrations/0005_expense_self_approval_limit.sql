@@ -1,0 +1,1 @@
+ALTER TABLE "finance_settings" ADD COLUMN "expense_self_approval_limit" numeric(19, 4) DEFAULT '0' NOT NULL;

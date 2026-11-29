@@ -1,0 +1,122 @@
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { tables } from '@bms/database';
+import { rowsOf } from '../../../shared/sequences';
+import { TenantRepository } from '../../../shared/repository';
+
+type SessionValues = Omit<typeof tables.cashSessions.$inferInsert, 'organizationId'>;
+
+export interface SessionTotals { cash_sales_base: string; cash_sales_fx: string; refunds: string; pay_ins: string; pay_outs: string }
+
+export class CashSessionRepository extends TenantRepository {
+  /** The cashier's open register session, if any (used to route POS cash to the register's account). */
+  async openSessionIdFor(cashierId: string) {
+    const [s] = await this.db
+      .select({ id: tables.cashSessions.id })
+      .from(tables.cashSessions)
+      .where(and(eq(tables.cashSessions.organizationId, this.organizationId), eq(tables.cashSessions.cashierId, cashierId), eq(tables.cashSessions.status, 'open')));
+    return s?.id ?? null;
+  }
+
+  private session(id: string) {
+    return and(eq(tables.cashSessions.id, id), eq(tables.cashSessions.organizationId, this.organizationId));
+  }
+
+  async openSessionOf(cashierId: string) {
+    const [s] = await this.db.select().from(tables.cashSessions).where(and(eq(tables.cashSessions.organizationId, this.organizationId), eq(tables.cashSessions.cashierId, cashierId), eq(tables.cashSessions.status, 'open')));
+    return s ?? null;
+  }
+
+  async defaultCashAccount() {
+    const [a] = await this.db
+      .select()
+      .from(tables.cashAccounts)
+      .where(and(eq(tables.cashAccounts.organizationId, this.organizationId), eq(tables.cashAccounts.accountKind, 'cash'), eq(tables.cashAccounts.active, true)))
+      .orderBy(desc(tables.cashAccounts.isDefault))
+      .limit(1);
+    return a ?? null;
+  }
+
+  async cashAccount(id: string) {
+    const [a] = await this.db.select().from(tables.cashAccounts).where(and(eq(tables.cashAccounts.id, id), eq(tables.cashAccounts.organizationId, this.organizationId)));
+    return a!;
+  }
+
+  async ledgerAccountByCode(code: string) {
+    const [a] = await this.db.select().from(tables.accounts).where(and(eq(tables.accounts.organizationId, this.organizationId), eq(tables.accounts.code, code)));
+    return a ?? null;
+  }
+
+  async insert(values: SessionValues) {
+    const [s] = await this.db.insert(tables.cashSessions).values({ ...values, organizationId: this.organizationId }).returning();
+    return s!;
+  }
+
+  async find(id: string, opts: { lock?: boolean } = {}) {
+    const q = this.db.select().from(tables.cashSessions).where(this.session(id));
+    const [s] = opts.lock ? await q.for('update') : await q;
+    return s ?? null;
+  }
+
+  async update(id: string, values: Partial<SessionValues>) {
+    await this.db.update(tables.cashSessions).set(values).where(this.session(id));
+  }
+
+  async insertMovement(values: Omit<typeof tables.cashSessionMovements.$inferInsert, 'organizationId'>) {
+    const [m] = await this.db.insert(tables.cashSessionMovements).values({ ...values, organizationId: this.organizationId }).returning();
+    return m!;
+  }
+
+  async setMovementEntry(id: string, journalEntryId: string | null) {
+    await this.db.update(tables.cashSessionMovements).set({ journalEntryId }).where(and(eq(tables.cashSessionMovements.id, id), eq(tables.cashSessionMovements.organizationId, this.organizationId)));
+  }
+
+  movements(sessionId: string) {
+    return this.db.select().from(tables.cashSessionMovements).where(and(eq(tables.cashSessionMovements.organizationId, this.organizationId), eq(tables.cashSessionMovements.sessionId, sessionId))).orderBy(desc(tables.cashSessionMovements.createdAt));
+  }
+
+  /** Cash taken and paid out during a session (base currency). */
+  async totals(sessionId: string): Promise<SessionTotals> {
+    const org = this.organizationId;
+    const [r] = rowsOf<SessionTotals>(
+      await this.db.execute(sql`
+        SELECT
+          coalesce((SELECT sum(p.amount_applied) FROM sale_payments p JOIN sales s ON s.id = p.sale_id
+                    WHERE s.organization_id = ${org} AND s.cash_session_id = ${sessionId} AND s.status = 'completed' AND p.method = 'cash' AND p.currency = s.currency), 0)::text AS cash_sales_base,
+          coalesce((SELECT sum(p.amount_applied) FROM sale_payments p JOIN sales s ON s.id = p.sale_id
+                    WHERE s.organization_id = ${org} AND s.cash_session_id = ${sessionId} AND s.status = 'completed' AND p.method = 'cash' AND p.currency <> s.currency), 0)::text AS cash_sales_fx,
+          coalesce((SELECT sum(total - receivable_credit) FROM sale_refunds WHERE organization_id = ${org} AND cash_session_id = ${sessionId} AND method = 'cash'), 0)::text AS refunds,
+          coalesce((SELECT sum(amount) FROM cash_session_movements WHERE organization_id = ${org} AND session_id = ${sessionId} AND movement_type = 'pay_in'), 0)::text AS pay_ins,
+          coalesce((SELECT sum(amount) FROM cash_session_movements WHERE organization_id = ${org} AND session_id = ${sessionId} AND movement_type = 'pay_out'), 0)::text AS pay_outs`),
+    );
+    return r!;
+  }
+
+  async varianceThreshold() {
+    const [s] = await this.db.select().from(tables.financeSettings).where(eq(tables.financeSettings.organizationId, this.organizationId));
+    return s?.cashVarianceApprovalThreshold ?? '0';
+  }
+
+  /** Recent sessions; `cashierId` limits to one cashier's own sessions. */
+  list(cashierId: string | null) {
+    const own = cashierId ? sql`AND s.cashier_id = ${cashierId}` : sql``;
+    return this.db
+      .execute(sql`
+        SELECT s.id, s.session_no AS "sessionNo", s.status, s.opened_at AS "openedAt", s.closed_at AS "closedAt", s.opening_float::text AS "openingFloat",
+               s.expected_cash::text AS "expectedCash", s.counted_cash::text AS "countedCash", s.variance::text AS variance, s.requires_approval AS "requiresApproval",
+               u.name AS "cashierName", l.name AS "locationName"
+        FROM cash_sessions s JOIN "user" u ON u.id = s.cashier_id JOIN locations l ON l.id = s.location_id
+        WHERE s.organization_id = ${this.organizationId} ${own}
+        ORDER BY s.opened_at DESC LIMIT 100`)
+      .then((r) => rowsOf<Record<string, unknown>>(r));
+  }
+
+  async detail(id: string) {
+    const [s] = await this.db
+      .select({ s: tables.cashSessions, cashierName: tables.user.name, accountName: tables.cashAccounts.name })
+      .from(tables.cashSessions)
+      .innerJoin(tables.user, eq(tables.user.id, tables.cashSessions.cashierId))
+      .innerJoin(tables.cashAccounts, eq(tables.cashAccounts.id, tables.cashSessions.cashAccountId))
+      .where(this.session(id));
+    return s ?? null;
+  }
+}

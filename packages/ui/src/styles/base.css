@@ -1,0 +1,53 @@
+/* Shared component primitives (global so RouterLinks can reuse button styles). */
+.ui-btn {
+  --btn-bg: var(--surface);
+  --btn-fg: var(--text);
+  --btn-border: var(--border-strong);
+  --btn-hover: var(--surface-hover);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  height: var(--control-h); padding: 0 var(--space-4);
+  border-radius: var(--radius-md); border: 1px solid var(--btn-border);
+  background: var(--btn-bg); color: var(--btn-fg);
+  font-weight: var(--weight-medium); font-size: var(--text-base); white-space: nowrap;
+  cursor: pointer; user-select: none; text-decoration: none !important;
+  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, transform var(--duration-fast) var(--ease-out), color var(--duration-fast) ease;
+  box-shadow: var(--shadow-sm);
+}
+.ui-btn:hover:not(:disabled) { background: var(--btn-hover); }
+.ui-btn:active:not(:disabled) { transform: translateY(1px) scale(0.99); }
+.ui-btn:disabled, .ui-btn[aria-disabled='true'] { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+.ui-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+.ui-btn--primary { --btn-bg: var(--primary); --btn-fg: var(--on-primary); --btn-border: transparent; --btn-hover: var(--primary-hover); }
+.ui-btn--danger { --btn-bg: var(--danger); --btn-fg: #fff; --btn-border: transparent; --btn-hover: var(--danger-strong); }
+.ui-btn--soft { --btn-bg: var(--primary-soft); --btn-fg: var(--primary-text); --btn-border: transparent; --btn-hover: var(--primary-soft-border); box-shadow: none; }
+.ui-btn--ghost { --btn-bg: transparent; --btn-border: transparent; --btn-hover: var(--surface-hover); box-shadow: none; }
+.ui-btn--sm { height: var(--control-h-sm); padding: 0 var(--space-3); font-size: var(--text-sm); border-radius: var(--radius-sm); }
+.ui-btn--lg { height: 48px; padding: 0 var(--space-6); font-size: var(--text-md); border-radius: var(--radius-lg); }
+.ui-btn--icon { width: var(--control-h); padding: 0; }
+.ui-btn--icon.ui-btn--sm { width: var(--control-h-sm); }
+.ui-btn--block { width: 100%; }
+
+.ui-control {
+  width: 100%; height: var(--control-h); padding: 0 var(--space-3);
+  border-radius: var(--radius-md); border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text);
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, background-color var(--duration-fast);
+  outline: none;
+}
+.ui-control::placeholder { color: var(--text-subtle); }
+.ui-control:hover:not(:disabled) { border-color: var(--text-subtle); }
+.ui-control:focus, .ui-control:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--focus-ring); }
+.ui-control input:focus-visible, .ui-control input:focus { box-shadow: none; outline: none; }
+.ui-control:disabled { background: var(--surface-sunken); color: var(--text-subtle); cursor: not-allowed; }
+.ui-control[aria-invalid='true'] { border-color: var(--danger); }
+.ui-control[aria-invalid='true']:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
+textarea.ui-control { height: auto; min-height: 88px; padding: var(--space-2) var(--space-3); resize: vertical; line-height: var(--leading-normal); }
+select.ui-control { appearance: none; padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
+
+.ui-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
+.ui-stack { display: flex; flex-direction: column; gap: var(--density-gap); }
+.ui-row { display: flex; align-items: center; gap: var(--space-2); }
+.ui-grid { display: grid; gap: var(--density-gap); }
+.ui-divider { height: 1px; background: var(--border); border: 0; margin: var(--space-4) 0; }
+.ui-link-button { background: none; border: 0; padding: 0; color: var(--primary-text); cursor: pointer; font-weight: var(--weight-medium); }
+.ui-link-button:hover { text-decoration: underline; text-underline-offset: 3px; }

@@ -1,0 +1,67 @@
+# Delivery status
+
+## Phase 0 — Audit ✅
+Greenfield: the directory was empty (no code, schema or configuration to preserve). Toolchain installed: pnpm 12, PostgreSQL 17 (project-local cluster), Playwright Chromium.
+
+## Phase 1 — Architecture foundation ✅
+Docs in `docs/`: PRD with assumptions, architecture, database design + ERD, entitlement matrix, accounting posting rules, Cambodia tax configuration, workflows, API conventions, design system, deployment, decision log.
+
+## Phase 2 — Platform foundation ✅
+Better Auth sessions; registration + onboarding; multi-tenant membership with uniform 403 for foreign tenants; action-level RBAC with default + module role templates; feature-derived entitlement guard; plans/modules/features/limits/prices as data; subscription lifecycle (8 states, manual + scheduled transitions, history); overrides; platform admin API + UI; audit log (append-only); design tokens with AA-enforced theming; 38-component UI library.
+
+## Phase 3 — Free Stock Management ✅
+Dashboard; products (variants, CSV import/export, barcode, minimum stock, tracking toggle); categories (tree) & units; stock operations with reasons/references; immutable movement ledger + locked balances; negative-stock policy; low-stock notifications; stock counts; transfers; POS (search/scan, discounts by permission, mixed KHR/USD cash, card/transfer/KHQR, idempotent checkout, receipts/print); voids; partial refunds with restock; sales history; operational reports with CSV; users/roles UI; branding; exchange rates; subscription marketplace.
+
+### Verification
+| Suite | Result |
+|---|---|
+| Domain unit tests (decimal, dates, entitlements, costing, sale calculator, CSV, theme contrast) | ✅ |
+| PGlite integration + API tests (Scenarios A, B, H, I + voids/refunds/counts/import/variants/FX/idempotency) | ✅ 56 |
+| Real PostgreSQL concurrency (8 concurrent checkouts for 3 units → exactly 3; no lost updates) | ✅ 2 |
+| UI component tests + navigation tests | ✅ 11 |
+| Playwright E2E (Scenario A through the UI on the Workers runtime) | ✅ |
+| `pnpm lint`, `pnpm typecheck` (6 packages) | ✅ |
+
+## Phase 4 — Finance & Accounting ✅
+Posting engine (idempotent, balanced, period-checked), Cambodia chart of accounts + mappings, sales/refund/void/stock postings, suppliers & purchases (landed cost, partial receipts via transit account, returns with price variance, FX payments), expenses (approval accrual, payments, VAT, withholding, recurring + cron), cash & bank (transfers, reconciliation), cash register sessions with variance approval, customers & receivables, opening balances with validation, period close/reopen with checklist and year-end closing, financial statements and reports. API tests: Scenarios C, D, E, G.
+
+## Phase 5 — Tax & Payroll ✅
+Versioned VAT codes/rates, tax profile, withholding rules, salary tax (resident progressive, non-resident flat, FBT), NSSF with floor/ceiling; employees, effective-dated compensation, allowances, advances, payroll runs (calculate → approve accrual → pay), payslips. API test: Scenario F (figures match hand calculation).
+## Phase 6 — Reporting & administration ✅
+OpenAPI 3.1 document generated from the live router (`/api/v1/openapi.json`, with permissions and package features per operation); receipt/invoice attachments on expenses and purchases (private R2, retained after approval/posting); email abstraction (Resend adapter, dev console, disabled-safe in production) with forgot/reset password pages and email invitations for staff; printable statements, payslips, journals and receipts (browser Save as PDF); mobile pass (two-column KPI grid, sticky POS charge bar, header overflow).
+
+## Phase 7 — Final quality & deployment ✅ (code) · ⏳ (accounts)
+CI (lint, typecheck, tests with a PostgreSQL service, bundle dry-run, Playwright E2E), guarded production deploy through a protected GitHub environment with migrations first and a health check, nightly verified backups to R2 plus a restore drill script with integrity checks, tenant-isolation security tests and a query audit. Production bundle: 646 KiB gzip.
+
+### Requirement gap review (after Phase 7) ✅
+| Gap | Resolution |
+|---|---|
+| Repository pattern only in 3 modules | Every module has repositories; services and routes contain no SQL (enforced by `test/architecture.test.ts`) |
+| Costing method not a visible setting | Accounting policies tab; costing-policy registry; locked once stock is valued |
+| No explicit bank deposit / withdrawal | "Move money" → Deposit cash to bank / Withdraw cash from bank, direction-checked |
+| PDF only via browser print | Server-generated PDFs for all financial reports, trial balance, payroll summary and payslips (Khmer shaped correctly) |
+| Generic API response documentation | Inferred response schemas for 202 of 206 operations |
+
+Found and fixed during this work: PATCH requests silently reset omitted fields to defaults (Zod `.partial()`); low-stock alerts were never raised after a product edit (same cause); the expense "Already paid" option could be dropped while still reporting success; salary-tax brackets were read across organizations (filtered before display); float comparisons on a loan instalment and exchange rate; exchange-rate deletion was not audited; `/reports/products` redirected instead of returning JSON.
+
+### Verification
+| Suite | Result |
+|---|---|
+| Package unit/component tests | ✅ 30 |
+| API: integration + API tests (Scenarios A–I, attachments, email, OpenAPI, tenant isolation, PDFs, endpoint coverage, partial updates, architecture) + real-PostgreSQL concurrency | ✅ 136 |
+| Playwright: free journey; finance/payroll journey; operations journey; cash deposit + accounting policies + PDF download (Workers runtime) | ✅ 4 |
+| `pnpm lint`, `pnpm typecheck`, `pnpm build` (Worker bundle 1.2 MB gzip) | ✅ |
+
+## Independent audit (2026-11-29) and fixes
+An independent audit (`docs/audits/audit-report-phase-7.md`) found 18 issues (6 P1). All were verified and fixed in priority order with regression tests; see `docs/audits/fix-tracking-phase-7.md`. Highlights: balanced partial VAT refunds and exact refund remainders; refunds of credit sales settle the receivable first; closed periods and the books start can no longer be bypassed (also enforced by a trigger); the ledger keeps recording during a Finance lapse; NSSF bands are versioned and apply to all three schemes; Hyperdrive must run with caching disabled (deploy gate); idempotent checkout under concurrent retries; ledger-based AR/AP aging; expense self-approval policy; VAT return bases. Open: F-06 staging check and F-18 need your accounts; F-13 prepayment of tax on income and the F-16 platform-core cycle need a decision.
+
+## What needs your accounts (not doable from code)
+* Create the Neon project and Hyperdrive config; put the Hyperdrive id and your domain (`APP_URL`) in `apps/api/wrangler.jsonc` (`env.production`).
+* Create R2 buckets `bms-files` and `bms-backups` (+ lifecycle rule ≥ 7 years on backups).
+* Add the GitHub `production` environment secrets/variables listed in `docs/deployment-guide.md`, and required reviewers.
+* Optional: a Resend account and verified sender domain for email (`RESEND_API_KEY`, `EMAIL_FROM`).
+* Have a Cambodian tax adviser review the seeded tax configuration (`docs/cambodia-tax-configuration.md`) before relying on it for filings — the system does not claim GDT certification.
+
+## Possible next steps
+* A payment provider for subscription billing (none was specified; plan changes are recorded by platform admins).
+* Emailing payslips (the PDF and email pieces both exist).
