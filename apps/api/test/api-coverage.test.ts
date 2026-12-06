@@ -177,4 +177,20 @@ describe('API coverage: platform administration', () => {
     const requests = ok(await admin.get('/platform/requests'), 'requests');
     ok(await admin.post(`/platform/requests/${requests[0].r.id}/resolve`, { status: 'fulfilled' }), 'resolve request');
   });
+
+  it('approving a request activates the requested plan in one step', async () => {
+    ok(await owner.post('/subscription/requests', { planCode: 'payroll', note: 'Paid by bank transfer' }), 'payroll request');
+    const open = (ok(await admin.get('/platform/requests'), 'requests') as any[]).find((x) => x.planCode === 'payroll' && x.r.status === 'open');
+    expect(open, 'open payroll request').toBeTruthy();
+    // Business members cannot approve their own request.
+    expect((await owner.post(`/platform/requests/${open.r.id}/approve`, { periodMonths: 1 })).status).toBe(403);
+    const res = ok(await admin.post(`/platform/requests/${open.r.id}/approve`, { periodMonths: 12, note: 'INV-2026-001' }), 'approve');
+    expect(res.request.status).toBe('fulfilled');
+    expect(res.subscription.status).toBe('active');
+    const mine = ok(await owner.get('/subscription'), 'owner subscription');
+    expect(mine.entitlements.subscriptions.find((s: any) => s.planCode === 'payroll')?.status).toBe('active');
+    expect(mine.requests.find((r: any) => r.id === open.r.id)?.status).toBe('fulfilled');
+    // A second approval must not extend the subscription again.
+    expect((await admin.post(`/platform/requests/${open.r.id}/approve`, { periodMonths: 12 })).status).toBe(404);
+  });
 });

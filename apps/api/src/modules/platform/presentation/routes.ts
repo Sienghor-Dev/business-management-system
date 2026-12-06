@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { assignSubscriptionSchema, changeSubscriptionStatusSchema, featureOverrideSchema, moduleUpdateSchema, planSchema, requiredText, uuid } from '@bms/contracts';
+import { assignSubscriptionSchema, changeSubscriptionStatusSchema, featureOverrideSchema, moduleUpdateSchema, optionalText, planSchema, requiredText, uuid } from '@bms/contracts';
 import type { AppEnv } from '../../../config/env';
 import { requirePlatformAdmin } from '../../../middleware/core';
 import { created, ok } from '../../../shared/response';
@@ -65,6 +65,10 @@ export const platformRoutes = new Hono<AppEnv>()
     ok(c, await svc(c).updateModule(c.req.valid('param').code, c.req.valid('json'))),
   )
   .get('/requests', async (c) => ok(c, await svc(c).listRequests()))
+  /** One-step approval: activates the requested plan and closes the request. */
+  .post('/requests/:id/approve', superAdmin, validate('param', orgParam), validate('json', z.object({ periodMonths: z.number().int().min(1).max(60).default(1), note: optionalText(500) })), async (c) =>
+    ok(c, await svc(c).approveRequest(c.req.valid('param').id, c.req.valid('json'))),
+  )
   .post('/requests/:id/resolve', superAdmin, validate('param', orgParam), validate('json', z.object({ status: z.enum(['fulfilled', 'rejected']) })), async (c) =>
     ok(c, await svc(c).resolveRequest(c.req.valid('param').id, c.req.valid('json').status)),
   );
