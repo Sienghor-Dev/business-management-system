@@ -1,6 +1,6 @@
 # Plan B — Dual-currency operation (USD + KHR)
 
-Status: **B1–B5 built** (2026-12-06); B6 not started. Tax-adviser decisions 1–4 are still open.
+Status: **B1–B6 built** (2026-12-06): Plan B is complete. Tax-adviser decisions 1–4 remain open (see below). Tax-adviser decisions 1–4 are still open.
 Prerequisite: Plan A (change base currency before trading) — shipped in `b13b38d`.
 
 ### What B1–B3 delivered
@@ -73,6 +73,24 @@ Prerequisite: Plan A (change base currency before trading) — shipped in `b13b3
 * **Tests:** two B5 cases in `apps/api/test/dual-currency.test.ts` (saved vs entered rate, entry and
   reversal lines, re-run posts the difference, next month neutral, missing rate, permissions);
   `e2e/fx-revaluation.spec.ts`.
+
+### What B6 delivered
+
+* **Profit & loss and balance sheet in the other currency** (Financial reports → *Show amounts in*;
+  `displayCurrency` on `/finance/reports/profit-and-loss` and `/balance-sheet`, also for PDF).
+* **P&L at the average rate** of the period: the rate in force on each day (latest saved on or before it),
+  averaged over the days that have one, quoted dollar first. **Balance sheet at the closing rate** (latest
+  saved on or before the date). Subtotals are re-added from the converted lines; on the balance sheet the
+  rounding of individual lines is shown as "Rounding on translation" in equity, so it still balances.
+* Every translated statement says which rate and method were used and that the books are kept in the base
+  currency. Nothing is posted or stored; tax returns, CSV exports and the ledger stay in the base currency.
+* Simplification: equity is translated at the closing rate too (a strict IAS 21 presentation would keep
+  equity at historical rates with a translation reserve); acceptable for a management view, noted for the
+  adviser.
+* **Tests:** `finance/domain/translation.test.ts`, two B6 cases in `apps/api/test/dual-currency.test.ts`,
+  `e2e/report-translation.spec.ts`.
+* Not translated: cash flow, aging, tax summary and the dashboard (dashboard sales already show the total in
+  both currencies at the till).
 
 **Known limits (B1–B3):** cash refunds are paid from the base-currency drawer; the second currency is fixed
 per base (KHR ↔ USD, VND → USD); cash steps are fixed (100 ៛, 1,000 ₫) rather than configurable.
@@ -186,7 +204,7 @@ For **you (product)**:
 5. ~~Default change currency at the POS~~ — **built as: riel by default, the cashier can switch** (dollars, or
    dollars + riel). Change if you prefer another default.
 6. ~~Who may override the day's rate~~ — **built as: managers only** (anyone with `sales.discount`).
-7. ~~Which phases first~~ — B1 → B5 done; B6 (reports in the second currency) is last. B5 uses an entered closing rate until decision 2 is answered.
+7. ~~Which phases first~~ — all of B1–B6 done. B5 uses an entered closing rate until decision 2 is answered.
 
 ## Out of scope
 

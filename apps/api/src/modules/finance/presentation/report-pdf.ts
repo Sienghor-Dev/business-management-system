@@ -10,18 +10,24 @@ type Section = { lines: { code: string; name: string; amount: string }[]; total:
 const ACCOUNT_COLS: PdfColumn[] = [{ label: 'Code', width: 0.9 }, { label: 'Account', width: 5 }, { label: 'Amount', width: 1.8, align: 'right' }];
 const DISCLAIMER = 'Prepared from the books in this system. Not an audited statement and not an official GDT filing.';
 
-function money(scope: ServiceScope) {
-  return moneyFormatter(scope.tenant.organization.baseCurrency);
+type Translated = { translation?: { currency: string; baseCurrency: string; method: 'average' | 'closing'; from: string; to: string; rate: string } };
+function money(scope: ServiceScope, d?: Translated) {
+  return moneyFormatter(d?.translation?.currency ?? scope.tenant.organization.baseCurrency);
 }
-const inBase = (scope: ServiceScope) => `amounts in ${scope.tenant.organization.baseCurrency}`;
+/** "amounts in KHR", or for a translated statement the rate used and a reminder that the books are in the base currency. */
+const inBase = (scope: ServiceScope, d?: Translated) => {
+  const t = d?.translation;
+  if (!t) return `amounts in ${scope.tenant.organization.baseCurrency}`;
+  return `amounts in ${t.currency}, translated at the ${t.method === 'average' ? 'average' : 'closing'} rate 1 ${t.from} = ${Number(t.rate).toLocaleString('en-US', { maximumFractionDigits: 4 })} ${t.to} (books kept in ${t.baseCurrency})`;
+};
 
 function sectionRows(m: ReturnType<typeof money>, s: Section, totalLabel: string): PdfRow[] {
   return [...s.lines.map((l) => ({ cells: [l.code, l.name, m(l.amount)] })), { cells: ['', totalLabel, m(s.total)], style: 'subtotal' as const }];
 }
 
-export async function profitAndLossPdf(scope: ServiceScope, d: Result<FinancialReports['profitAndLoss']>) {
-  const m = money(scope);
-  const r = await startReport(scope, 'Profit & Loss', `${periodLabel(d.from, d.to)} · ${inBase(scope)}`, { disclaimer: DISCLAIMER });
+export async function profitAndLossPdf(scope: ServiceScope, d: Result<FinancialReports['profitAndLoss']> & Translated) {
+  const m = money(scope, d);
+  const r = await startReport(scope, 'Profit & Loss', `${periodLabel(d.from, d.to)} · ${inBase(scope, d)}`, { disclaimer: DISCLAIMER });
   r.heading('Revenue').table(ACCOUNT_COLS, sectionRows(m, d.revenue, 'Total revenue'));
   r.heading('Cost of goods sold').table(ACCOUNT_COLS, sectionRows(m, d.cogs, 'Total cost of goods sold'));
   r.keyValues([[`Gross profit${d.grossMargin ? ` (${d.grossMargin}% margin)` : ''}`, m(d.grossProfit), 'total']]);
@@ -33,14 +39,15 @@ export async function profitAndLossPdf(scope: ServiceScope, d: Result<FinancialR
   return r;
 }
 
-export async function balanceSheetPdf(scope: ServiceScope, d: Result<FinancialReports['balanceSheet']>) {
-  const m = money(scope);
-  const r = await startReport(scope, 'Balance Sheet', `As of ${fmtDate(d.asOf)} · ${inBase(scope)}`, { disclaimer: DISCLAIMER });
+export async function balanceSheetPdf(scope: ServiceScope, d: Result<FinancialReports['balanceSheet']> & Translated & { translationRounding?: string }) {
+  const m = money(scope, d);
+  const r = await startReport(scope, 'Balance Sheet', `As of ${fmtDate(d.asOf)} · ${inBase(scope, d)}`, { disclaimer: DISCLAIMER });
   r.heading('Assets').table(ACCOUNT_COLS, sectionRows(m, d.assets, 'Total assets'));
   r.heading('Liabilities').table(ACCOUNT_COLS, sectionRows(m, d.liabilities, 'Total liabilities'));
   r.heading('Equity').table(ACCOUNT_COLS, [
     ...d.equity.lines.map((l) => ({ cells: [l.code, l.name, m(l.amount)] })),
     { cells: ['', 'Current period earnings (not yet closed)', m(d.equity.currentEarnings)] },
+    ...(d.translationRounding && Number(d.translationRounding) ? [{ cells: ['', 'Rounding on translation', m(d.translationRounding)] }] : []),
     { cells: ['', 'Total equity', m(d.equity.total)], style: 'subtotal' },
   ]);
   r.keyValues([['Total liabilities and equity', m(d.totalLiabilitiesAndEquity), 'total']]);

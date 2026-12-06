@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { Download, FileText, Printer } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiDataTable, UiDatePicker, UiPageHeader, UiSelect, UiSkeleton, formatDate, formatMoney, formatQuantity, useToast } from '@bms/ui';
+import { secondCurrencyFor } from '@bms/shared';
 import { api, errorMessage } from '@/app/api';
 import { today } from '@/app/finance';
 import { useApiQuery } from '@/app/query';
@@ -40,13 +41,25 @@ const ENDPOINT: Record<string, string> = {
 /** Aging (Phase 8): FIFO applies payments to the oldest open documents; explicit uses the recorded allocations. */
 const allocation = ref<'fifo' | 'explicit'>('fifo');
 const isAging = computed(() => report.value === 'ar' || report.value === 'ap');
-const params = computed(() => (def.value?.range ? { from: from.value, to: to.value } : isAging.value ? { asOf: to.value, allocation: allocation.value } : { asOf: to.value }));
+/** B6: P&L and balance sheet can be shown in the other currency (translated; the books stay in the base currency). */
+const second = computed(() => secondCurrencyFor(cur.value));
+const showIn = ref('');
+const canTranslate = computed(() => !!second.value && (report.value === 'pl' || report.value === 'bs'));
+const display = computed(() => (canTranslate.value && showIn.value ? { displayCurrency: showIn.value } : {}));
+const params = computed(() => ({ ...(def.value?.range ? { from: from.value, to: to.value } : isAging.value ? { asOf: to.value, allocation: allocation.value } : { asOf: to.value }), ...display.value }));
 // Each report has its own shape; every template branch reads only its own fields.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const q = useApiQuery(computed(() => ['finance', 'report', report.value, params.value]), () => { const key = report.value; return api.get<{ data: any }>(ENDPOINT[key]!, params.value).then((r) => ({ key, data: r.data })); }, { keepPrevious: true });
 // Placeholder data from the previous report must never render in another report's layout.
 const d = computed(() => (q.data.value?.key === report.value ? q.data.value.data : undefined));
-const m = (v: unknown) => formatMoney(v as string, cur.value);
+const shownIn = computed(() => (d.value?.translation?.currency as string | undefined) ?? cur.value);
+const m = (v: unknown) => formatMoney(v as string, shownIn.value);
+const translationNote = computed(() => {
+  const t = d.value?.translation;
+  if (!t) return '';
+  const rate = `1 ${t.from} = ${formatMoney(t.rate, t.to)}`;
+  return t.method === 'average' ? `Translated at the average rate ${rate} (${t.days} day${t.days === 1 ? '' : 's'}) · books kept in ${t.baseCurrency}` : `Translated at the closing rate ${rate} (rate of ${formatDate(t.rateDate)}) · books kept in ${t.baseCurrency}`;
+});
 const toast = useToast();
 const print = () => window.print();
 const pdfBusy = ref(false);
@@ -80,14 +93,17 @@ const sections = (pl: { revenue: Section; cogs: Section; expenses: Section; othe
       <template v-if="def?.range"><UiDatePicker v-model="from" aria-label="From" /><span class="muted">to</span></template>
       <span v-else class="muted">as of</span>
       <UiDatePicker v-model="to" aria-label="To" />
+      <UiSelect v-if="canTranslate" v-model="showIn" :options="[{ value: '', label: `In ${cur} (books)` }, { value: second!, label: `In ${second} (translated)` }]" aria-label="Show amounts in" />
       <UiSelect v-if="isAging" v-model="allocation" :options="[{ value: 'fifo', label: 'Oldest first (FIFO)' }, { value: 'explicit', label: 'As allocated' }]" aria-label="Payment allocation" />
     </div>
     <UiCard class="statement">
       <header class="st-head">
         <h2>{{ session.organization?.legalName ?? session.organization?.name }}</h2>
         <p class="st-title">{{ def?.label }}</p>
-        <p class="muted">{{ def?.range ? `${formatDate(from)} – ${formatDate(to)}` : `As of ${formatDate(to)}` }} · {{ cur }}<template v-if="isAging"> · {{ allocation === 'fifo' ? 'payments applied oldest first' : 'payments as allocated' }}</template></p>
+        <p class="muted">{{ def?.range ? `${formatDate(from)} – ${formatDate(to)}` : `As of ${formatDate(to)}` }} · {{ shownIn }}<template v-if="isAging"> · {{ allocation === 'fifo' ? 'payments applied oldest first' : 'payments as allocated' }}</template></p>
       </header>
+      <p v-if="translationNote" class="translated">{{ translationNote }}. For information only: tax returns and exports use {{ cur }}.</p>
+      <UiAlert v-if="q.isError.value && showIn" tone="warning" class="mb">{{ errorMessage(q.error.value) }}</UiAlert>
       <UiSkeleton v-if="!d" :lines="8" />
       <template v-else-if="report === 'pl'">
         <template v-for="sec in sections(d)" :key="sec.title">
@@ -105,7 +121,7 @@ const sections = (pl: { revenue: Section; cogs: Section; expenses: Section; othe
         <UiAlert v-if="!d.balanced" tone="danger" class="mb">Assets do not equal liabilities + equity. Check opening balances.</UiAlert>
         <div class="st-section"><h3>Assets</h3><div v-for="l in d.assets.lines" :key="l.accountId" class="st-line"><span><span class="mono subtle">{{ l.code }}</span> {{ l.name }}</span><span class="tabular">{{ m(l.amount) }}</span></div><div class="st-line st-key"><span>Total assets</span><span class="tabular">{{ m(d.assets.total) }}</span></div></div>
         <div class="st-section"><h3>Liabilities</h3><div v-for="l in d.liabilities.lines" :key="l.accountId" class="st-line"><span><span class="mono subtle">{{ l.code }}</span> {{ l.name }}</span><span class="tabular">{{ m(l.amount) }}</span></div><div class="st-line st-sub"><span>Total liabilities</span><span class="tabular">{{ m(d.liabilities.total) }}</span></div></div>
-        <div class="st-section"><h3>Equity</h3><div v-for="l in d.equity.lines" :key="l.accountId" class="st-line"><span><span class="mono subtle">{{ l.code }}</span> {{ l.name }}</span><span class="tabular">{{ m(l.amount) }}</span></div><div class="st-line"><span>Current earnings (not yet closed)</span><span class="tabular">{{ m(d.equity.currentEarnings) }}</span></div><div class="st-line st-sub"><span>Total equity</span><span class="tabular">{{ m(d.equity.total) }}</span></div></div>
+        <div class="st-section"><h3>Equity</h3><div v-for="l in d.equity.lines" :key="l.accountId" class="st-line"><span><span class="mono subtle">{{ l.code }}</span> {{ l.name }}</span><span class="tabular">{{ m(l.amount) }}</span></div><div class="st-line"><span>Current earnings (not yet closed)</span><span class="tabular">{{ m(d.equity.currentEarnings) }}</span></div><div v-if="Number(d.translationRounding ?? 0)" class="st-line"><span>Rounding on translation</span><span class="tabular">{{ m(d.translationRounding) }}</span></div><div class="st-line st-sub"><span>Total equity</span><span class="tabular">{{ m(d.equity.total) }}</span></div></div>
         <div class="st-line st-total"><span>Total liabilities & equity</span><span class="tabular">{{ m(d.totalLiabilitiesAndEquity) }}</span></div>
       </template>
       <template v-else-if="report === 'cf'">
@@ -182,4 +198,5 @@ const sections = (pl: { revenue: Section; cogs: Section; expenses: Section; othe
 .st-total { font-weight: var(--weight-bold); font-size: var(--text-md); border-top: 2px solid var(--text); border-bottom: 3px double var(--text); margin-top: var(--space-3); padding: 8px 0; }
 .note { margin-top: var(--space-4); }
 @media print { .statement { max-width: none; border: 0; box-shadow: none; } }
+.translated { margin: calc(-1 * var(--space-2)) 0 var(--space-4); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--primary-soft); color: var(--primary-text); font-size: var(--text-sm); text-align: center; }
 </style>

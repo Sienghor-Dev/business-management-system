@@ -15,6 +15,8 @@ import { OpeningBalanceService } from '../application/opening-balance-service';
 import { PeriodService } from '../application/period-service';
 import { FxRevaluationService } from '../application/fx-revaluation-service';
 import { FinancialReports } from '../infrastructure/financial-report-queries';
+import { ReportTranslation, type TranslationInfo } from '../application/report-translation';
+import { translateBalanceSheet, translateProfitAndLoss } from '../domain/translation';
 
 const idParam = z.object({ id: uuid });
 type C = Context<AppEnv>;
@@ -57,12 +59,27 @@ export const closingRoutes = new Hono<AppEnv>()
   .get('/finance/reports/profit-and-loss', requires('finance_reports.view'), validate('query', periodRangeQuery), async (c) => {
     const q = c.req.valid('query');
     const to = q.to ?? today(c);
-    const data = await reports(c).profitAndLoss(q.from ?? `${to.slice(0, 4)}-01-01`, to);
+    const from = q.from ?? `${to.slice(0, 4)}-01-01`;
+    let data: Awaited<ReturnType<FinancialReports['profitAndLoss']>> & { translation?: TranslationInfo } = await reports(c).profitAndLoss(from, to);
+    // B6: shown in the other currency at the period's average rate (display only).
+    const tr = new ReportTranslation(scopeOf(c));
+    const display = tr.target(q.displayCurrency);
+    if (display) {
+      const t = await tr.average(display, from, to);
+      data = { ...translateProfitAndLoss(data, t.convert), translation: t.info };
+    }
     return q.format === 'pdf' ? respondPdf(c, `profit-and-loss-${to}`, await profitAndLossPdf(scopeOf(c), data)) : ok(c, data);
   })
   .get('/finance/reports/balance-sheet', requires('finance_reports.view'), validate('query', periodRangeQuery), async (c) => {
     const q = c.req.valid('query');
-    const data = await reports(c).balanceSheet(q.asOf ?? q.to ?? today(c));
+    let data: Awaited<ReturnType<FinancialReports['balanceSheet']>> & { translation?: TranslationInfo; translationRounding?: string } = await reports(c).balanceSheet(q.asOf ?? q.to ?? today(c));
+    // B6: shown in the other currency at the closing rate (display only).
+    const tr = new ReportTranslation(scopeOf(c));
+    const display = tr.target(q.displayCurrency);
+    if (display) {
+      const t = await tr.closing(display, data.asOf);
+      data = { ...translateBalanceSheet(data, t.convert), translation: t.info };
+    }
     return q.format === 'pdf' ? respondPdf(c, `balance-sheet-${data.asOf}`, await balanceSheetPdf(scopeOf(c), data)) : ok(c, data);
   })
   .get('/finance/reports/cash-flow', requires('finance_reports.view'), validate('query', periodRangeQuery), async (c) => {

@@ -279,3 +279,40 @@ describe('B5 — month-end revaluation of foreign balances', () => {
     expect(n(posted.history[0].totalAdjustment)).toBe(-10000);
   });
 });
+
+describe('B6 — statements in the other currency', () => {
+  const day = (offset: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date(Date.now() + offset * 86_400_000));
+
+  it('shows the P&L at the average rate and the balance sheet at the closing rate, without touching the books', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/subscription/trials', { planCode: 'finance' }), 201);
+    // 4,000 for the first two days, 4,200 for the last two → average 4,100.
+    ok(await owner.post('/exchange-rates', { fromCurrency: 'USD', toCurrency: 'KHR', rate: '4000', rateDate: day(-3) }), 201);
+    ok(await owner.post('/exchange-rates', { fromCurrency: 'USD', toCurrency: 'KHR', rate: '4200', rateDate: day(-1) }), 201);
+    const p = ok(await owner.post('/products', { name: 'Consulting hour', sku: 'HR', sellingPrice: '41000', productType: 'service', trackInventory: false }), 201);
+    ok(await owner.post('/sales', { lines: [{ productId: p.id, quantity: '1' }], payments: [{ method: 'cash', amount: '41000' }] }), 201);
+
+    const books = ok(await owner.get(`/finance/reports/profit-and-loss?from=${day(-3)}&to=${day(0)}`));
+    const pl = ok(await owner.get(`/finance/reports/profit-and-loss?from=${day(-3)}&to=${day(0)}&displayCurrency=USD`));
+    expect({ revenue: n(pl.revenue.total), net: n(pl.netProfit), t: pl.translation }).toEqual({ revenue: 10, net: 10, t: expect.objectContaining({ currency: 'USD', baseCurrency: 'KHR', method: 'average', from: 'USD', to: 'KHR', rate: '4100', days: 4 }) });
+    expect(n(books.revenue.total)).toBe(41000);
+
+    // Balance sheet at the closing rate (4,200): cash 41,000 ៛ = $9.76, still balanced.
+    const bs = ok(await owner.get(`/finance/reports/balance-sheet?asOf=${day(0)}&displayCurrency=USD`));
+    expect({ assets: n(bs.assets.total), le: n(bs.totalLiabilitiesAndEquity), balanced: bs.balanced, method: bs.translation.method, rate: bs.translation.rate }).toEqual({ assets: 9.76, le: 9.76, balanced: true, method: 'closing', rate: '4200' });
+    // The books are unchanged and still in riel.
+    expect(n(ok(await owner.get(`/finance/reports/balance-sheet?asOf=${day(0)}`)).assets.total)).toBe(41000);
+
+    const pdf = await owner.get(`/finance/reports/profit-and-loss?from=${day(-3)}&to=${day(0)}&displayCurrency=USD&format=pdf`);
+    expect(pdf.status).toBe(200);
+    expect((await owner.get(`/finance/reports/balance-sheet?displayCurrency=VND`)).status).toBe(422);
+  });
+
+  it('asks for a rate when none is saved', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/subscription/trials', { planCode: 'finance' }), 201);
+    const r = await owner.get(`/finance/reports/balance-sheet?displayCurrency=USD`);
+    expect(r.status).toBe(422);
+    expect(JSON.stringify(r.body)).toMatch(/No USD\/KHR rate/);
+  });
+});

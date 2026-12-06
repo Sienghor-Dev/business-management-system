@@ -39,7 +39,8 @@ export const journalListQuery = paginationQuery.extend({
   accountId: uuid.optional(),
 });
 export const ledgerQuery = z.object({ accountId: uuid, from: isoDate.optional(), to: isoDate.optional() });
-export const periodRangeQuery = z.object({ from: isoDate.optional(), to: isoDate.optional(), asOf: isoDate.optional(), format: z.enum(['json', 'csv', 'pdf']).default('json') });
+/** `displayCurrency` (P&L and balance sheet): show the statement translated into the business's other currency. */
+export const periodRangeQuery = z.object({ from: isoDate.optional(), to: isoDate.optional(), asOf: isoDate.optional(), format: z.enum(['json', 'csv', 'pdf']).default('json'), displayCurrency: currencyCode.optional() });
 /** Aging: FIFO allocation by default; 'explicit' settles the document each payment was recorded against (Phase 8). */
 export const agingQuery = periodRangeQuery.extend({ allocation: z.enum(['fifo', 'explicit']).default('fifo') });
 
