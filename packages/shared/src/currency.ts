@@ -11,7 +11,6 @@ export interface CurrencyDefinition {
 export const CURRENCIES: Record<string, CurrencyDefinition> = {
   KHR: { code: 'KHR', name: 'Cambodian Riel', symbol: '៛', decimals: 0 },
   USD: { code: 'USD', name: 'US Dollar', symbol: '$', decimals: 2 },
-  THB: { code: 'THB', name: 'Thai Baht', symbol: '฿', decimals: 2 },
   VND: { code: 'VND', name: 'Vietnamese Dong', symbol: '₫', decimals: 0 },
 };
 

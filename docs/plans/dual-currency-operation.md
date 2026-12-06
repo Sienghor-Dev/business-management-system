@@ -119,7 +119,7 @@ For **you (product)**:
 * **Plan C**, changing the base currency after trading. It would be a period cut-over: close a month,
   convert closing balances at an agreed rate into opening balances in the new currency, and keep history
   in the old currency. Only after decision 1.
-* Currencies beyond the four supported (KHR, USD, THB, VND). THB/VND get the same mechanics for free.
+* Currencies beyond those supported (KHR, USD, VND; THB was removed on 2026-12-06). VND gets the same mechanics for free.
 
 ## Testing approach
 

@@ -81,7 +81,7 @@ const purchaseCodes = computed(() => (tax.data.value?.codes ?? []).filter((c) =>
           <UiFormField v-if="(locations.data.value?.length ?? 0) > 1" label="Receive into"><template #default="{ id }"><UiSelect :id="id" v-model="form.locationId" :options="(locations.data.value ?? []).map((l) => ({ value: l.id, label: l.name }))" placeholder="Default location" /></template></UiFormField>
           <UiFormField label="Bill date" required><template #default="{ id }"><UiDatePicker :id="id" v-model="form.purchaseDate" /></template></UiFormField>
           <UiFormField label="Due date"><template #default="{ id }"><UiDatePicker :id="id" v-model="form.dueDate" /></template></UiFormField>
-          <UiFormField label="Currency"><template #default="{ id }"><UiSelect :id="id" v-model="form.currency" :options="['KHR', 'USD', 'THB'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
+          <UiFormField label="Currency"><template #default="{ id }"><UiSelect :id="id" v-model="form.currency" :options="['KHR', 'USD'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
           <UiFormField v-if="form.currency !== session.currency" :label="`1 ${form.currency} = ? ${session.currency}`" hint="Blank = latest stored rate"><template #default="{ id }"><UiNumberInput :id="id" v-model="form.exchangeRate" :decimals="6" /></template></UiFormField>
         </div>
         <UiSwitch v-model="form.pricesIncludeTax" label="Unit costs include VAT" class="mt" />

@@ -65,7 +65,7 @@ const rates = useApiQuery(['exchange-rates'], () => api.get<{ data: Rate[] }>('/
 const rate = reactive({ fromCurrency: 'USD', toCurrency: session.currency === 'USD' ? 'KHR' : session.currency, rate: '', rateDate: new Intl.DateTimeFormat('en-CA', { timeZone: session.timezone }).format(new Date()) });
 const saveRate = useApiMutation(() => api.post('/exchange-rates', rate), { success: 'Exchange rate saved', invalidate: [['exchange-rates']], onSuccess: () => (rate.rate = '') });
 // Base currency: switchable until trading starts; existing prices and limits convert at the rate given.
-const CURRENCY_STRENGTH = ['USD', 'THB', 'KHR', 'VND'];
+const CURRENCY_STRENGTH = ['USD', 'KHR', 'VND'];
 const ccyOpen = ref(false);
 const ccy = reactive({ to: '', rate: '' });
 interface CurrencyPreview { from: string; to: string; allowed: boolean; reason: string | null; needsRate: boolean; converts: { products: number; approvalLimits: number; customerCreditLimits: number; openingBalanceLines: number } }
@@ -169,7 +169,7 @@ const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${
     <div v-else class="ui-stack">
       <UiCard v-if="canManage" title="Set an exchange rate" description="Used to accept foreign-currency cash at the POS and to convert foreign-currency documents.">
         <form class="rate-form" @submit.prevent="saveRate.mutate(undefined)">
-          <UiFormField label="1 unit of"><template #default="{ id }"><UiSelect :id="id" v-model="rate.fromCurrency" :options="['USD', 'KHR', 'THB', 'VND'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
+          <UiFormField label="1 unit of"><template #default="{ id }"><UiSelect :id="id" v-model="rate.fromCurrency" :options="['USD', 'KHR', 'VND'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
           <UiFormField label="equals"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="rate.rate" :currency="rate.toCurrency" /></template></UiFormField>
           <UiFormField label="Effective from"><template #default="{ id }"><UiDatePicker :id="id" v-model="rate.rateDate" /></template></UiFormField>
           <UiButton type="submit" variant="primary" :disabled="!rate.rate" :loading="saveRate.isPending.value">Save rate</UiButton>

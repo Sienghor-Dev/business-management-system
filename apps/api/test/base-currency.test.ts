@@ -27,7 +27,7 @@ describe('base currency change', () => {
 
     // A rate is required when there is something to convert, and it must name the two currencies.
     expect((await owner.post('/organization/base-currency', { currency: 'USD' })).status).toBe(422);
-    expect((await owner.post('/organization/base-currency', { currency: 'USD', rate: { fromCurrency: 'THB', toCurrency: 'KHR', rate: '120' } })).status).toBe(422);
+    expect((await owner.post('/organization/base-currency', { currency: 'USD', rate: { fromCurrency: 'VND', toCurrency: 'KHR', rate: '0.16' } })).status).toBe(422);
     expect(await profileCurrency(owner)).toBe('KHR');
 
     const res = await owner.post('/organization/base-currency', { currency: 'USD', rate: usdKhr('4100') });
