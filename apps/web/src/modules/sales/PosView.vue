@@ -2,9 +2,9 @@
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { Banknote, CreditCard, Landmark, Minus, PackageSearch, Percent, Plus, QrCode, ShoppingCart, Trash2, X } from 'lucide-vue-next';
-import { UiButton, UiCurrencyInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiTextInput, formatMoney, formatQuantity, useToast } from '@bms/ui';
-import { add, gt, mul, sub, toMoney, dec } from '@bms/shared';
+import { BadgePercent, Banknote, Clock, CreditCard, Landmark, Minus, PackageSearch, Plus, QrCode, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
+import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSelect, UiSkeleton, UiTextInput, formatMoney, formatQuantity, useToast } from '@bms/ui';
+import { CURRENCIES, add, gt, mul, sub, toMoney, dec } from '@bms/shared';
 import { api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
@@ -12,8 +12,11 @@ import type { Category, Product, SaleDetail } from '@/app/types';
 import { useQueryClient } from '@tanstack/vue-query';
 import ReceiptPanel from './ReceiptPanel.vue';
 
-interface CartLine { product: Product; quantity: string; discountAmount: string }
-interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: { productId: string; taxAmount: string; lineTotal: string }[] }
+/** A manual discount is typed as an amount or a percentage; `discountAmount` holds whichever the mode says. */
+type DiscountMode = 'amount' | 'percent';
+interface CartLine { product: Product; quantity: string; discountAmount: string; discountMode: DiscountMode }
+interface QuoteLine { productId: string; gross: string; taxAmount: string; lineTotal: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; manualDiscount?: string }
+interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[] }
 
 const session = useSession();
 const router = useRouter();
@@ -34,14 +37,32 @@ const topCategories = computed(() => (categories.data.value ?? []).filter((c) =>
 // Cart
 const cart = ref<CartLine[]>([]);
 const orderDiscount = ref('');
+const orderDiscountMode = ref<DiscountMode>('amount');
 const note = ref('');
+const symbol = computed(() => CURRENCIES[currency.value]?.symbol ?? currency.value);
+function toggleMode(line: CartLine | null) {
+  if (line) {
+    line.discountMode = line.discountMode === 'amount' ? 'percent' : 'amount';
+    line.discountAmount = '';
+  } else {
+    orderDiscountMode.value = orderDiscountMode.value === 'amount' ? 'percent' : 'amount';
+    orderDiscount.value = '';
+  }
+}
+
+// Customer: a saved customer when Customers & receivables is available (enables "Pay later"), otherwise just a name.
+const hasCustomers = computed(() => session.hasFeature('finance.receivables') && session.can('customers.view'));
+const customers = useApiQuery(['finance', 'customers', 'pos'], () => api.get<{ data: { id: string; name: string; phone?: string | null }[] }>('/finance/customers').then((r) => r.data), { enabled: () => hasCustomers.value });
+const customerId = ref('');
+const customerName = ref('');
+const customerOptions = computed(() => [{ value: '', label: 'Walk-in customer' }, ...(customers.data.value ?? []).map((c) => ({ value: c.id, label: c.phone ? `${c.name} · ${c.phone}` : c.name }))]);
 const available = (p: Product) => (p.trackInventory && p.productType === 'stock' ? Number(p.onHand ?? 0) : Infinity);
 function addProduct(p: Product) {
   const line = cart.value.find((l) => l.product.id === p.id);
   const nextQty = Number(line?.quantity ?? 0) + 1;
   if (nextQty > available(p) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${p.name}: ${formatQuantity(p.onHand)} available`);
   if (line) line.quantity = String(nextQty);
-  else cart.value.push({ product: p, quantity: '1', discountAmount: '' });
+  else cart.value.push({ product: p, quantity: '1', discountAmount: '', discountMode: 'amount' });
 }
 function setQty(line: CartLine, qty: number) {
   if (qty <= 0) return void (cart.value = cart.value.filter((l) => l !== line));
@@ -60,12 +81,20 @@ async function onScan() {
   }
 }
 
+/** Local estimate while the server quote (the source of truth, incl. promotions and tax) is on its way. */
+const manualOf = (l: CartLine) => (l.discountMode === 'percent' ? mul(mul(l.quantity, l.product.sellingPrice), dec(l.discountAmount || 0).div(100)) : dec(l.discountAmount || 0));
 const estimate = computed(() => {
   const gross = cart.value.reduce((s, l) => add(s, mul(l.quantity, l.product.sellingPrice)), dec(0));
-  const disc = cart.value.reduce((s, l) => add(s, l.discountAmount || 0), dec(0)).plus(orderDiscount.value || 0);
-  return { subtotal: toMoney(gross), discountTotal: toMoney(disc), taxTotal: '0', total: toMoney(sub(gross, disc)) };
+  const afterLines = cart.value.reduce((s, l) => s.minus(manualOf(l)), gross);
+  const order = orderDiscountMode.value === 'percent' ? afterLines.times(dec(orderDiscount.value || 0).div(100)) : dec(orderDiscount.value || 0);
+  const disc = gross.minus(afterLines).plus(order);
+  return { subtotal: toMoney(gross), discountTotal: toMoney(disc), taxTotal: '0', total: toMoney(sub(gross, disc)), lines: [] as QuoteLine[] };
 });
-const quoteBody = computed(() => ({ lines: cart.value.map((l) => ({ productId: l.product.id, quantity: l.quantity, discountAmount: l.discountAmount || '0' })), orderDiscount: orderDiscount.value || '0' }));
+const quoteBody = computed(() => ({
+  lines: cart.value.map((l) => ({ productId: l.product.id, quantity: l.quantity, ...(l.discountMode === 'percent' ? (l.discountAmount ? { discountPercent: l.discountAmount } : {}) : { discountAmount: l.discountAmount || '0' }) })),
+  ...(orderDiscountMode.value === 'percent' ? (orderDiscount.value ? { orderDiscountPercent: orderDiscount.value } : {}) : { orderDiscount: orderDiscount.value || '0' }),
+  ...(customerId.value ? { customerId: customerId.value } : customerName.value.trim() ? { customerName: customerName.value.trim() } : {}),
+}));
 const debouncedBody = ref(quoteBody.value);
 let qt: ReturnType<typeof setTimeout>;
 watch(quoteBody, (b) => {
@@ -73,11 +102,19 @@ watch(quoteBody, (b) => {
   qt = setTimeout(() => (debouncedBody.value = b), 200);
 }, { deep: true });
 const quote = useApiQuery(computed(() => ['sales', 'quote', JSON.stringify(debouncedBody.value)]), () => api.post<{ data: Quote }>('/sales/quote', debouncedBody.value).then((r) => r.data), { enabled: () => debouncedBody.value.lines.length > 0, keepPrevious: true });
-const totals = computed(() => (cart.value.length && quote.data.value && JSON.stringify(debouncedBody.value) === JSON.stringify(quoteBody.value) ? quote.data.value : estimate.value));
+const quoteFresh = computed(() => !!cart.value.length && !!quote.data.value && JSON.stringify(debouncedBody.value) === JSON.stringify(quoteBody.value));
+const totals = computed<Quote>(() => (quoteFresh.value ? quote.data.value! : estimate.value));
+/** Line amount after promotion and manual discount (before the order discount). */
+function lineAmount(l: CartLine, i: number) {
+  const q = quoteFresh.value ? totals.value.lines[i] : undefined;
+  if (q) return sub(q.gross, add(q.promotionDiscount ?? 0, q.manualDiscount ?? 0)).toString();
+  return sub(mul(l.quantity, l.product.sellingPrice), manualOf(l)).toString();
+}
+const promoOf = (i: number) => (quoteFresh.value ? totals.value.lines[i] : undefined);
 const itemCount = computed(() => cart.value.reduce((s, l) => s + Number(l.quantity), 0));
 
 // Checkout
-type Method = 'cash' | 'card' | 'bank_transfer' | 'qr';
+type Method = 'cash' | 'card' | 'bank_transfer' | 'qr' | 'credit';
 const checkoutOpen = ref(false);
 const method = ref<Method>('cash');
 const cashBase = ref('');
@@ -97,12 +134,14 @@ const quickCash = computed(() => {
   const rounded = notes.map((n) => Math.ceil(t / n) * n).filter((v, i, a) => v >= t && a.indexOf(v) === i);
   return [t, ...rounded.filter((v) => v !== t)].slice(0, 4);
 });
-const methods: { key: Method; label: string; icon: typeof Banknote }[] = [
+const methods = computed<{ key: Method; label: string; icon: typeof Banknote }[]>(() => [
   { key: 'cash', label: 'Cash', icon: Banknote },
   { key: 'card', label: 'Card', icon: CreditCard },
   { key: 'bank_transfer', label: 'Transfer', icon: Landmark },
   { key: 'qr', label: 'KHQR', icon: QrCode },
-];
+  // Selling on account needs a saved customer.
+  ...(customerId.value ? [{ key: 'credit' as const, label: 'Pay later', icon: Clock }] : []),
+]);
 function openCheckout() {
   method.value = 'cash';
   cashBase.value = '';
@@ -123,13 +162,18 @@ async function complete() {
             ...(Number(cashBase.value) > 0 || !Number(cashUsd.value) ? [{ method: 'cash', amount: cashBase.value || totals.value.total, currency: currency.value }] : []),
             ...(Number(cashUsd.value) > 0 && rate.value ? [{ method: 'cash', amount: cashUsd.value, currency: 'USD', exchangeRate: rate.value }] : []),
           ]
-        : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
+        : method.value === 'credit'
+          ? [{ method: 'credit', amount: totals.value.total, currency: currency.value }]
+          : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
     const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, note: note.value || null, payments }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
     checkoutOpen.value = false;
     cart.value = [];
     orderDiscount.value = '';
+    orderDiscountMode.value = 'amount';
     note.value = '';
+    customerId.value = '';
+    customerName.value = '';
     qc.invalidateQueries({ queryKey: [session.organizationId, 'products'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'dashboard'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'sales'] });
@@ -182,28 +226,40 @@ async function complete() {
     <aside ref="cartEl" class="pos__cart">
       <header class="cart__head">
         <h2><ShoppingCart /> Current sale</h2>
-        <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''">Clear</UiButton>
+        <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''; orderDiscountMode = 'amount'">Clear</UiButton>
       </header>
       <div class="cart__lines">
         <AnimatePresence>
-          <motion.div v-for="l in cart" :key="l.product.id" layout class="line" :initial="{ opacity: 0, x: 12 }" :animate="{ opacity: 1, x: 0 }" :exit="{ opacity: 0, x: -12, transition: { duration: 0.12 } }" :transition="{ duration: 0.18 }">
+          <motion.div v-for="(l, i) in cart" :key="l.product.id" layout class="line" :initial="{ opacity: 0, x: 12 }" :animate="{ opacity: 1, x: 0 }" :exit="{ opacity: 0, x: -12, transition: { duration: 0.12 } }" :transition="{ duration: 0.18 }">
             <div class="line__info">
               <span class="cell-title">{{ l.product.name }}</span>
               <span class="cell-sub tabular">{{ formatMoney(l.product.sellingPrice, currency) }} each</span>
-              <div v-if="canDiscount" class="line__disc"><Percent /><UiCurrencyInput v-model="l.discountAmount" :currency="currency" aria-label="Line discount" placeholder="Discount" /></div>
+              <span v-if="promoOf(i)?.promotionId" class="promo"><BadgePercent /> {{ promoOf(i)!.promotionName }} <span class="tabular">−{{ formatMoney(promoOf(i)!.promotionDiscount!, currency) }}</span></span>
+              <div v-if="canDiscount" class="line__disc">
+                <button type="button" class="unit" :aria-label="`Discount in ${l.discountMode === 'percent' ? 'percent' : currency}; switch`" @click="toggleMode(l)">{{ l.discountMode === 'percent' ? '%' : symbol }}</button>
+                <UiDecimalInput v-if="l.discountMode === 'percent'" v-model="l.discountAmount" suffix="%" aria-label="Line discount percent" placeholder="Discount" />
+                <UiCurrencyInput v-else v-model="l.discountAmount" :currency="currency" aria-label="Line discount" placeholder="Discount" />
+              </div>
             </div>
             <div class="line__qty">
               <button type="button" class="qty-btn" :aria-label="`Decrease ${l.product.name}`" @click="setQty(l, Number(l.quantity) - 1)"><Minus v-if="Number(l.quantity) > 1" /><Trash2 v-else /></button>
               <input class="qty-input tabular" :value="formatQuantity(l.quantity)" inputmode="decimal" :aria-label="`Quantity of ${l.product.name}`" @change="setQty(l, Number(($event.target as HTMLInputElement).value) || 0)" />
               <button type="button" class="qty-btn" :aria-label="`Increase ${l.product.name}`" @click="setQty(l, Number(l.quantity) + 1)"><Plus /></button>
             </div>
-            <strong class="line__total tabular">{{ formatMoney(sub(mul(l.quantity, l.product.sellingPrice), l.discountAmount || 0).toString(), currency) }}</strong>
+            <strong class="line__total tabular">{{ formatMoney(lineAmount(l, i), currency) }}</strong>
           </motion.div>
         </AnimatePresence>
         <UiEmptyState v-if="!cart.length" :icon="ShoppingCart" title="Cart is empty" description="Tap a product or scan a barcode to add it." compact />
       </div>
       <footer class="cart__foot">
-        <div v-if="canDiscount && cart.length" class="order-disc"><span class="muted">Order discount</span><UiCurrencyInput v-model="orderDiscount" :currency="currency" aria-label="Order discount" /></div>
+        <div class="customer"><User />
+          <UiSelect v-if="hasCustomers" v-model="customerId" :options="customerOptions" aria-label="Customer" />
+          <UiTextInput v-else v-model="customerName" placeholder="Customer name (optional)" aria-label="Customer name" />
+        </div>
+        <div v-if="canDiscount && cart.length" class="order-disc"><span class="muted">Order discount</span>
+          <button type="button" class="unit" :aria-label="`Order discount in ${orderDiscountMode === 'percent' ? 'percent' : currency}; switch`" @click="toggleMode(null)">{{ orderDiscountMode === 'percent' ? '%' : symbol }}</button>
+          <UiDecimalInput v-if="orderDiscountMode === 'percent'" v-model="orderDiscount" suffix="%" aria-label="Order discount percent" />
+          <UiCurrencyInput v-else v-model="orderDiscount" :currency="currency" aria-label="Order discount" /></div>
         <dl class="sums">
           <div><dt>Subtotal · {{ formatQuantity(itemCount) }} item{{ itemCount === 1 ? '' : 's' }}</dt><dd class="tabular">{{ formatMoney(totals.subtotal, currency) }}</dd></div>
           <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd class="tabular num-neg">−{{ formatMoney(totals.discountTotal, currency) }}</dd></div>
@@ -240,6 +296,7 @@ async function complete() {
             <strong class="tabular">{{ formatMoney(short ? sub(totals.total, tendered).toString() : change.toString(), currency) }}</strong>
           </div>
         </template>
+        <p v-else-if="method === 'credit'" class="muted">The full amount is added to {{ customerOptions.find((c) => c.value === customerId)?.label }}'s balance and shows in Customers.</p>
         <UiFormField v-else label="Reference" hint="Card slip, transfer or QR transaction number (optional)"><template #default="{ id }"><UiTextInput :id="id" v-model="reference" /></template></UiFormField>
         <UiFormField label="Note"><template #default="{ id }"><UiTextInput :id="id" v-model="note" placeholder="Optional" /></template></UiFormField>
       </div>
@@ -286,7 +343,17 @@ async function complete() {
 .cart__lines { flex: 1; overflow-y: auto; padding: var(--space-2) var(--space-3); }
 .line { display: grid; grid-template-columns: 1fr auto auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border); }
 .line__info { display: flex; flex-direction: column; min-width: 0; }
-.line__disc { display: flex; align-items: center; gap: 4px; margin-top: 6px; max-width: 150px; }
+.line__disc { display: flex; align-items: center; gap: 4px; margin-top: 6px; max-width: 180px; }
+/* Amount ↔ percent switch for a manual discount. */
+.unit { flex-shrink: 0; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--text-muted); font-weight: var(--weight-semibold); cursor: pointer; }
+.unit:hover { border-color: var(--primary); color: var(--primary-text); }
+.promo { display: block; margin-top: 4px; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--success-text); }
+.promo svg { display: inline-block; width: 13px; height: 13px; vertical-align: -2px; margin-right: 2px; }
+.promo .tabular { white-space: nowrap; }
+.customer { display: flex; align-items: center; gap: var(--space-2); }
+.customer > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--text-subtle); }
+.customer > :not(svg) { flex: 1; min-width: 0; }
+.customer :deep(.ui-control) { height: var(--control-h-sm); }
 .line__disc svg { width: 13px; height: 13px; color: var(--text-subtle); }
 .line__disc :deep(.ui-control) { height: 28px; font-size: var(--text-sm); }
 .line__qty { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }

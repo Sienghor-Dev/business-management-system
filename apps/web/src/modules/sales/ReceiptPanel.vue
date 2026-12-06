@@ -34,6 +34,7 @@ defineExpose({ loaded: computed(() => !!r.value) });
           <td>
             <div>{{ l.productName }}</div>
             <div class="sub">{{ formatQuantity(l.quantity) }} × {{ formatMoney(l.unitPrice, r.sale.currency) }}<template v-if="Number(l.discountAmount)"> · −{{ formatMoney(l.discountAmount, r.sale.currency) }}</template></div>
+            <div v-if="l.promotionName" class="sub">{{ l.promotionName }}: −{{ formatMoney(l.promotionDiscount, r.sale.currency) }}</div>
           </td>
           <td class="amt">{{ formatMoney(l.lineTotal, r.sale.currency) }}</td>
         </tr>

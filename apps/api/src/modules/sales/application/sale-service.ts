@@ -2,7 +2,7 @@ import type { DbExecutor } from '@bms/database';
 import type { CompleteSaleInput } from '@bms/contracts';
 import {
   BusinessRuleError, ConflictError, FeatureLockedError, ForbiddenError, NotFoundError,
-  currencyDecimals, dec, div, gt, isZero, sub, sum, toBusinessDate, toMoney, toQuantity,
+  currencyDecimals, dec, div, gt, isZero, mul, round, sub, sum, toBusinessDate, toMoney, toQuantity,
 } from '@bms/shared';
 import { audit } from '../../../shared/audit';
 import { findPgError } from '../../../shared/errors';
@@ -13,6 +13,8 @@ import { resolveLocation } from '../../tenancy/application/organization-service'
 import { applyStockMovements } from '../../inventory/application/stock-ledger';
 import { findExchangeRate } from '../../currency/infrastructure/exchange-rates';
 import { applyTenders, calculateSale } from '../domain/sale-calculator';
+import { applyPromotions, type ActivePromotion } from '../domain/promotions';
+import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
 import { getCashSessionLocator, getSaleTaxResolver } from './ports';
 import { SaleRepository } from '../infrastructure/sale-repository';
@@ -28,11 +30,32 @@ export class SaleService {
     return this.scope.db.transaction(async (tx) => {
       const priced = await this.price(tx, input);
       // Never persist a quote.
-      return { ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, lines: priced.totals.lines.map((l, i) => ({ ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku })) };
+      return {
+        ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount,
+        lines: priced.totals.lines.map((l, i) => ({
+          ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku,
+          promotionId: priced.promos[i]!.promotionId, promotionName: priced.promos[i]!.promotionName, promotionDiscount: priced.promos[i]!.discount, promotionUnits: priced.promos[i]!.units,
+          manualDiscount: priced.manual[i]!,
+        })),
+      };
     });
   }
 
-  private async price(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>) {
+  /** Promotions on sale today, shaped for the pricing rules. `lock` serializes limited promotions across concurrent sales. */
+  private async activePromotions(tx: DbExecutor, date: string, lock: boolean): Promise<ActivePromotion[]> {
+    const repo = new PromotionRepository(tx, this.t.organizationId);
+    const rows = await repo.activeOn(date, { lock });
+    const targets = await repo.targets(rows.map((r) => r.id));
+    return rows.map((r) => ({
+      id: r.id, name: r.name, discountType: r.discountType, discountValue: r.discountValue, appliesTo: r.appliesTo,
+      productIds: new Set(targets.filter((t) => t.promotionId === r.id && t.productId).map((t) => t.productId!)),
+      categoryIds: new Set(targets.filter((t) => t.promotionId === r.id && t.categoryId).map((t) => t.categoryId!)),
+      remainingUnits: r.maxTotalUnits === null ? null : sub(r.maxTotalUnits, r.unitsUsed).toString(),
+      maxUnitsPerSale: r.maxUnitsPerSale,
+    }));
+  }
+
+  private async price(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, opts: { lockPromotions?: boolean } = {}) {
     const currency = this.t.organization.baseCurrency;
     const decimals = currencyDecimals(currency);
     const ids = [...new Set(input.lines.map((l) => l.productId))];
@@ -45,8 +68,40 @@ export class SaleService {
       if (p.hasVariants) throw new BusinessRuleError(`Choose a variant of "${p.name}"`);
       return p;
     });
-    const discounted = input.lines.some((l, i) => gt(l.discountAmount, 0) || (l.unitPrice !== undefined && !dec(l.unitPrice).eq(products[i]!.sellingPrice))) || gt(input.orderDiscount, 0);
+    // Manual discounts (not automatic promotions) need the permission.
+    const discounted =
+      input.lines.some((l, i) => gt(l.discountAmount, 0) || gt(l.discountPercent ?? 0, 0) || (l.unitPrice !== undefined && !dec(l.unitPrice).eq(products[i]!.sellingPrice))) ||
+      gt(input.orderDiscount, 0) || gt(input.orderDiscountPercent ?? 0, 0);
     if (discounted && !can(this.t, 'sales.discount')) throw new ForbiddenError('Discounts and price changes require the "sales.discount" permission');
+    if (input.lines.some((l) => gt(l.discountAmount, 0) && l.discountPercent !== undefined) || (gt(input.orderDiscount, 0) && input.orderDiscountPercent !== undefined)) {
+      throw new BusinessRuleError('Give a discount as an amount or a percentage, not both');
+    }
+
+    // Promotions first (best one per line, within its limits), then the manual line discount on what is left.
+    const businessDate = toBusinessDate(new Date(), this.t.organization.timezone);
+    const parentIds = [...new Set(products.filter((p) => p.parentId && !p.categoryId).map((p) => p.parentId!))];
+    const parentCategory = new Map((parentIds.length ? await this.repo(tx).findProducts(parentIds) : []).map((p) => [p.id, p.categoryId]));
+    const unitPrices = input.lines.map((l, i) => l.unitPrice ?? products[i]!.sellingPrice);
+    const promos = applyPromotions(
+      input.lines.map((l, i) => ({
+        productId: l.productId, parentId: products[i]!.parentId, quantity: l.quantity, unitPrice: unitPrices[i]!,
+        categoryId: products[i]!.categoryId ?? (products[i]!.parentId ? (parentCategory.get(products[i]!.parentId!) ?? null) : null),
+      })),
+      await this.activePromotions(tx, businessDate, !!opts.lockPromotions),
+      decimals,
+    );
+    const manual = input.lines.map((l, i) => {
+      const afterPromo = sub(round(mul(l.quantity, unitPrices[i]!), decimals), promos[i]!.discount);
+      const m = l.discountPercent !== undefined ? round(mul(afterPromo, dec(l.discountPercent).div(100)), decimals) : dec(l.discountAmount);
+      if (m.gt(afterPromo)) throw new BusinessRuleError('A line discount cannot exceed the line amount');
+      return m.toFixed(4);
+    });
+    const lineDiscounts = manual.map((m, i) => dec(m).plus(promos[i]!.discount).toFixed(4));
+    let orderDiscount = input.orderDiscount;
+    if (input.orderDiscountPercent !== undefined) {
+      const base = sum(input.lines.map((l, i) => sub(round(mul(l.quantity, unitPrices[i]!), decimals), lineDiscounts[i]!).toString()));
+      orderDiscount = round(mul(base, dec(input.orderDiscountPercent).div(100)), decimals).toFixed(4);
+    }
 
     let pricesIncludeTax = false;
     let taxes = new Map<string, { taxCodeId: string | null; rate: string }>();
@@ -60,14 +115,14 @@ export class SaleService {
       input.lines.map((l, i) => ({
         productId: l.productId,
         quantity: l.quantity,
-        unitPrice: l.unitPrice ?? products[i]!.sellingPrice,
-        lineDiscount: l.discountAmount,
+        unitPrice: unitPrices[i]!,
+        lineDiscount: lineDiscounts[i]!,
         taxRate: taxes.get(l.productId)?.rate ?? '0',
       })),
-      input.orderDiscount,
+      orderDiscount,
       { pricesIncludeTax, decimals },
     );
-    return { totals, products, currency, decimals, pricesIncludeTax, taxes };
+    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount };
   }
 
   async complete(input: CompleteSaleInput, idempotencyKey?: string | null) {
@@ -95,7 +150,7 @@ export class SaleService {
     const orgId = this.t.organizationId;
     return this.scope.db.transaction(async (tx) => {
       const location = await resolveLocation(tx, orgId, input.locationId);
-      const priced = await this.price(tx, input);
+      const priced = await this.price(tx, input, { lockPromotions: true });
       const { totals, products, currency, decimals } = priced;
       const businessDate = toBusinessDate(new Date(), this.t.organization.timezone);
 
@@ -176,8 +231,15 @@ export class SaleService {
           netAmount: l.netAmount,
           lineTotal: l.lineTotal,
           costTotal: toMoney(dec(movements[i]!.valueChange).abs()),
+          promotionId: priced.promos[i]!.promotionId,
+          promotionDiscount: priced.promos[i]!.discount,
+          promotionQuantity: toQuantity(priced.promos[i]!.units),
         })),
       );
+      // Count promotion units (rows were locked while pricing; the database also refuses to exceed a limit).
+      const promoUnits = new Map<string, string>();
+      for (const p of priced.promos) if (p.promotionId) promoUnits.set(p.promotionId, dec(promoUnits.get(p.promotionId) ?? 0).plus(p.units).toString());
+      for (const [id, units] of promoUnits) await new PromotionRepository(tx, orgId).addUnitsUsed(id, units);
       await repo.insertPayments(
         sale.id,
         applied.tenders.map((p, i) => ({
@@ -217,6 +279,8 @@ export class SaleService {
       if (sale.businessDate !== today) throw new BusinessRuleError('Only sales from today can be voided. Use a refund for earlier sales.');
       if (sale.cashierId !== this.t.userId && !can(this.t, 'sales.view_all')) throw new ForbiddenError("You cannot void another cashier's sale");
       const lines = await this.repo(tx).lines(id);
+      // A voided sale never happened: its promotion units become available again.
+      for (const l of lines) if (l.promotionId && gt(l.promotionQuantity, 0)) await new PromotionRepository(tx, this.t.organizationId).addUnitsUsed(l.promotionId, dec(l.promotionQuantity).neg().toString());
       await applyStockMovements(
         tx,
         this.scope,
@@ -335,11 +399,18 @@ export class SaleService {
     if (row.sale.cashierId !== this.t.userId && !can(this.t, 'sales.view_all')) throw new NotFoundError('Sale');
     const { lines, payments, refunds } = row;
     const showCosts = hasFeature(this.t, 'finance.costing', 'read') && can(this.t, 'costing.view');
+    // Promotion names for receipts and the sale page (kept even if the promotion is later archived).
+    const promoIds = [...new Set(lines.map((l) => l.promotionId).filter((x): x is string => !!x))];
+    const promoNames = new Map<string, string>();
+    for (const pid of promoIds) {
+      const p = await new PromotionRepository(this.scope.db, this.t.organizationId).get(pid);
+      if (p) promoNames.set(pid, p.name);
+    }
     return {
       ...row.sale,
       cashierName: row.cashierName,
       locationName: row.locationName,
-      lines: lines.map((l) => (showCosts ? l : { ...l, costTotal: undefined })),
+      lines: lines.map((l) => ({ ...(showCosts ? l : { ...l, costTotal: undefined }), promotionName: l.promotionId ? (promoNames.get(l.promotionId) ?? null) : null })),
       payments,
       refunds,
     };

@@ -120,7 +120,9 @@ describe('Phase 8 deployment verification gate', () => {
   it('detects unapplied migrations from the repository journal', () => {
     const journal = JSON.parse(read('packages/database/migrations/meta/_journal.json'));
     expect(migrationProblems(journal, journal.entries.map((e: any) => ({ created_at: String(e.when) })))).toEqual([]);
-    expect(migrationProblems(journal, journal.entries.slice(0, -2).map((e: any) => ({ created_at: e.when })))[0]).toMatch(/0006_income_tax_prepayment_and_nssf_versions, 0007_approval_policies/);
+    // Leaving out the last two applied migrations names exactly those two (whatever the newest ones are).
+    const lastTwo = journal.entries.slice(-2).map((e: any) => e.tag).join(', ');
+    expect(migrationProblems(journal, journal.entries.slice(0, -2).map((e: any) => ({ created_at: e.when })))[0]).toContain(lastTwo);
   });
 
   it('the repository configuration declares staging, enables Workers Issues, and is refused until real values are set', () => {

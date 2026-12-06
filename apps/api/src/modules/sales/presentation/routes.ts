@@ -1,18 +1,31 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { completeSaleSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
+import { completeSaleSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
 import type { AppEnv } from '../../../config/env';
 import { requires, scopeOf } from '../../../middleware/tenant';
 import { created, ok, pageMeta, paginated } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
 import { SaleQueries } from '../infrastructure/sale-queries';
 import { SaleService } from '../application/sale-service';
+import { PromotionService } from '../application/promotion-service';
 
 const idParam = z.object({ id: uuid });
 type C = Parameters<typeof scopeOf>[0];
 const sales = (c: C) => new SaleService(scopeOf(c));
 
+const promotions = (c: C) => new PromotionService(scopeOf(c));
+
 export const salesRoutes = new Hono<AppEnv>()
+  /** Automatic promotions, applied at the POS before manual discounts. */
+  .get('/promotions', requires('promotions.view', 'promotions.manage'), async (c) => ok(c, await promotions(c).list()))
+  .get('/promotions/:id', requires('promotions.view', 'promotions.manage'), validate('param', idParam), async (c) => ok(c, await promotions(c).get(c.req.valid('param').id)))
+  .post('/promotions', requires('promotions.manage'), validate('json', promotionSchema), async (c) => created(c, await promotions(c).create(c.req.valid('json'))))
+  .put('/promotions/:id', requires('promotions.manage'), validate('param', idParam), validate('json', promotionSchema), async (c) =>
+    ok(c, await promotions(c).update(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .post('/promotions/:id/status', requires('promotions.manage'), validate('param', idParam), validate('json', promotionStatusSchema), async (c) =>
+    ok(c, await promotions(c).setStatus(c.req.valid('param').id, c.req.valid('json').status)),
+  )
   .get('/sales', requires('sales.view', 'sales.view_all'), validate('query', saleListQuery), async (c) => {
     const q = c.req.valid('query');
     const r = await new SaleQueries(scopeOf(c)).list(q);

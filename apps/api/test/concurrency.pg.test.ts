@@ -55,6 +55,23 @@ describe('concurrency (real PostgreSQL)', () => {
     expect((ledger as unknown as { q: string }[])[0]!.q).toBe('0.000000');
   });
 
+  it('never sells more promotion units than the limit under concurrent checkouts', async (t) => {
+    if (!available) return t.skip();
+    const app = createApp({ db: handle!.db });
+    const owner = new Client(app);
+    const reg = await owner.post('/registration', { name: 'Promo Race', email: `promo-race-${Date.now()}@example.com`, password: PASSWORD, businessName: 'Promo Race Shop' });
+    owner.orgId = reg.body.data.organization.id;
+    const p = (await owner.post('/products', { name: 'Deal', sku: 'DEAL', sellingPrice: '1000', initialStock: '50' })).body.data;
+    const promo = (await owner.post('/promotions', { name: 'First 3 half price', discountType: 'percent', discountValue: '50', productIds: [p.id], maxTotalUnits: '3' })).body.data;
+    // 8 cashiers each sell 1 unit at the same moment, paying enough for either price.
+    const results = await Promise.all(Array.from({ length: 8 }, () => owner.post('/sales', { lines: [{ productId: p.id, quantity: '1' }], payments: [{ method: 'cash', amount: '1000' }] })));
+    expect(results.every((r) => r.status === 201)).toBe(true);
+    const discounted = results.filter((r) => r.body.data.lines[0].promotionId === promo.id);
+    expect(discounted.length).toBe(3);
+    expect(results.filter((r) => Number(r.body.data.total) === 500).length).toBe(3);
+    expect(Number((await owner.get(`/promotions/${promo.id}`)).body.data.unitsUsed)).toBe(3);
+  });
+
   it('serializes concurrent receipts and sales on the same balance without lost updates', async (t) => {
     if (!available) return t.skip();
     const app = createApp({ db: handle!.db });
