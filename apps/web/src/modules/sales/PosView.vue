@@ -274,7 +274,7 @@ async function complete() {
 .tile:active { transform: scale(0.98); }
 .tile.out { opacity: 0.5; }
 .tile__name { font-weight: var(--weight-semibold); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.tile__sku { font-size: 11px; color: var(--text-subtle); }
+.tile__sku { font-size: 11px; color: var(--text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile__foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; padding-top: var(--space-2); }
 .tile__stock { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--success-soft); color: var(--success-text); }
 .tile__stock.low { background: var(--warning-soft); color: var(--warning-text); }
@@ -323,7 +323,9 @@ async function complete() {
   .mobile-bar__cart { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; }
   .mobile-bar__cart svg { width: 18px; height: 18px; }
   .pos__catalog { padding: var(--space-4); }
-  .grid { max-height: 50vh; }
+  /* One page scroll on phones (the sticky bar handles checkout): no nested scroll box clipping tiles. */
+  .pos__catalog { overflow: visible; }
+  .grid { flex: none; overflow: visible; }
   .pos__cart { border-left: 0; border-top: 1px solid var(--border); }
 }
 </style>

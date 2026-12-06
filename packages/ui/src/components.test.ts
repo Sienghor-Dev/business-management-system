@@ -45,6 +45,18 @@ describe('UiDataTable', () => {
     await w.get('tbody tr').trigger('keydown', { key: 'Enter' });
     expect(w.emitted('row-click')![0]).toEqual([{ id: '1', name: 'Cola', qty: '3' }]);
   });
+  it('lays rows out as cards on phones when 3+ columns would share the width', () => {
+    const three = [{ key: 'no', label: 'Sale' }, { key: 'date', label: 'Date' }, { key: 'total', label: 'Total', align: 'right' as const }, { key: 'note', label: 'Note', hideBelow: 'md' as const }];
+    const w = mount(UiDataTable, { props: { columns: three, rows: [{ id: '1', no: 'SAL-1', date: 'Dec 6', total: '5,000', note: 'x' }] } });
+    expect(w.get('.table-wrap').classes()).toContain('stack');
+    const cells = w.findAll('tbody td');
+    expect(cells.map((c) => c.attributes('data-label'))).toEqual(['Sale', 'Date', 'Total', 'Note']);
+    expect(cells[0]!.classes()).toContain('cell-primary'); // title
+    expect(cells[2]!.classes()).toContain('cell-trailing'); // amount, top-right
+    // Two phone-visible columns stay a plain table; the prop can force either way.
+    expect(mount(UiDataTable, { props: { columns, rows: [] } }).get('.table-wrap').classes()).not.toContain('stack');
+    expect(mount(UiDataTable, { props: { columns, rows: [], stackOnPhone: true } }).get('.table-wrap').classes()).toContain('stack');
+  });
   it('shows an empty state when there are no rows', () => {
     const w = mount(UiDataTable, { props: { columns, rows: [], emptyTitle: 'No products' } });
     expect(w.text()).toContain('No products');

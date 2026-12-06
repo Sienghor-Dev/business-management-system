@@ -21,6 +21,11 @@ const icon = computed(() => ({ info: Info, success: CheckCircle2, warning: Alert
 .alert__title { display: block; font-weight: var(--weight-semibold); margin-bottom: 2px; }
 .alert__text { color: var(--text-muted); }
 .alert__actions { flex-shrink: 0; }
+/* Phones: the action goes under the text instead of squeezing it into a narrow column. */
+@media (max-width: 640px) {
+  .alert { flex-wrap: wrap; }
+  .alert__actions { flex-basis: 100%; padding-left: calc(18px + var(--space-3)); }
+}
 .alert--info { background: var(--info-soft); border-color: color-mix(in srgb, var(--info) 25%, transparent); color: var(--info-text); }
 .alert--success { background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 25%, transparent); color: var(--success-text); }
 .alert--warning { background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 30%, transparent); color: var(--warning-text); }
