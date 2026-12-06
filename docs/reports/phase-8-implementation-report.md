@@ -32,7 +32,7 @@
 
 **Minimum tax** is a separate annual liability: tax due = max(tax on income, minimum tax when subject and not exempt for the whole year).
 
-**Not done / assumptions:** the annual tax on income is entered from the adviser-prepared return (taxable profit is not computed); no GDT return format; deadline not shifted for weekends/holidays; minimum-tax row seeded dormant (it was not part of the approved configuration); no UI screens yet — the API is complete and documented in OpenAPI. Full list in `docs/cambodia-tax-configuration.md`.
+**Not done / assumptions:** the annual tax on income is entered from the adviser-prepared return (taxable profit is not computed); no GDT return format; deadline not shifted for weekends/holidays; minimum-tax row seeded dormant (it was not part of the approved configuration); UI screens added afterwards (see *UI screens* below). Full list in `docs/cambodia-tax-configuration.md`.
 
 ## 2. Registration/onboarding without cycles (F-16)
 
@@ -76,3 +76,15 @@ Both are additive. They run on PGlite in every test file and on PostgreSQL 17 in
 ## Dependency changes
 
 `@sentry/cloudflare` (api), `@sentry/vue` and dev `@sentry/vite-plugin` (web), `@opentelemetry/api` (database — keeps a single drizzle-orm instance). Worker bundle 1.35 MB gzip (was 1.23 MB).
+
+## UI screens (added 2026-11-30, closes blocker B10)
+
+| Screen | Where | What it does |
+|---|---|---|
+| Tax on income | *Finance → Tax → Tax on income* (`IncomeTaxPanel.vue`) | Regime, prepayment on/off with first month, QIP and reference, subject to minimum tax; monthly prepayments (calculate/recalculate, record, pay from a base-currency account, overdue flag); rule versions for prepayment and minimum tax (rate, due day, classes, regimes, carry-forward, sources); exemptions/tax holidays; annual settlement; prepaid-credit reconciliation with the ledger; adviser-verification disclaimer |
+| NSSF versions | *Finance → Tax → Salary tax & NSSF* (`ContributionsPanel.vue`) | Version history per scheme with period, rates, floor/ceiling, method, legal reference and linked sources; "in force" marker; add a version going forward; record an adviser review (status + note, audited) |
+| Approval policies | *Chart of accounts → Accounting policies* (`FinanceSettingsPanel.vue`) | Self-approval policy, staff self-approval limit, second-approval threshold (on/off + amount) |
+| Expense approval state | *Expenses* drawer | "approved 1 of 2" badge and note; the first approver cannot give the second approval; "self-approved" flag |
+| Aging allocation | *Financial reports → Receivables/Payables aging* | Oldest first (FIFO) / As allocated; also applied to CSV and PDF |
+
+Shared `SourceReferencesEditor.vue` edits the sources of rule and NSSF versions. Verified by `e2e/phase8-settings.spec.ts` (real UI → Vite → Workers runtime → PostgreSQL). Not covered: marking income-tax rules as verified (no API yet; see blocker B5).

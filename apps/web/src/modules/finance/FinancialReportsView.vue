@@ -36,7 +36,10 @@ const ENDPOINT: Record<string, string> = {
   pl: '/finance/reports/profit-and-loss', bs: '/finance/reports/balance-sheet', cf: '/finance/reports/cash-flow', ar: '/finance/reports/receivables-aging', ap: '/finance/reports/payables-aging',
   inv: '/finance/reports/inventory-valuation', exp: '/finance/reports/expenses', gp: '/finance/reports/product-profitability', pur: '/finance/reports/purchases', tax: '/finance/reports/tax-summary', pay: '/payroll/summary',
 };
-const params = computed(() => (def.value?.range ? { from: from.value, to: to.value } : { asOf: to.value }));
+/** Aging (Phase 8): FIFO applies payments to the oldest open documents; explicit uses the recorded allocations. */
+const allocation = ref<'fifo' | 'explicit'>('fifo');
+const isAging = computed(() => report.value === 'ar' || report.value === 'ap');
+const params = computed(() => (def.value?.range ? { from: from.value, to: to.value } : isAging.value ? { asOf: to.value, allocation: allocation.value } : { asOf: to.value }));
 // Each report has its own shape; every template branch reads only its own fields.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const q = useApiQuery(computed(() => ['finance', 'report', report.value, params.value]), () => { const key = report.value; return api.get<{ data: any }>(ENDPOINT[key]!, params.value).then((r) => ({ key, data: r.data })); }, { keepPrevious: true });
@@ -75,12 +78,13 @@ const sections = (pl: { revenue: Section; cogs: Section; expenses: Section; othe
       <template v-if="def?.range"><UiDatePicker v-model="from" aria-label="From" /><span class="muted">to</span></template>
       <span v-else class="muted">as of</span>
       <UiDatePicker v-model="to" aria-label="To" />
+      <UiSelect v-if="isAging" v-model="allocation" :options="[{ value: 'fifo', label: 'Oldest first (FIFO)' }, { value: 'explicit', label: 'As allocated' }]" aria-label="Payment allocation" />
     </div>
     <UiCard class="statement">
       <header class="st-head">
         <h2>{{ session.organization?.legalName ?? session.organization?.name }}</h2>
         <p class="st-title">{{ def?.label }}</p>
-        <p class="muted">{{ def?.range ? `${formatDate(from)} – ${formatDate(to)}` : `As of ${formatDate(to)}` }} · {{ cur }}</p>
+        <p class="muted">{{ def?.range ? `${formatDate(from)} – ${formatDate(to)}` : `As of ${formatDate(to)}` }} · {{ cur }}<template v-if="isAging"> · {{ allocation === 'fifo' ? 'payments applied oldest first' : 'payments as allocated' }}</template></p>
       </header>
       <UiSkeleton v-if="!d" :lines="8" />
       <template v-else-if="report === 'pl'">
@@ -129,9 +133,12 @@ const sections = (pl: { revenue: Section; cogs: Section; expenses: Section; othe
           <template #cell-tax="{ row }">{{ m(row.tax) }}</template>
         </UiDataTable>
       </template>
-      <UiDataTable v-else-if="report === 'ar' || report === 'ap'" :columns="[{ key: report === 'ar' ? 'customer' : 'supplier', label: report === 'ar' ? 'Customer' : 'Supplier' }, ...AGING.map((a) => ({ ...a, align: 'right' as const }))]" :rows="d" :row-key="(r) => String(r.customer_id ?? r.supplier_id ?? r.customer ?? r.supplier)" dense empty-title="Nothing outstanding">
+      <template v-else-if="isAging">
+      <UiDataTable :columns="[{ key: report === 'ar' ? 'customer' : 'supplier', label: report === 'ar' ? 'Customer' : 'Supplier' }, ...AGING.map((a) => ({ ...a, align: 'right' as const }))]" :rows="d" :row-key="(r) => String(r.customer_id ?? r.supplier_id ?? r.customer ?? r.supplier)" dense empty-title="Nothing outstanding">
         <template v-for="a in AGING" :key="a.key" #[`cell-${a.key}`]="{ value }"><span :class="{ subtle: !Number(value) }">{{ Number(value) ? m(value) : '—' }}</span></template>
       </UiDataTable>
+      <p class="cell-sub note">{{ allocation === 'fifo' ? 'Each customer or supplier balance is aged by applying payments and credits to the oldest open documents first.' : 'Payments and credits are netted against the documents they were recorded against; unallocated amounts are applied oldest first.' }} Totals equal the {{ report === 'ar' ? 'receivables' : 'payables' }} control account as of this date.</p>
+      </template>
       <UiDataTable v-else-if="report === 'inv'" :columns="[{ key: 'name', label: 'Product' }, { key: 'quantity', label: 'Qty', align: 'right' }, { key: 'average_cost', label: 'Avg cost', align: 'right' }, { key: 'value', label: 'Value', align: 'right' }]" :rows="d" :row-key="(r) => String(r.sku)" dense>
         <template #cell-name="{ row }">{{ row.name }}<div class="cell-sub mono">{{ row.sku }}</div></template>
         <template #cell-quantity="{ value }">{{ formatQuantity(value as string) }}</template>

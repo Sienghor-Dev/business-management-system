@@ -41,3 +41,13 @@ Run on 2026-11-30, branch `phase-8`, local machine (macOS, Node 22, PostgreSQL 1
 ## Not covered here
 
 Anything that needs Cloudflare, Neon or Sentry (see [`staging-deployment-report.md`](staging-deployment-report.md)), and the UI for the new tax/approval settings (API only).
+
+## Addendum — Phase 8 UI screens (2026-11-30)
+
+| Suite | Result |
+|---|---|
+| Lint | 0 errors, same 2 pre-existing warnings |
+| Typecheck | 7 / 7 |
+| API + packages + web (`pnpm test`) | 252 + 41, all pass (no API changes) |
+| Build | OK (Worker 1.35 MB gzip, unchanged) |
+| E2E | **5 / 5** — new `e2e/phase8-settings.spec.ts` (approval policies, sole-owner approval with waived second approval and self-approved flag, tax on income enable/calculate/record/reconcile, exemption, rule version, NSSF review, aging allocation toggle); `operations.spec.ts` now expects the "Expense approved" toast |

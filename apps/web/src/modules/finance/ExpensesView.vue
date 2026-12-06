@@ -9,7 +9,7 @@ import { fieldErrors, useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 
 interface ExpenseRow { id: string; expenseNo: string; expenseDate: string; dueDate: string | null; description: string; status: string; paymentStatus: string; currency: string; total: string; balanceDue: string; categoryName: string; payee: string | null }
-interface Expense extends ExpenseRow { categoryId: string; supplierId: string | null; payeeName: string | null; subtotal: string; taxAmount: string; withholdingAmount: string; amountPaid: string; rejectionReason: string | null; reference: string | null; payments: { paymentNo: string; paymentDate: string; amount: string; cashAccountName: string }[] }
+interface Expense extends ExpenseRow { categoryId: string; supplierId: string | null; payeeName: string | null; subtotal: string; taxAmount: string; withholdingAmount: string; amountPaid: string; rejectionReason: string | null; reference: string | null; firstApprovedBy: string | null; firstApprovedAt: string | null; selfApproved: boolean; payments: { paymentNo: string; paymentDate: string; amount: string; cashAccountName: string }[] }
 interface Category { id: string; name: string; accountId: string; accountCode: string; accountName: string; active: boolean }
 const session = useSession();
 const confirm = useConfirm();
@@ -47,7 +47,13 @@ const errors = computed(() => fieldErrors(create.error.value));
 // Detail
 const selectedId = ref<string | null>(null);
 const detail = useApiQuery(computed(() => ['finance', 'expense', selectedId.value]), () => api.get<{ data: Expense }>(`/finance/expenses/${selectedId.value}`).then((r) => r.data), { enabled: () => !!selectedId.value });
-const decide = useApiMutation(({ decision, reason }: { decision: 'approve' | 'reject'; reason?: string }) => api.post(`/finance/expenses/${selectedId.value}/decision`, { decision, reason }), { success: 'Expense updated', invalidate: [['finance']] });
+const decide = useApiMutation(({ decision, reason }: { decision: 'approve' | 'reject'; reason?: string }) => api.post<{ data: Expense }>(`/finance/expenses/${selectedId.value}/decision`, { decision, reason }), {
+  success: (r) => (r.data.status === 'pending_approval' && r.data.firstApprovedBy ? 'First approval recorded — a second approver must approve it' : r.data.status === 'approved' ? 'Expense approved' : 'Expense updated'),
+  invalidate: [['finance']],
+});
+/** Second-approval state (Phase 8): the first approver cannot give the second approval. */
+const awaitingSecond = computed(() => detail.data.value?.status === 'pending_approval' && !!detail.data.value.firstApprovedBy);
+const iGaveFirst = computed(() => awaitingSecond.value && detail.data.value?.firstApprovedBy === session.user?.id);
 async function reject() {
   const r = await confirm({ title: 'Reject this expense?', confirmLabel: 'Reject', tone: 'danger', requireReason: true });
   if (r.confirmed) decide.mutate({ decision: 'reject', reason: r.reason });
@@ -156,7 +162,11 @@ const catName = (id: string) => cats.data.value?.find((c) => c.id === id)?.name 
     <UiDrawer :open="!!selectedId" :title="detail.data.value?.description ?? 'Expense'" :description="detail.data.value?.expenseNo" width="520px" @update:open="(v) => !v && (selectedId = null)">
       <template v-if="detail.data.value">
         <div class="ui-stack">
-          <div class="toolbar"><UiStatusBadge :status="detail.data.value.status" /><UiStatusBadge v-if="detail.data.value.status === 'approved'" :status="detail.data.value.paymentStatus" /></div>
+          <div class="toolbar">
+            <UiStatusBadge :status="detail.data.value.status" :label="awaitingSecond ? 'approved 1 of 2' : undefined" /><UiStatusBadge v-if="detail.data.value.status === 'approved'" :status="detail.data.value.paymentStatus" />
+            <UiStatusBadge v-if="detail.data.value.selfApproved" tone="info" label="self-approved" :dot="false" title="Approved by the person who entered it; recorded in the audit log" />
+          </div>
+          <UiAlert v-if="awaitingSecond" tone="info">First approval given {{ iGaveFirst ? 'by you' : 'by another approver' }} on {{ formatDate(detail.data.value.firstApprovedAt) }}. This amount needs a second, different approver{{ iGaveFirst ? '' : ' — you can give it' }}.</UiAlert>
           <UiAlert v-if="detail.data.value.rejectionReason" tone="danger">{{ detail.data.value.rejectionReason }}</UiAlert>
           <dl class="kv">
             <dt>Category</dt><dd>{{ detail.data.value.categoryName }}</dd>
@@ -175,7 +185,7 @@ const catName = (id: string) => cats.data.value?.find((c) => c.id === id)?.name 
       <template #footer>
         <template v-if="detail.data.value">
           <UiPermissionGate permission="expenses.approve">
-            <template v-if="detail.data.value.status === 'pending_approval' || detail.data.value.status === 'draft'"><UiButton :icon="X" @click="reject">Reject</UiButton><UiButton variant="primary" :icon="Check" :loading="decide.isPending.value" @click="decide.mutate({ decision: 'approve' })">Approve</UiButton></template>
+            <template v-if="detail.data.value.status === 'pending_approval' || detail.data.value.status === 'draft'"><UiButton :icon="X" @click="reject">Reject</UiButton><UiButton variant="primary" :icon="Check" :disabled="iGaveFirst" :title="iGaveFirst ? 'Someone else must give the second approval' : undefined" :loading="decide.isPending.value" @click="decide.mutate({ decision: 'approve' })">{{ awaitingSecond ? 'Give second approval' : 'Approve' }}</UiButton></template>
             <UiButton v-if="['approved', 'pending_approval', 'draft'].includes(detail.data.value.status) && Number(detail.data.value.amountPaid) === 0" :icon="Ban" @click="onVoid">Void</UiButton>
           </UiPermissionGate>
           <UiPermissionGate permission="expenses.pay"><UiButton v-if="detail.data.value.status === 'approved' && Number(detail.data.value.balanceDue) > 0" variant="primary" :icon="Wallet" @click="openPay">Pay</UiButton></UiPermissionGate>
