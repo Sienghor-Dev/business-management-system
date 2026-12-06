@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { FinanceSettingsService } from '../application/finance-settings-service';
 import { RevaluationService } from '../application/revaluation-service';
-import { agingQuery, closePeriodSchema, financeSettingsSchema, inventoryRevaluationSchema, openingBalanceSchema, periodRangeQuery, postOpeningBalanceSchema, reopenPeriodSchema, uuid } from '@bms/contracts';
+import { agingQuery, closePeriodSchema, financeSettingsSchema, fxRevaluationSchema, inventoryRevaluationSchema, openingBalanceSchema, periodRangeQuery, postOpeningBalanceSchema, reopenPeriodSchema, uuid } from '@bms/contracts';
 import { toBusinessDate } from '@bms/shared';
 import type { AppEnv } from '../../../config/env';
 import { requires, scopeOf } from '../../../middleware/tenant';
@@ -13,6 +13,7 @@ import { created, ok } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
 import { OpeningBalanceService } from '../application/opening-balance-service';
 import { PeriodService } from '../application/period-service';
+import { FxRevaluationService } from '../application/fx-revaluation-service';
 import { FinancialReports } from '../infrastructure/financial-report-queries';
 
 const idParam = z.object({ id: uuid });
@@ -43,6 +44,14 @@ export const closingRoutes = new Hono<AppEnv>()
   .get('/finance/periods/:id/checklist', requires('periods.close'), validate('param', idParam), async (c) => ok(c, await new PeriodService(scopeOf(c)).checklist(c.req.valid('param').id)))
   .post('/finance/periods/:id/close', requires('periods.close'), validate('param', idParam), validate('json', closePeriodSchema), async (c) => ok(c, await new PeriodService(scopeOf(c)).close(c.req.valid('param').id, c.req.valid('json').acknowledgeWarnings)))
   .post('/finance/periods/:id/reopen', requires('periods.reopen'), validate('param', idParam), validate('json', reopenPeriodSchema), async (c) => ok(c, await new PeriodService(scopeOf(c)).reopen(c.req.valid('param').id, c.req.valid('json').reason)))
+  // B5: month-end revaluation of foreign-currency balances.
+  .get('/finance/periods/:id/fx-revaluation', requires('periods.close', 'accounts.view'), validate('param', idParam), async (c) => ok(c, await new FxRevaluationService(scopeOf(c)).preview(c.req.valid('param').id)))
+  .post('/finance/periods/:id/fx-revaluation/preview', requires('periods.close'), validate('param', idParam), validate('json', fxRevaluationSchema), async (c) =>
+    ok(c, await new FxRevaluationService(scopeOf(c)).preview(c.req.valid('param').id, c.req.valid('json').rates)),
+  )
+  .post('/finance/periods/:id/fx-revaluation', requires('periods.close'), validate('param', idParam), validate('json', fxRevaluationSchema), async (c) =>
+    created(c, await new FxRevaluationService(scopeOf(c)).post(c.req.valid('param').id, c.req.valid('json').rates)),
+  )
   .post('/finance/inventory/revalue', requires('costing.manage'), validate('json', inventoryRevaluationSchema), async (c) => created(c, await new RevaluationService(scopeOf(c)).revalue(c.req.valid('json'))))
   // Financial statements & reports (?format=csv|pdf)
   .get('/finance/reports/profit-and-loss', requires('finance_reports.view'), validate('query', periodRangeQuery), async (c) => {

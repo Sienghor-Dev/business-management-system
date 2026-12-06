@@ -208,3 +208,74 @@ describe('B4 — prices in either currency', () => {
     expect(ok(await owner.get('/products?search=WH-1'))[0]).toMatchObject({ currency: 'USD', sellingPrice: '40.0000' });
   });
 });
+
+describe('B5 — month-end revaluation of foreign balances', () => {
+  const lineMap = (entry: any) => Object.fromEntries(entry.lines.map((l: any) => [`${l.accountCode}${l.currency !== 'KHR' ? `/${l.currency}` : ''}`, n(l.debit) - n(l.credit)]));
+  async function setup(opts: { saveRate: boolean }) {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/subscription/trials', { planCode: 'finance' }), 201);
+    if (opts.saveRate) ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    const supplier = ok(await owner.post('/finance/suppliers', { name: 'Bangkok Imports' }), 201);
+    const cats = ok(await owner.get('/finance/expense-categories'));
+    // A $100 supplier bill at 4,100 → payable 410,000 ៛ ($100).
+    const e = ok(await owner.post('/finance/expenses', { categoryId: cats[0].id, expenseDate: today(), description: 'Imported packaging', supplierId: supplier.id, amount: '100', currency: 'USD', exchangeRate: '4100' }), 201);
+    ok(await owner.post(`/finance/expenses/${e.id}/decision`, { decision: 'approve' }));
+    const period = ok(await owner.get('/finance/periods')).find((p: any) => p.startDate <= today() && p.endDate >= today());
+    return { owner, supplier, period };
+  }
+
+  it('values balances at the closing rate, posts the difference, reverses it next month, and only posts what is still different', async () => {
+    const { owner, period } = await setup({ saveRate: true });
+    // $10 cash in a dollar cash account (a sale paid in dollars).
+    ok(await owner.post('/finance/cash-accounts', { name: 'Dollar cash', accountKind: 'cash', currency: 'USD', active: true }), 201);
+    const p = ok(await owner.post('/products', { name: 'Gift box', sku: 'GB', sellingPrice: '41000', productType: 'service', trackInventory: false }), 201);
+    ok(await owner.post('/sales', { lines: [{ productId: p.id, quantity: '1' }], payments: [{ method: 'cash', amount: '10', currency: 'USD' }] }), 201);
+
+    // At the saved rate (4,100) everything is already at the closing rate.
+    const atSaved = ok(await owner.get(`/finance/periods/${period.id}/fx-revaluation`));
+    expect(atSaved.lines.map((l: any) => [l.accountName, l.currency, n(l.foreignBalance), n(l.adjustment)])).toEqual(expect.arrayContaining([['Dollar cash (USD)', 'USD', 10, 0], ['Accounts payable', 'USD', -100, 0]]));
+    expect(n(atSaved.totalAdjustment)).toBe(0);
+    expect((await owner.post(`/finance/periods/${period.id}/fx-revaluation`, {})).status).toBe(422);
+    expect(ok(await owner.get(`/finance/periods/${period.id}/checklist`)).items.find((i: any) => i.key === 'fx_revaluation').status).toBe('ok');
+
+    // Closing rate 4,000: cash $10 = 40,000 (−1,000); payable −$100 = −400,000 (+10,000) → gain 9,000.
+    const pv = ok(await owner.post(`/finance/periods/${period.id}/fx-revaluation/preview`, { rates: [{ currency: 'USD', rate: '4000' }] }));
+    expect({ total: n(pv.totalAdjustment), rate: pv.rates[0] }).toEqual({ total: 9000, rate: expect.objectContaining({ currency: 'USD', from: 'USD', to: 'KHR', rate: '4000', source: 'entered' }) });
+    const posted = ok(await owner.post(`/finance/periods/${period.id}/fx-revaluation`, { rates: [{ currency: 'USD', rate: '4000' }] }), 201);
+    expect(posted.history).toHaveLength(1);
+    const entry = ok(await owner.get(`/finance/journals/${posted.history[0].journalEntryId}`));
+    expect({ date: entry.entryDate, lines: lineMap(entry) }).toEqual({ date: period.endDate, lines: { '1140/USD': -1000, '2100/USD': 10000, '7100': -9000 } });
+    // The supplier keeps its dollar balance: revaluation lines move only the riel amount.
+    expect(entry.lines.find((l: any) => l.accountCode === '2100')).toMatchObject({ foreignDebit: '0.0000', foreignCredit: '0.0000', partyType: 'supplier' });
+    const reversal = ok(await owner.get(`/finance/journals/${posted.history[0].reversalEntryId}`));
+    expect({ date: reversal.entryDate, lines: lineMap(reversal) }).toEqual({ date: new Date(Date.parse(`${period.endDate}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10), lines: { '1140/USD': 1000, '2100/USD': -10000, '7100': 9000 } });
+
+    // Already at 4,000: nothing more to post, and the close checklist agrees.
+    expect((await owner.post(`/finance/periods/${period.id}/fx-revaluation`, { rates: [{ currency: 'USD', rate: '4000' }] })).status).toBe(422);
+    expect(ok(await owner.get(`/finance/periods/${period.id}/checklist`)).items.find((i: any) => i.key === 'fx_revaluation').status).toBe('ok');
+    // A corrected rate (4,050) posts only the difference: cash +500, payable −5,000.
+    const again = ok(await owner.post(`/finance/periods/${period.id}/fx-revaluation`, { rates: [{ currency: 'USD', rate: '4050' }] }), 201);
+    expect(lineMap(ok(await owner.get(`/finance/journals/${again.history[1].journalEntryId}`)))).toEqual({ '1140/USD': 500, '2100/USD': -5000, '7100': 4500 });
+
+    // Next month starts from the original amounts again: at the saved 4,100 nothing to revalue.
+    const next = ok(await owner.get('/finance/periods')).find((x: any) => x.startDate > period.endDate);
+    expect(n(ok(await owner.get(`/finance/periods/${next.id}/fx-revaluation`)).totalAdjustment)).toBe(0);
+    const tb = ok(await owner.get('/finance/trial-balance'));
+    expect(tb.balanced).toBe(true);
+  });
+
+  it('asks for a closing rate when none is saved, and refuses other users and closed periods', async () => {
+    const { owner, period } = await setup({ saveRate: false });
+    const pv = ok(await owner.get(`/finance/periods/${period.id}/fx-revaluation`));
+    expect({ missing: pv.missingRates, adj: pv.lines[0].adjustment }).toEqual({ missing: ['USD'], adj: null });
+    expect(ok(await owner.get(`/finance/periods/${period.id}/checklist`)).items.find((i: any) => i.key === 'fx_revaluation')).toMatchObject({ status: 'warning', detail: expect.stringMatching(/No closing rate for USD/) });
+    const r = await owner.post(`/finance/periods/${period.id}/fx-revaluation`, {});
+    expect(r.status).toBe(422);
+    expect(JSON.stringify(r.body)).toMatch(/Enter the closing rate for USD/);
+    const { client: cashier } = await createStaff(ctx, owner, ['cashier']);
+    expect((await cashier.post(`/finance/periods/${period.id}/fx-revaluation`, { rates: [{ currency: 'USD', rate: '4200' }] })).status).toBe(403);
+    // Entered rate works without a saved one: −$100 at 4,200 = −420,000 → loss 10,000.
+    const posted = ok(await owner.post(`/finance/periods/${period.id}/fx-revaluation`, { rates: [{ currency: 'USD', rate: '4200' }] }), 201);
+    expect(n(posted.history[0].totalAdjustment)).toBe(-10000);
+  });
+});

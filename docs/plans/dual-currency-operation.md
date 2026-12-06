@@ -1,6 +1,6 @@
 # Plan B — Dual-currency operation (USD + KHR)
 
-Status: **B1–B4 built** (2026-12-06); B5–B6 not started. Tax-adviser decisions 1–4 are still open.
+Status: **B1–B5 built** (2026-12-06); B6 not started. Tax-adviser decisions 1–4 are still open.
 Prerequisite: Plan A (change base currency before trading) — shipped in `b13b38d`.
 
 ### What B1–B3 delivered
@@ -51,6 +51,28 @@ Prerequisite: Plan A (change base currency before trading) — shipped in `b13b3
 * Receipts and the sale page show "2 × 10,250 ៛ ($2.50)"; the POS tile shows "$2.50 ≈ 10,250 ៛"; inventory
   reports carry the price currency.
 * **Tests:** six B4 cases in `apps/api/test/dual-currency.test.ts`; browser test `e2e/price-currency.spec.ts`.
+
+### What B5 delivered
+
+* **Revaluation per period** (Opening & closing → Accounting periods → *Revalue…*, also linked from the close
+  checklist). Every foreign-currency balance on an asset or liability account (cash, bank, receivables,
+  payables, other payables; not inventory, which stays at cost) is listed per account, party and currency
+  with its foreign amount, book value, value at the closing rate and the difference.
+* **Closing rate**: the saved rate on or before the period's last day, or a rate entered for this
+  revaluation (quoted "1 USD = 4,000 KHR"). Until the tax adviser names the official rate (decision 2),
+  the person closing the month enters it. Rates used are stored with each run.
+* **Posting**: one adjustment entry on the period's last day (carrying amounts move, foreign amounts do
+  not; parties are kept) against Exchange gain/loss (7100), and its reversal on the next day, so the next
+  month-end starts from the original amounts. Running it again in the same period posts only the remaining
+  difference. Closed periods are refused.
+* **Close checklist** item "Foreign balances revalued at the closing rate" (only when foreign balances
+  exist): ok when they are at the closing rate, a warning otherwise or when no rate exists.
+* Data: `fx_revaluations` (period, date, rates, total, entry and reversal) and `fx_revaluation_lines`
+  (account, party, currency, foreign balance, book balance, rate, revalued balance, adjustment);
+  migration 0011.
+* **Tests:** two B5 cases in `apps/api/test/dual-currency.test.ts` (saved vs entered rate, entry and
+  reversal lines, re-run posts the difference, next month neutral, missing rate, permissions);
+  `e2e/fx-revaluation.spec.ts`.
 
 **Known limits (B1–B3):** cash refunds are paid from the base-currency drawer; the second currency is fixed
 per base (KHR ↔ USD, VND → USD); cash steps are fixed (100 ៛, 1,000 ₫) rather than configurable.
@@ -164,7 +186,7 @@ For **you (product)**:
 5. ~~Default change currency at the POS~~ — **built as: riel by default, the cashier can switch** (dollars, or
    dollars + riel). Change if you prefer another default.
 6. ~~Who may override the day's rate~~ — **built as: managers only** (anyone with `sales.discount`).
-7. ~~Which phases first~~ — B1 → B4 done; B5 (month-end revaluation) is next, and benefits from the tax adviser's answer on the official rate (decision 2).
+7. ~~Which phases first~~ — B1 → B5 done; B6 (reports in the second currency) is last. B5 uses an entered closing rate until decision 2 is answered.
 
 ## Out of scope
 

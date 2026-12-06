@@ -32,6 +32,11 @@ export class PeriodRepository extends TenantRepository {
       .orderBy(desc(tables.accountingPeriodEvents.createdAt));
   }
 
+  async find(id: string) {
+    const [p] = await this.db.select().from(tables.accountingPeriods).where(and(eq(tables.accountingPeriods.id, id), eq(tables.accountingPeriods.organizationId, this.org)));
+    return p ?? null;
+  }
+
   async lock(id: string) {
     const [p] = await this.db.select().from(tables.accountingPeriods).where(and(eq(tables.accountingPeriods.id, id), eq(tables.accountingPeriods.organizationId, this.org))).for('update');
     return p ?? null;

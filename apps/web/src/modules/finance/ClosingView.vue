@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { CheckCircle2, Lock, LockOpen, Plus, Trash2 } from 'lucide-vue-next';
+import { CheckCircle2, Lock, LockOpen, Plus, RefreshCw, Trash2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiCurrencyInput, UiDataTable, UiDatePicker, UiDrawer, UiFormField, UiPageHeader, UiPermissionGate, UiSelect, UiStatusBadge, UiTabs, formatDate, formatDateTime, formatMoney, useConfirm } from '@bms/ui';
 import { add, dec, mul } from '@bms/shared';
 import { api, type Paged } from '@/app/api';
@@ -11,6 +11,7 @@ import { useSession } from '@/app/session';
 import type { Product } from '@/app/types';
 import ProductPicker from '@/components/ProductPicker.vue';
 import UncostedStockAlert from './UncostedStockAlert.vue';
+import FxRevaluationDrawer from './FxRevaluationDrawer.vue';
 
 const session = useSession();
 const confirm = useConfirm();
@@ -74,6 +75,21 @@ async function onReopen(p: Period) {
   const r = await confirm({ title: `Reopen ${p.name}?`, message: 'Postings into this period become possible again. The reason is kept in the audit log.', confirmLabel: 'Reopen', tone: 'danger', requireReason: true });
   if (r.confirmed) reopen.mutate({ id: p.id, reason: r.reason });
 }
+// B5: foreign-currency revaluation, from a period row or from the close checklist (which reopens after).
+const revalueFor = ref<Period | null>(null);
+let backToChecklist: Period | null = null;
+function revalueFromChecklist() {
+  backToChecklist = checkFor.value;
+  revalueFor.value = checkFor.value;
+  checkFor.value = null;
+}
+function closeRevaluation() {
+  revalueFor.value = null;
+  if (backToChecklist) {
+    checkFor.value = backToChecklist;
+    backToChecklist = null;
+  }
+}
 const hasErrors = computed(() => checklist.data.value?.items.some((i) => i.status === 'error'));
 const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.status === 'warning'));
 </script>
@@ -129,18 +145,19 @@ const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.sta
         <template #cell-status="{ row }"><UiStatusBadge :status="row.status === 'closed' ? 'closed' : 'open'" /></template>
         <template #cell-last="{ row }"><span v-if="row.events[0]" class="muted">{{ row.events[0].action === 'close' ? 'Closed' : 'Reopened' }} by {{ row.events[0].actor }}<template v-if="row.events[0].reason"> — {{ row.events[0].reason }}</template></span></template>
         <template #cell-act="{ row }">
-          <UiPermissionGate permission="periods.close"><UiButton v-if="row.status === 'open'" size="sm" :icon="Lock" @click="ack = false; checkFor = row">Close…</UiButton></UiPermissionGate>
+          <UiPermissionGate permission="periods.close"><div class="row-acts"><UiButton v-if="row.status === 'open'" size="sm" variant="ghost" :icon="RefreshCw" @click="revalueFor = row">Revalue…</UiButton><UiButton v-if="row.status === 'open'" size="sm" :icon="Lock" @click="ack = false; checkFor = row">Close…</UiButton></div></UiPermissionGate>
           <UiPermissionGate permission="periods.reopen"><UiButton v-if="row.status === 'closed'" size="sm" variant="ghost" :icon="LockOpen" @click="onReopen(row)">Reopen</UiButton></UiPermissionGate>
         </template>
       </UiDataTable>
     </UiCard>
     <UiDrawer :open="!!checkFor" :title="`Close ${checkFor?.name ?? ''}`" description="Review the checklist. Closed periods reject new postings." width="560px" @update:open="(v) => !v && (checkFor = null)">
       <ul v-if="checklist.data.value" class="check">
-        <li v-for="i in checklist.data.value.items" :key="i.key" :class="i.status"><UiStatusBadge :status="i.status === 'ok' ? 'ok' : i.status === 'warning' ? 'pending' : 'rejected'" :label="i.status" /><div><strong>{{ i.label }}</strong><p class="muted">{{ i.detail }}</p></div></li>
+        <li v-for="i in checklist.data.value.items" :key="i.key" :class="i.status"><UiStatusBadge :status="i.status === 'ok' ? 'ok' : i.status === 'warning' ? 'pending' : 'rejected'" :label="i.status" /><div><strong>{{ i.label }}</strong><p class="muted">{{ i.detail }}</p><UiButton v-if="i.key === 'fx_revaluation'" size="sm" :icon="RefreshCw" class="fx-btn" @click="revalueFromChecklist">{{ i.status === 'ok' ? 'View revaluation' : 'Revalue now' }}</UiButton></div></li>
       </ul>
       <UiCheckbox v-if="hasWarnings && !hasErrors" v-model="ack" label="I have reviewed the warnings" class="ack" />
       <template #footer><UiButton @click="checkFor = null">Cancel</UiButton><UiButton variant="primary" :icon="Lock" :disabled="hasErrors || (hasWarnings && !ack)" :loading="closePeriod.isPending.value" @click="closePeriod.mutate(undefined)">Close period</UiButton></template>
     </UiDrawer>
+    <FxRevaluationDrawer :period="revalueFor" @close="closeRevaluation" />
   </div>
 </template>
 <style scoped>
@@ -165,4 +182,6 @@ const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.sta
 .check { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .check li { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); }
 .ack { margin-top: var(--space-4); }
+.row-acts { display: flex; gap: var(--space-2); justify-content: flex-end; flex-wrap: wrap; }
+.fx-btn { margin-top: var(--space-2); }
 </style>

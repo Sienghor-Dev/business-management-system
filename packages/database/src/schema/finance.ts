@@ -816,3 +816,56 @@ export const openingBalanceInventory = pgTable('opening_balance_inventory', {
     .references(() => locations.id),
   unitCost: unitCost().notNull(),
 });
+
+/**
+ * Month-end revaluation of foreign-currency balances (Plan B5): balances valued at the closing rate, the
+ * difference posted as unrealised exchange gain/loss on the period's last day and reversed on the next day.
+ */
+export const fxRevaluations = pgTable(
+  'fx_revaluations',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    periodId: uuid()
+      .notNull()
+      .references(() => accountingPeriods.id),
+    revaluationDate: date().notNull(),
+    /** Closing rates used, per currency, as quoted ("1 USD = 4,100 KHR"). */
+    rates: jsonb().$type<Record<string, { from: string; to: string; rate: string; source: 'saved' | 'entered' }>>().notNull(),
+    totalAdjustment: money().notNull(),
+    journalEntryId: uuid().references(() => journalEntries.id),
+    reversalEntryId: uuid().references(() => journalEntries.id),
+    createdBy: text().references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.organizationId, t.periodId)],
+);
+
+export const fxRevaluationLines = pgTable(
+  'fx_revaluation_lines',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    revaluationId: uuid()
+      .notNull()
+      .references(() => fxRevaluations.id, { onDelete: 'cascade' }),
+    accountId: uuid()
+      .notNull()
+      .references(() => accounts.id),
+    partyType: text().$type<'customer' | 'supplier' | 'employee'>(),
+    partyId: uuid(),
+    currency: text().notNull(),
+    /** Balance in `currency` and its carrying amount in base before revaluation. */
+    foreignBalance: money().notNull(),
+    bookBalance: money().notNull(),
+    /** Units of base per 1 unit of `currency` at closing. */
+    rate: fxRate().notNull(),
+    revaluedBalance: money().notNull(),
+    adjustment: money().notNull(),
+  },
+  (t) => [index().on(t.revaluationId)],
+);

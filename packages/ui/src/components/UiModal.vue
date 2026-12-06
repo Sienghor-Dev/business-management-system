@@ -5,7 +5,7 @@ import { X } from 'lucide-vue-next';
 import { useOverlay, useId } from '../composables/overlay';
 
 const open = defineModel<boolean>('open', { required: true });
-const props = withDefaults(defineProps<{ title: string; description?: string; size?: 'sm' | 'md' | 'lg' | 'xl'; persistent?: boolean }>(), { size: 'md' });
+const props = withDefaults(defineProps<{ title: string; description?: string; size?: 'sm' | 'md' | 'lg' | 'xl'; persistent?: boolean; /** Above every other dialog and drawer (confirmations). */ elevated?: boolean }>(), { size: 'md' });
 const panel = ref<HTMLElement | null>(null);
 const titleId = useId('modal');
 const close = () => {
@@ -16,7 +16,7 @@ useOverlay(toRef(open), panel, close);
 <template>
   <Teleport to="body">
     <AnimatePresence>
-      <div v-if="open" class="modal-root">
+      <div v-if="open" class="modal-root" :class="{ 'modal-root--elevated': elevated }">
         <motion.div class="modal-overlay" :initial="{ opacity: 0 }" :animate="{ opacity: 1 }" :exit="{ opacity: 0 }" :transition="{ duration: 0.18 }" @click="close" />
         <motion.div
           ref="panel"
@@ -46,6 +46,7 @@ useOverlay(toRef(open), panel, close);
   </Teleport>
 </template>
 <style scoped>
+.modal-root--elevated { z-index: calc(var(--z-modal) + 10) !important; }
 .modal-root { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--space-4); }
 .modal-overlay { position: absolute; inset: 0; background: var(--overlay); backdrop-filter: blur(3px); }
 .modal { position: relative; width: 100%; min-width: 0; max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); outline: none; }

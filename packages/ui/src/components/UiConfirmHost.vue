@@ -23,7 +23,8 @@ function settle(confirmed: boolean) {
 }
 </script>
 <template>
-  <UiModal v-model:open="open" :title="confirmState.current?.title ?? ''" size="sm">
+  <!-- Confirmations often come from inside a drawer or dialog: always show them on top. -->
+  <UiModal v-model:open="open" elevated :title="confirmState.current?.title ?? ''" size="sm">
     <p v-if="confirmState.current?.message" class="muted">{{ confirmState.current.message }}</p>
     <UiFormField v-if="confirmState.current?.requireReason" :label="confirmState.current.reasonLabel ?? 'Reason'" required class="reason">
       <template #default="{ id }"><UiTextarea :id="id" v-model="reason" :rows="2" autofocus /></template>

@@ -179,6 +179,8 @@ export const openSessionSchema = z.object({ cashAccountId: uuid.optional(), loca
 export const sessionMovementSchema = z.object({ movementType: z.enum(['pay_in', 'pay_out']), amount: positiveMoney, currency: currencyCode.optional(), counterAccountId: uuid.optional(), reason: requiredText(300) });
 /** `countedCash` is the base-currency count; `counts` gives the count of each other currency in the drawer. */
 export const closeSessionSchema = z.object({ countedCash: nonNegativeMoney, counts: drawerAmounts.optional(), denominations: z.record(z.string(), z.number().int().min(0)).optional(), note: optionalText(500) });
+/** Month-end revaluation: closing rates as quoted ("1 USD = 4,100 KHR" → { currency: 'USD', rate: '4100' }); missing ones use the saved rate. */
+export const fxRevaluationSchema = z.object({ rates: z.array(z.object({ currency: currencyCode, rate: rateString })).max(5).optional() });
 export const approveSessionSchema = z.object({ note: optionalText(500) });
 
 // Customers & receivables

@@ -4,6 +4,7 @@ import { audit } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
 import { LedgerQueries } from '../infrastructure/ledger-queries';
 import { PostingService } from './posting-service';
+import { FxRevaluationService } from './fx-revaluation-service';
 import { PeriodRepository } from '../infrastructure/period-repository';
 
 type Uncosted = Awaited<ReturnType<PeriodRepository['uncostedStock']>>;
@@ -91,6 +92,9 @@ export class PeriodService {
         detail: u.count ? `${uncostedSummary(u)} Sales of them record no cost of goods sold, so profit is overstated. ${uncostedRemedy(u.openingBalancesPosted)}` : 'Every product in stock has a cost',
       });
     }
+    // B5: foreign-currency balances valued at the closing rate (only when there are any).
+    const fx = await new FxRevaluationService(this.scope).checkItem(tx, id);
+    if (fx) items.push({ key: 'fx_revaluation', label: 'Foreign balances revalued at the closing rate', ...fx });
     const tb = await new LedgerQueries({ db: tx, tenant: this.scope.tenant }).trialBalance(p.startDate, p.endDate);
     items.push({ key: 'trial_balance', label: 'Trial balance balances', status: tb.balanced ? 'ok' : 'error', detail: `Debits ${tb.totals.closingDebit} / credits ${tb.totals.closingCredit}` });
     return { items, trialBalance: tb };
