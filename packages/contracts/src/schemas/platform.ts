@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { currencyCode, optionalText, requiredText, moneyString, uuid } from './common';
+import { currencyCode, optionalText, rateString, requiredText, moneyString, uuid } from './common';
 
 export const registerSchema = z.object({
   name: requiredText(120),
@@ -28,6 +28,12 @@ export const onboardingSchema = z.object({
   timezone: z.string().min(1).max(64).default('Asia/Phnom_Penh'),
   locationName: requiredText(120).default('Main Store'),
   industry: optionalText(80),
+});
+
+/** Switch the base currency before trading; the rate converts existing prices and limits ("1 USD = 4100 KHR"). */
+export const changeBaseCurrencySchema = z.object({
+  currency: currencyCode,
+  rate: z.object({ fromCurrency: currencyCode, toCurrency: currencyCode, rate: rateString }).optional(),
 });
 
 export const updateOrganizationSchema = z.object({

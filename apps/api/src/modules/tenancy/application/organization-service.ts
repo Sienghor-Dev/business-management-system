@@ -1,5 +1,5 @@
 import type { tables, DbExecutor } from '@bms/database';
-import { BusinessRuleError, NotFoundError } from '@bms/shared';
+import { BusinessRuleError, NotFoundError, ValidationError, currencyDecimals, dec, toBusinessDate } from '@bms/shared';
 import type { ThemeSettings } from '@bms/contracts';
 import { audit, diff } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
@@ -60,6 +60,54 @@ export class OrganizationService {
       await repo.setProductCurrency(input.baseCurrency);
       await audit(tx, this.scope, { action: 'organization.onboarded', entityType: 'organization', entityId: this.orgId, summary: 'Business setup completed' });
       return this.getProfile(tx);
+    });
+  }
+
+  /** What switching the base currency to `currency` would do, or why it is not possible. */
+  async baseCurrencyPreview(currency: string, db: DbExecutor = this.scope.db) {
+    const repo = this.repo(db);
+    const org = await repo.organization();
+    const blocker = await repo.currencyLockingActivity();
+    const converts = await repo.baseCurrencyAmounts();
+    const reason =
+      currency === org.baseCurrency ? `The base currency is already ${currency}`
+      : blocker ? `The base currency is fixed because ${blocker} already exist: every recorded amount is in ${org.baseCurrency}. Changing it after trading starts needs a period cut-over agreed with your accountant.`
+      : null;
+    return { from: org.baseCurrency, to: currency, allowed: !reason, reason, needsRate: Object.values(converts).some((n) => n > 0), converts };
+  }
+
+  /**
+   * Switch the base currency before any activity exists. Stored amounts (prices, approval limits, credit
+   * limits, an opening-balance draft) are converted at the rate given as "1 fromCurrency = rate toCurrency",
+   * which must name the old and new currencies in either order; the rate is also saved for the POS.
+   */
+  async changeBaseCurrency(input: { currency: string; rate?: { fromCurrency: string; toCurrency: string; rate: string } }) {
+    return this.scope.db.transaction(async (tx) => {
+      const repo = this.repo(tx);
+      const org = await repo.organization({ lock: true });
+      const preview = await this.baseCurrencyPreview(input.currency, tx);
+      if (!preview.allowed) throw new BusinessRuleError(preview.reason!);
+      const from = org.baseCurrency, to = input.currency;
+      const r = input.rate;
+      if (r) {
+        const pair = [r.fromCurrency, r.toCurrency].sort().join('/');
+        if (pair !== [from, to].sort().join('/')) throw new ValidationError(`Give the rate between ${from} and ${to}`, [{ path: 'rate', message: `Use ${from} and ${to}` }]);
+        if (dec(r.rate).lte(0)) throw new ValidationError('The rate must be greater than zero', [{ path: 'rate.rate', message: 'Must be greater than zero' }]);
+      } else if (preview.needsRate) {
+        throw new ValidationError(`An exchange rate is needed to convert existing prices and limits from ${from} to ${to}`, [{ path: 'rate', message: 'Required' }]);
+      }
+      // new amount = old × num ÷ den. "1 USD = 4,100 KHR" converts KHR→USD as ÷ 4,100 and USD→KHR as × 4,100.
+      const [num, den] = !r ? ['1', '1'] : r.fromCurrency === to ? ['1', r.rate] : [r.rate, '1'];
+      await repo.rebaseAmounts(from, to, num, den, currencyDecimals(to));
+      await repo.updateOrganization({ baseCurrency: to });
+      if (r) await repo.saveExchangeRate({ ...r, rateDate: toBusinessDate(new Date(), org.timezone), createdBy: this.scope.tenant.userId });
+      const c = preview.converts;
+      await audit(tx, this.scope, {
+        action: 'organization.base_currency_changed', entityType: 'organization', entityId: this.orgId,
+        summary: `Base currency changed from ${from} to ${to}${r ? ` at 1 ${r.fromCurrency} = ${r.rate} ${r.toCurrency}` : ''}`,
+        changes: { from, to, rate: r ?? null, converted: c },
+      });
+      return { ...(await this.getProfile(tx)), converted: c };
     });
   }
 

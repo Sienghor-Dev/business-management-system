@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { locationSchema, onboardingSchema, organizationSettingsSchema, themeSchema, updateOrganizationSchema, uuid, patchSchema } from '@bms/contracts';
+import { changeBaseCurrencySchema, currencyCode, locationSchema, onboardingSchema, organizationSettingsSchema, themeSchema, updateOrganizationSchema, uuid, patchSchema } from '@bms/contracts';
 import { z } from 'zod';
 import type { AppEnv } from '../../../config/env';
 import { requires, scopeOf } from '../../../middleware/tenant';
@@ -17,6 +17,13 @@ export const tenancyRoutes = new Hono<AppEnv>()
   )
   .patch('/organization', requires('settings.manage'), validate('json', updateOrganizationSchema), async (c) =>
     ok(c, await svc(c).updateProfile(c.req.valid('json'))),
+  )
+  /** Base currency: preview what a switch converts (or why it is locked), then switch with a rate. */
+  .get('/organization/base-currency/preview', requires('settings.manage'), validate('query', z.object({ currency: currencyCode })), async (c) =>
+    ok(c, await svc(c).baseCurrencyPreview(c.req.valid('query').currency)),
+  )
+  .post('/organization/base-currency', requires('settings.manage'), validate('json', changeBaseCurrencySchema), async (c) =>
+    ok(c, await svc(c).changeBaseCurrency(c.req.valid('json'))),
   )
   .patch('/organization/settings', requires('settings.manage', 'stock.settings'), validate('json', organizationSettingsSchema), async (c) =>
     ok(c, await svc(c).updateSettings(c.req.valid('json'))),
