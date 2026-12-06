@@ -126,12 +126,13 @@ describe('Phase 8 deployment verification gate', () => {
   it('the repository configuration declares staging, enables Workers Issues, and is refused until real values are set', () => {
     const c = parseWrangler(read('apps/api/wrangler.jsonc'));
     expect(isolationProblems(c)).toEqual([]);
-    for (const env of ['staging', 'production'] as const) {
-      const p = configProblems(c, env);
-      expect(p.some((m) => /APP_URL/.test(m))).toBe(true);
-      expect(p.some((m) => /placeholder/.test(m))).toBe(true);
-      expect(p.filter((m) => !/APP_URL|placeholder/.test(m))).toEqual([]); // everything else is already right
-    }
+    const p = configProblems(c, 'production');
+    expect(p.some((m) => /APP_URL/.test(m))).toBe(true);
+    expect(p.some((m) => /placeholder/.test(m))).toBe(true);
+    expect(p.filter((m) => !/APP_URL|placeholder/.test(m))).toEqual([]); // everything else is already right
+    // Staging has its real Hyperdrive and URL (2026-12-06); file storage is deliberately deferred until R2
+    // is enabled, so the gate still refuses it. Remove this exception when the FILES binding is restored.
+    expect(configProblems(c, 'staging')).toEqual(['env.staging has no FILES (R2) binding']);
   });
 
   it('the staging workflow checks Cloudflare before migrating, verifies before deploying, never ships source maps and verifies after deploying', () => {

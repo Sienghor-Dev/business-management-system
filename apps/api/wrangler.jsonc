@@ -48,10 +48,12 @@
     // database/branch behind its own Hyperdrive config (caching disabled), its own R2 bucket, rate-limit
     // namespaces and secrets. Nothing is shared with production; scripts/verify-deployment.ts enforces it.
     "staging": {
-      "vars": { "ENVIRONMENT": "staging", "APP_URL": "https://staging.app.example.com", "SENTRY_TRACES_SAMPLE_RATE": "1" },
-      // Created with --caching-disabled against the staging Neon branch; verified before every deploy.
-      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files-staging" }],
+      "vars": { "ENVIRONMENT": "staging", "APP_URL": "https://business-management-system-staging.sienghor.workers.dev", "SENTRY_TRACES_SAMPLE_RATE": "1" },
+      // bms-db-staging → Neon project bms-staging (aws-ap-southeast-1), created with --caching-disabled; verified before every deploy.
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "4ab086da7285456dbb80b8253d7e42fa" }],
+      // File storage deferred (2026-12-06): R2 not enabled on the account yet. Without FILES, attachment
+      // upload/download answers 503 and everything else works. Restore before the staging gate can pass:
+      // "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files-staging" }],
       "ratelimits": [
         { "name": "AUTH_RATE_LIMITER", "namespace_id": "2001", "simple": { "limit": 20, "period": 60 } },
         { "name": "API_RATE_LIMITER", "namespace_id": "2002", "simple": { "limit": 600, "period": 60 } }
