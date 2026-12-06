@@ -47,8 +47,8 @@ describe('F-06 Hyperdrive caching gate', () => {
     const guard = ci.indexOf("grep -q 'app.example.com' apps/api/wrangler.jsonc");
     expect(guard).toBeGreaterThan(0);
     expect(guard).toBeLessThan(ci.indexOf('name: Migrate production database'));
-    // The repository still carries the placeholder, so a deploy today would (correctly) be refused.
-    expect(read('apps/api/wrangler.jsonc')).toContain('app.example.com');
+    // Production now has its real origin (2026-12-06); the guard stays for any future placeholder.
+    expect(read('apps/api/wrangler.jsonc')).not.toContain('app.example.com');
   });
 });
 
@@ -125,16 +125,24 @@ describe('Phase 8 deployment verification gate', () => {
     expect(migrationProblems(journal, journal.entries.slice(0, -2).map((e: any) => ({ created_at: e.when })))[0]).toContain(lastTwo);
   });
 
-  it('the repository configuration declares staging, enables Workers Issues, and is refused until real values are set', () => {
+  it('the repository configuration is complete for staging and production, which are isolated', () => {
     const c = parseWrangler(read('apps/api/wrangler.jsonc'));
     expect(isolationProblems(c)).toEqual([]);
-    const p = configProblems(c, 'production');
-    expect(p.some((m) => /APP_URL/.test(m))).toBe(true);
-    expect(p.some((m) => /placeholder/.test(m))).toBe(true);
-    expect(p.filter((m) => !/APP_URL|placeholder/.test(m))).toEqual([]); // everything else is already right
-    // Staging has its real Hyperdrive and URL (2026-12-06); file storage is deliberately deferred until R2
-    // is enabled, so the gate still refuses it. Remove this exception when the FILES binding is restored.
-    expect(configProblems(c, 'staging')).toEqual(['env.staging has no FILES (R2) binding']);
+    // Real origins and Hyperdrive ids (2026-12-06); both run without R2 for now, declared explicitly.
+    expect(configProblems(c, 'production')).toEqual([]);
+    expect(configProblems(c, 'staging')).toEqual([]);
+    expect(c.env!.production!.vars!.FILE_STORAGE).toBe('disabled');
+  });
+
+  it('file storage may be switched off only explicitly', () => {
+    const c = good();
+    const s = c.env!.staging!;
+    s.r2_buckets = [];
+    expect(configProblems(c, 'staging')).toEqual(['env.staging has no FILES (R2) binding (or declare vars.FILE_STORAGE = "disabled")']);
+    s.vars = { ...s.vars, FILE_STORAGE: 'disabled' };
+    expect(configProblems(c, 'staging')).toEqual([]);
+    s.r2_buckets = [{ binding: 'FILES', bucket_name: 'bms-files-staging' }];
+    expect(configProblems(c, 'staging')).toEqual(['env.staging has a FILES binding but vars.FILE_STORAGE says "disabled"']);
   });
 
   it('the staging workflow checks Cloudflare before migrating, verifies before deploying, never ships source maps and verifies after deploying', () => {

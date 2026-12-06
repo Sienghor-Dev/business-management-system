@@ -48,11 +48,11 @@
     // database/branch behind its own Hyperdrive config (caching disabled), its own R2 bucket, rate-limit
     // namespaces and secrets. Nothing is shared with production; scripts/verify-deployment.ts enforces it.
     "staging": {
-      "vars": { "ENVIRONMENT": "staging", "APP_URL": "https://business-management-system-staging.sienghor.workers.dev", "SENTRY_TRACES_SAMPLE_RATE": "1" },
+      "vars": { "ENVIRONMENT": "staging", "APP_URL": "https://business-management-system-staging.sienghor.workers.dev", "SENTRY_TRACES_SAMPLE_RATE": "1", "FILE_STORAGE": "disabled" },
       // bms-db-staging → Neon project bms-staging (aws-ap-southeast-1), created with --caching-disabled; verified before every deploy.
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "4ab086da7285456dbb80b8253d7e42fa" }],
-      // File storage deferred (2026-12-06): R2 not enabled on the account yet. Without FILES, attachment
-      // upload/download answers 503 and everything else works. Restore before the staging gate can pass:
+      // File storage off (FILE_STORAGE "disabled"): R2 needs billing on the account. Without FILES, attachment
+      // upload/download answers 503 and everything else works. When R2 is enabled, remove FILE_STORAGE and add:
       // "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files-staging" }],
       "ratelimits": [
         { "name": "AUTH_RATE_LIMITER", "namespace_id": "2001", "simple": { "limit": 20, "period": 60 } },
@@ -63,10 +63,11 @@
       "triggers": { "crons": ["15 * * * *"] }
     },
     "production": {
-      "vars": { "ENVIRONMENT": "production", "APP_URL": "https://app.example.com", "SENTRY_TRACES_SAMPLE_RATE": "0.1" },
-      // Created with --caching-disabled; the deploy job verifies it (scripts/verify-deployment.ts).
-      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files" }],
+      // Free Cloudflare plan for now (2026-12-06): no R2, so file storage is declared off. When R2 is enabled,
+      // remove FILE_STORAGE and add "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files" }].
+      "vars": { "ENVIRONMENT": "production", "APP_URL": "https://business-management-system-production.sienghor.workers.dev", "SENTRY_TRACES_SAMPLE_RATE": "0.1", "FILE_STORAGE": "disabled" },
+      // bms-db → Neon project bms-production (aws-ap-southeast-1), created with --caching-disabled; the deploy job verifies it.
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c60c69ee2ec14be694ba86864c0b7b85" }],
       "ratelimits": [
         { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
         { "name": "API_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }
