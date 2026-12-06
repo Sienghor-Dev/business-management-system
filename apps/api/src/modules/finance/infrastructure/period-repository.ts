@@ -79,6 +79,24 @@ export class PeriodRepository extends TenantRepository {
   }
 
   /** Inventory GL balance versus the stock ledger's valuation. */
+  /**
+   * Stock on hand that carries no cost: received on Free, or without a cost while the product's
+   * average was zero. Its sales post no cost of goods sold, so profit is overstated until valued.
+   */
+  async uncostedStock(limit = 20) {
+    const where = sql`b.organization_id = ${this.org} AND b.quantity > 0 AND b.total_value <= 0 AND p.product_type = 'stock' AND p.track_inventory`;
+    const [count] = rowsOf<{ n: number }>(await this.db.execute(sql`SELECT count(DISTINCT b.product_id)::int AS n FROM inventory_balances b JOIN products p ON p.id = b.product_id WHERE ${where}`));
+    const products = rowsOf<{ productId: string; name: string; sku: string | null; quantity: string }>(
+      await this.db.execute(sql`
+        SELECT p.id AS "productId", p.name, p.sku, sum(b.quantity)::text AS quantity
+        FROM inventory_balances b JOIN products p ON p.id = b.product_id
+        WHERE ${where}
+        GROUP BY p.id, p.name, p.sku ORDER BY p.name LIMIT ${limit}`),
+    );
+    const [s] = rowsOf<{ posted: boolean }>(await this.db.execute(sql`SELECT opening_balance_entry_id IS NOT NULL AS posted FROM finance_settings WHERE organization_id = ${this.org}`));
+    return { count: count?.n ?? 0, products, openingBalancesPosted: !!s?.posted };
+  }
+
   async inventoryLedgerVersusStock() {
     const [r] = rowsOf<{ ledger: string; stock: string }>(
       await this.db.execute(sql`

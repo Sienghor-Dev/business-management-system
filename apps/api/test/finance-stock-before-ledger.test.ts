@@ -63,4 +63,35 @@ describe('upgrading to Finance with stock on hand', () => {
     await sell(owner, p.id);
     expect(await books(owner, p.id)).toMatchObject({ balanced: true, inventoryGl: 25600, stockValue: 25600, revenue: 5000, cogs: 3200 });
   });
+
+  it('warns about uncosted stock until it is valued, with the remedy that still applies', async () => {
+    const { owner, p } = await freeBusinessWithStock();
+    await activateFinance(owner);
+    const uncosted = async () => (await owner.get('/finance/inventory/uncosted')).body.data;
+    const checklistItem = async () => {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date());
+      const period = (await owner.get('/finance/periods')).body.data.find((x: any) => x.startDate <= today && x.endDate >= today);
+      return (await owner.get(`/finance/periods/${period.id}/checklist`)).body.data.items.find((i: any) => i.key === 'uncosted_stock');
+    };
+
+    // Ledger and stock agree at zero (the inventory check is green), but the stock has no cost.
+    expect(await uncosted()).toMatchObject({ count: 1, openingBalancesPosted: false, products: [{ productId: p.id, name: 'Rice 5kg', quantity: expect.stringMatching(/^9/) }] });
+    expect((await uncosted()).message).toMatch(/1 product in stock has no cost \(Rice 5kg\).*Opening balances → Inventory valuation/);
+    expect(await checklistItem()).toMatchObject({ status: 'warning', detail: expect.stringMatching(/profit is overstated/) });
+
+    const loc = (await owner.get(`/products/${p.id}`)).body.data.balances[0].locationId;
+    expect((await owner.put('/finance/opening-balances', { asOfDate: '2026-01-01', lines: [], inventory: [{ productId: p.id, locationId: loc, unitCost: '3000' }] })).status).toBe(200);
+    expect((await owner.post('/finance/opening-balances/post', { balanceDifferenceToEquity: true })).status).toBe(200);
+    expect(await uncosted()).toMatchObject({ count: 0, products: [], message: null });
+    expect(await checklistItem()).toMatchObject({ status: 'ok' });
+
+    // New stock received without a cost after opening balances: the remedy is now a revaluation.
+    await owner.post('/products', { name: 'Soap', sku: `S-${Date.now()}`, sellingPrice: '2000', initialStock: '4' });
+    expect(await uncosted()).toMatchObject({ count: 1, openingBalancesPosted: true, message: expect.stringMatching(/Soap.*revalue/) });
+  });
+
+  it('is not shown to people without Finance access', async () => {
+    const { owner } = await freeBusinessWithStock();
+    expect((await owner.get('/finance/inventory/uncosted')).status).toBe(402);
+  });
 });

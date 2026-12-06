@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { CheckCircle2, Lock, LockOpen, Plus, Trash2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiCurrencyInput, UiDataTable, UiDatePicker, UiDrawer, UiFormField, UiPageHeader, UiPermissionGate, UiSelect, UiStatusBadge, UiTabs, formatDate, formatDateTime, formatMoney, useConfirm } from '@bms/ui';
 import { add, dec, mul } from '@bms/shared';
@@ -9,6 +10,7 @@ import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { Product } from '@/app/types';
 import ProductPicker from '@/components/ProductPicker.vue';
+import UncostedStockAlert from './UncostedStockAlert.vue';
 
 const session = useSession();
 const confirm = useConfirm();
@@ -42,6 +44,20 @@ async function onPost() {
 async function addProduct(p: Product) {
   if (!ob.inventory.some((i) => i.productId === p.id)) ob.inventory.push({ productId: p.id, name: p.name, quantity: p.onHand ?? '0', unitCost: p.lastPurchaseCost ? String(Number(p.lastPurchaseCost)) : '' });
 }
+/** Products in stock with no cost — the ones whose sales currently post no cost of goods sold. */
+async function addUncosted() {
+  const r = await api.get<{ data: { products: { productId: string; name: string; quantity: string }[] } }>('/finance/inventory/uncosted', { limit: 500 });
+  for (const p of r.data.products) if (!ob.inventory.some((i) => i.productId === p.productId)) ob.inventory.push({ productId: p.productId, name: p.name, quantity: p.quantity, unitCost: '' });
+}
+// Arriving from the "Set their cost" warning: list them straight away, once the draft has loaded.
+const route = useRoute();
+let addedFromLink = false;
+watch(opening.data, (d) => {
+  if (!d || addedFromLink || route.query.value !== 'uncosted' || d.batch?.status === 'posted') return;
+  addedFromLink = true;
+  tab.value = 'opening';
+  void addUncosted();
+}, { immediate: true });
 async function addAllStock() {
   const r = await api.get<Paged<Product>>('/products', { pageSize: 200, includeVariantParents: false, stock: 'all', status: 'active' });
   for (const p of r.data.filter((x) => x.trackInventory && Number(x.onHand) > 0)) await addProduct(p);
@@ -66,6 +82,7 @@ const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.sta
     <UiPageHeader title="Opening balances & closing" description="Start your books from a known position, then lock each month once it's reviewed." />
     <UiTabs v-model="tab" :tabs="[{ key: 'opening', label: 'Opening balances' }, { key: 'periods', label: 'Accounting periods' }]" class="mb" />
     <template v-if="tab === 'opening'">
+      <UncostedStockAlert v-if="!posted" here @add="addUncosted" />
       <UiAlert v-if="posted" tone="success" title="Opening balances posted" class="mb">Posted {{ formatDateTime(opening.data.value?.batch?.postedAt, session.timezone) }} as of {{ formatDate(opening.data.value?.batch?.asOfDate) }}. Use journal entries for corrections.</UiAlert>
       <div class="split">
         <div class="ui-stack">

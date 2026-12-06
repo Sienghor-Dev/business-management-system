@@ -6,6 +6,7 @@ import { api, errorMessage } from '@/app/api';
 import { today } from '@/app/finance';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
+import UncostedStockAlert from './UncostedStockAlert.vue';
 
 type Section = { lines: { accountId: string; code: string; name: string; amount: string }[]; total: string };
 const session = useSession();
@@ -73,6 +74,7 @@ const sections = (pl: { revenue: Section; cogs: Section; expenses: Section; othe
         <UiButton variant="primary" :icon="FileText" :loading="pdfBusy" @click="downloadPdf">PDF</UiButton>
       </template>
     </UiPageHeader>
+    <UncostedStockAlert />
     <div class="toolbar no-print bar">
       <UiSelect v-model="report" :options="REPORTS.map((r) => ({ value: r.key, label: r.label }))" aria-label="Report" style="min-width: 220px" />
       <template v-if="def?.range"><UiDatePicker v-model="from" aria-label="From" /><span class="muted">to</span></template>

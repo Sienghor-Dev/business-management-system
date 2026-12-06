@@ -36,6 +36,10 @@ export const closingRoutes = new Hono<AppEnv>()
   .put('/finance/opening-balances', requires('opening_balances.manage'), validate('json', openingBalanceSchema), async (c) => ok(c, await new OpeningBalanceService(scopeOf(c)).save(c.req.valid('json'))))
   .post('/finance/opening-balances/post', requires('opening_balances.manage'), validate('json', postOpeningBalanceSchema), async (c) => ok(c, await new OpeningBalanceService(scopeOf(c)).post(c.req.valid('json'))))
   .get('/finance/periods', requires('periods.close', 'accounts.view'), async (c) => ok(c, await new PeriodService(scopeOf(c)).list()))
+  /** Stock on hand with no cost (its sales post no COGS): drives the warning on Finance pages. */
+  .get('/finance/inventory/uncosted', requires('accounts.view', 'opening_balances.manage', 'periods.close', 'costing.view'), validate('query', z.object({ limit: z.coerce.number().int().min(1).max(500).default(20) })), async (c) =>
+    ok(c, await new PeriodService(scopeOf(c)).uncostedStock(c.req.valid('query').limit)),
+  )
   .get('/finance/periods/:id/checklist', requires('periods.close'), validate('param', idParam), async (c) => ok(c, await new PeriodService(scopeOf(c)).checklist(c.req.valid('param').id)))
   .post('/finance/periods/:id/close', requires('periods.close'), validate('param', idParam), validate('json', closePeriodSchema), async (c) => ok(c, await new PeriodService(scopeOf(c)).close(c.req.valid('param').id, c.req.valid('json').acknowledgeWarnings)))
   .post('/finance/periods/:id/reopen', requires('periods.reopen'), validate('param', idParam), validate('json', reopenPeriodSchema), async (c) => ok(c, await new PeriodService(scopeOf(c)).reopen(c.req.valid('param').id, c.req.valid('json').reason)))
