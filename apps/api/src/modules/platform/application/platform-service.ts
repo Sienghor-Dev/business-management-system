@@ -2,6 +2,7 @@ import type { Database } from '@bms/database';
 import type { PlanInput } from '@bms/contracts';
 import { BusinessRuleError, NotFoundError, ValidationError } from '@bms/shared';
 import { loadEntitlements } from '../../subscriptions/application/entitlement-service';
+import { SubscriptionService } from '../../subscriptions/application/subscription-service';
 import { SubscriptionRepository } from '../../subscriptions/infrastructure/subscription-repository';
 import { PlatformRepository } from '../infrastructure/platform-repository';
 
@@ -104,6 +105,28 @@ export class PlatformService {
 
   listRequests() {
     return this.repo.subscriptionRequests();
+  }
+
+  /**
+   * Approve an activation request in one step: close the request and activate the requested plan
+   * (manual billing — call this once payment is received). Closing first makes a double approval
+   * fail on the "open" guard instead of extending the subscription twice.
+   */
+  async approveRequest(id: string, input: { periodMonths: number; note?: string | null }) {
+    return this.db.transaction(async (tx) => {
+      const repo = new PlatformRepository(tx);
+      const req = await repo.resolveRequest(id, { status: 'fulfilled', resolvedBy: this.actorUserId, resolvedAt: new Date() });
+      if (!req) throw new NotFoundError('Open request');
+      const plan = await repo.planCodeOf(req.planId);
+      if (!plan) throw new NotFoundError('Plan');
+      const subscription = await new SubscriptionService(tx).assignPlan(
+        req.organizationId,
+        { planCode: plan.code, status: 'active', periodMonths: input.periodMonths, note: input.note ?? null },
+        { userId: this.actorUserId },
+      );
+      await repo.audit({ organizationId: req.organizationId, actorUserId: this.actorUserId, action: 'platform.request_approved', entityType: 'platform', summary: `Activation request approved: ${plan.name} for ${input.periodMonths} month(s)`, changes: null });
+      return { request: req, subscription };
+    });
   }
 
   async resolveRequest(id: string, status: 'fulfilled' | 'rejected') {

@@ -1,10 +1,20 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, lte, or } from 'drizzle-orm';
 import { tables } from '@bms/database';
 import { TenantRepository } from '../../../shared/repository';
 
 export class ExchangeRateRepository extends TenantRepository {
   list(limit = 200) {
     return this.db.select().from(tables.exchangeRates).where(eq(tables.exchangeRates.organizationId, this.organizationId)).orderBy(desc(tables.exchangeRates.rateDate)).limit(limit);
+  }
+
+  /** Saved rates between two currencies (either direction) up to a date, oldest first. */
+  between(a: string, b: string, to: string) {
+    const r = tables.exchangeRates;
+    return this.db
+      .select({ fromCurrency: r.fromCurrency, toCurrency: r.toCurrency, rate: r.rate, rateDate: r.rateDate })
+      .from(r)
+      .where(and(eq(r.organizationId, this.organizationId), lte(r.rateDate, to), or(and(eq(r.fromCurrency, a), eq(r.toCurrency, b)), and(eq(r.fromCurrency, b), eq(r.toCurrency, a)))))
+      .orderBy(asc(r.rateDate));
   }
 
   /** One rate per currency pair and date: setting it again replaces the value. */

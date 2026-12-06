@@ -5,7 +5,16 @@
   "compatibility_date": "2026-11-01",
   // postgres.js (TCP sockets) and Better Auth (AsyncLocalStorage) need Node.js compatibility.
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  "observability": {
+    "enabled": true,
+    // Cloudflare Workers real-time Issues (Phase 8, F-18) — alongside Sentry, not instead of it.
+    "issues": { "enabled": true },
+    "logs": { "enabled": true, "invocation_logs": true },
+    // Query strings can carry tokens (password-reset links): never keep them in logs or traces.
+    "redact_query_string": true
+  },
+  // Release fallback for monitoring when SENTRY_RELEASE is not passed at deploy time.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // The Vue SPA is served by Workers Static Assets; /api/* runs the Worker first.
   "assets": {
     "directory": "../web/dist",
@@ -35,15 +44,36 @@
     "APP_URL": "http://localhost:5180"
   },
   "env": {
+    // Phase 8: staging is a separate Worker (business-management-system-staging) with its own Neon
+    // database/branch behind its own Hyperdrive config (caching disabled), its own R2 bucket, rate-limit
+    // namespaces and secrets. Nothing is shared with production; scripts/verify-deployment.ts enforces it.
+    "staging": {
+      "vars": { "ENVIRONMENT": "staging", "APP_URL": "https://business-management-system-staging.sienghor.workers.dev", "SENTRY_TRACES_SAMPLE_RATE": "1" },
+      // bms-db-staging → Neon project bms-staging (aws-ap-southeast-1), created with --caching-disabled; verified before every deploy.
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "4ab086da7285456dbb80b8253d7e42fa" }],
+      // File storage deferred (2026-12-06): R2 not enabled on the account yet. Without FILES, attachment
+      // upload/download answers 503 and everything else works. Restore before the staging gate can pass:
+      // "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files-staging" }],
+      "ratelimits": [
+        { "name": "AUTH_RATE_LIMITER", "namespace_id": "2001", "simple": { "limit": 20, "period": 60 } },
+        { "name": "API_RATE_LIMITER", "namespace_id": "2002", "simple": { "limit": 600, "period": 60 } }
+      ],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "observability": { "enabled": true, "issues": { "enabled": true }, "logs": { "enabled": true, "invocation_logs": true }, "redact_query_string": true },
+      "triggers": { "crons": ["15 * * * *"] }
+    },
     "production": {
-      "vars": { "ENVIRONMENT": "production", "APP_URL": "https://app.example.com" },
-      // Created with --caching-disabled; the deploy job verifies it (scripts/hyperdrive-config.ts).
+      "vars": { "ENVIRONMENT": "production", "APP_URL": "https://app.example.com", "SENTRY_TRACES_SAMPLE_RATE": "0.1" },
+      // Created with --caching-disabled; the deploy job verifies it (scripts/verify-deployment.ts).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files" }],
       "ratelimits": [
         { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
         { "name": "API_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }
-      ]
+      ],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "observability": { "enabled": true, "issues": { "enabled": true }, "logs": { "enabled": true, "invocation_logs": true }, "redact_query_string": true },
+      "triggers": { "crons": ["15 * * * *"] }
     }
   }
 }

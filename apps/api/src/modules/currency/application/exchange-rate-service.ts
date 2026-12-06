@@ -1,8 +1,9 @@
-import { BusinessRuleError, NotFoundError, dec, toBusinessDate } from '@bms/shared';
+import { BusinessRuleError, NotFoundError, dec, quotePair, secondCurrencyFor, toBusinessDate } from '@bms/shared';
 import { audit } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
 import { ExchangeRateRepository } from '../infrastructure/exchange-rate-repository';
-import { findExchangeRate } from '../infrastructure/exchange-rates';
+import { can } from '../../../shared/context';
+import { findExchangeRate, lookupExchangeRate } from '../infrastructure/exchange-rates';
 
 export class ExchangeRateService {
   constructor(private readonly scope: ServiceScope) {}
@@ -19,6 +20,22 @@ export class ExchangeRateService {
     const target = to ?? t.organization.baseCurrency;
     const rate = await findExchangeRate(this.scope.db, t.organizationId, from, target, toBusinessDate(new Date(), t.organization.timezone)).catch(() => null);
     return { from, to: target, rate };
+  }
+
+  /**
+   * The rate the till uses today for the business's two cash currencies, quoted dollar first
+   * ("1 USD = 4,100 KHR"), whether it was set today, and whether this user may set it.
+   */
+  async today() {
+    const t = this.scope.tenant;
+    const base = t.organization.baseCurrency;
+    const second = secondCurrencyFor(base);
+    const date = toBusinessDate(new Date(), t.organization.timezone);
+    const canSet = can(t, 'settings.manage') || can(t, 'sales.discount');
+    if (!second) return { base, second: null, from: null, to: null, rate: null, rateDate: null, isToday: false, today: date, canSet };
+    const [from, to] = quotePair(base, second);
+    const found = await lookupExchangeRate(this.scope.db, t.organizationId, from, to, date);
+    return { base, second, from, to, rate: found?.rate ?? null, rateDate: found?.rateDate ?? null, isToday: found?.rateDate === date, today: date, canSet };
   }
 
   async set(input: { fromCurrency: string; toCurrency: string; rate: string; rateDate: string }) {

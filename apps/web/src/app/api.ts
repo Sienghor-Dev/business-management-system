@@ -17,7 +17,7 @@ export class ApiError extends Error {
   /** Field-level validation messages keyed by path. */
   get fieldErrors(): Record<string, string> {
     if (!Array.isArray(this.details)) return {};
-    return Object.fromEntries((this.details as ApiErrorDetails[]).filter((d) => d.path).map((d) => [d.path!, d.message]));
+    return firstPerField((this.details as ApiErrorDetails[]).filter((d) => d.path).map((d) => [d.path!, d.message]));
   }
   get isLocked() {
     return this.code === 'FEATURE_LOCKED' || this.code === 'FEATURE_READ_ONLY';
@@ -65,8 +65,10 @@ async function request<T>(method: string, path: string, body?: unknown, init: { 
   const text = await res.text();
   const json = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    const e = json?.error ?? {};
-    const err = new ApiError(res.status, e.code ?? 'ERROR', e.message ?? res.statusText, e.details, e.requestId);
+    // Our API nests errors under `error`; the auth endpoints (Better Auth) answer { message, code } at the top level.
+    const e = json?.error ?? (json && typeof json === 'object' && 'message' in json ? json : {});
+    const message = (typeof e.message === 'string' && e.message.trim()) || res.statusText || fallbackMessage(res.status);
+    const err = new ApiError(res.status, e.code ?? 'ERROR', message, e.details, e.requestId);
     // `/me` is the session probe: a 401 there is an answer, not an expired session.
     if (res.status === 401 && !path.startsWith('/auth/') && !path.startsWith('/me')) onUnauthenticated?.();
     if (res.status === 403 && (e.details as { reason?: string })?.reason === 'PASSWORD_CHANGE_REQUIRED') onPasswordChange?.();
@@ -115,8 +117,25 @@ export function isDefinitiveRejection(err: unknown): boolean {
   return err.status >= 400 && err.status < 500 && ![408, 409, 425, 429].includes(err.status);
 }
 
+/** Field → message, keeping the FIRST message per field (e.g. "Required" before a format rule). */
+export function firstPerField(pairs: [string, string][]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of pairs) if (!(k in out)) out[k] = v;
+  return out;
+}
+
+/** Never show an empty error: HTTP/2 responses carry no status text. */
+function fallbackMessage(status: number): string {
+  if (status === 401) return 'Please sign in again.';
+  if (status === 403) return 'You do not have permission to do that.';
+  if (status === 404) return 'Not found. It may have been removed.';
+  if (status === 409) return 'This was changed by someone else. Refresh and try again.';
+  if (status === 429) return 'Too many attempts. Wait a minute and try again.';
+  if (status >= 500) return 'The server had a problem. Try again in a moment.';
+  return 'Something went wrong. Please try again.';
+}
+
 export function errorMessage(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
-  if (err instanceof Error) return err.message;
-  return 'Something went wrong';
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return 'Something went wrong. Please try again.';
 }

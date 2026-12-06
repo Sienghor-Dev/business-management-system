@@ -45,5 +45,6 @@ const { dismiss } = useToast();
 .toast__desc { color: var(--text-muted); font-size: var(--text-sm); margin-top: 2px; word-break: break-word; }
 .toast__close { border: 0; background: none; color: var(--text-subtle); cursor: pointer; padding: 2px; border-radius: 4px; }
 .toast__close svg { width: 14px; height: 14px; }
-@media (max-width: 640px) { .toasts { left: 16px; right: 16px; bottom: 16px; width: auto; } }
+/* Phones: drawers, dialogs and the POS keep their main buttons at the bottom, so toasts go to the top. */
+@media (max-width: 640px) { .toasts { left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); bottom: auto; width: auto; } }
 </style>

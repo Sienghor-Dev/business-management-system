@@ -81,7 +81,7 @@ const purchaseCodes = computed(() => (tax.data.value?.codes ?? []).filter((c) =>
           <UiFormField v-if="(locations.data.value?.length ?? 0) > 1" label="Receive into"><template #default="{ id }"><UiSelect :id="id" v-model="form.locationId" :options="(locations.data.value ?? []).map((l) => ({ value: l.id, label: l.name }))" placeholder="Default location" /></template></UiFormField>
           <UiFormField label="Bill date" required><template #default="{ id }"><UiDatePicker :id="id" v-model="form.purchaseDate" /></template></UiFormField>
           <UiFormField label="Due date"><template #default="{ id }"><UiDatePicker :id="id" v-model="form.dueDate" /></template></UiFormField>
-          <UiFormField label="Currency"><template #default="{ id }"><UiSelect :id="id" v-model="form.currency" :options="['KHR', 'USD', 'THB'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
+          <UiFormField label="Currency"><template #default="{ id }"><UiSelect :id="id" v-model="form.currency" :options="['KHR', 'USD'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
           <UiFormField v-if="form.currency !== session.currency" :label="`1 ${form.currency} = ? ${session.currency}`" hint="Blank = latest stored rate"><template #default="{ id }"><UiNumberInput :id="id" v-model="form.exchangeRate" :decimals="6" /></template></UiFormField>
         </div>
         <UiSwitch v-model="form.pricesIncludeTax" label="Unit costs include VAT" class="mt" />
@@ -127,9 +127,9 @@ const purchaseCodes = computed(() => (tax.data.value?.codes ?? []).filter((c) =>
 .row { display: flex; gap: var(--space-2); align-items: center; }
 .mt { margin-top: var(--space-4); }
 .pad { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
-.pline { display: grid; grid-template-columns: 2fr 0.8fr 1.1fr 1fr 1.1fr auto; gap: var(--space-2); align-items: end; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.pline { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: var(--space-2); align-items: end; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
 .pline__name { display: flex; flex-direction: column; align-self: center; min-width: 0; }
-.cline { display: grid; grid-template-columns: 2fr 1fr auto; gap: var(--space-2); margin-bottom: var(--space-2); }
+.cline { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: var(--space-2); margin-bottom: var(--space-2); }
 .sum { display: flex; gap: var(--space-6); align-items: flex-start; }
 .grow { flex: 1; }
 .totals { margin: 0; min-width: 280px; display: flex; flex-direction: column; gap: 6px; }
@@ -138,5 +138,5 @@ const purchaseCodes = computed(() => (tax.data.value?.codes ?? []).filter((c) =>
 .totals dd { margin: 0; font-variant-numeric: tabular-nums; }
 .totals .grand { padding-top: var(--space-2); border-top: 1px solid var(--border); font-weight: var(--weight-bold); font-size: var(--text-md); }
 .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
-@media (max-width: 900px) { .three { grid-template-columns: 1fr; } .pline { grid-template-columns: 1fr 1fr; } .sum { flex-direction: column; } }
+@media (max-width: 900px) { .three { grid-template-columns: minmax(0, 1fr); } .pline { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .sum { flex-direction: column; } }
 </style>

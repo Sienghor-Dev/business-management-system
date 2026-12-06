@@ -1,11 +1,35 @@
 import { subscribe } from '../shared/events';
 import { CashSessionRepository } from './cash/infrastructure/cash-session-repository';
+import { ensureSessionDrawers } from './cash/application/cash-session-service';
 import { registerCashSessionLocator, registerSaleTaxResolver } from './sales/application/ports';
 import { saleTaxResolver } from './tax/infrastructure/tax-rate-resolver';
 import { postSaleCompleted, postSaleRefunded, postSaleVoided, postStockValueChange } from './finance/application/operational-postings';
 import { registerFinanceProvisioner } from './finance/infrastructure/finance-provisioning';
 import { seedCambodiaTax } from './tax/infrastructure/tax-provisioning';
 import { seedPayrollDefaults } from './payroll/infrastructure/payroll-provisioning';
+import { BusinessOnboarding } from './onboarding/application/business-onboarding';
+import { organizationProvisioning } from './tenancy/application/organization-provisioning';
+import { installBaseRoles, installModuleRoleTemplates } from './access-control/infrastructure/role-provisioning';
+import { activateDefaultPlan } from './subscriptions/application/subscription-service';
+import { registerEntitlementChangeHandler } from './subscriptions/application/ports';
+
+/**
+ * Registration / onboarding orchestrator (audit F-16) with its ports bound to the owning modules:
+ * tenancy creates the business and owner membership, access control the default roles,
+ * subscriptions the free plan. Constructor injection — no module imports another for this.
+ */
+export function createBusinessOnboarding() {
+  return new BusinessOnboarding({
+    organizations: organizationProvisioning,
+    roles: {
+      async installDefaultRoles(tx, organizationId) {
+        const ids = await installBaseRoles(tx, organizationId);
+        return { ownerRoleId: ids.get('owner')! };
+      },
+    },
+    plans: { activateDefaultPlan: (tx, organizationId, actorUserId) => activateDefaultPlan(tx, organizationId, { userId: actorUserId }).then(() => undefined) },
+  });
+}
 
 /**
  * Composition root for cross-module integrations (domain event subscriptions).
@@ -22,9 +46,17 @@ export function registerModuleIntegrations() {
   registerFinanceProvisioner('tax', seedCambodiaTax);
   registerFinanceProvisioner('payroll', seedPayrollDefaults);
 
+  // A plan change installs the module role templates it unlocks (e.g. Accountant), in the same transaction.
+  registerEntitlementChangeHandler(installModuleRoleTemplates);
+
   registerSaleTaxResolver(saleTaxResolver);
   registerCashSessionLocator({
-    openSessionFor: (tx, scope) => new CashSessionRepository(tx, scope.tenant.organizationId).openSessionIdFor(scope.tenant.userId),
+    openSessionFor: async (tx, scope) => {
+      const id = await new CashSessionRepository(tx, scope.tenant.organizationId).openSessionIdFor(scope.tenant.userId);
+      // Registers opened before per-currency drawers get their second drawer on their next sale.
+      if (id) await ensureSessionDrawers(tx, scope, id);
+      return id;
+    },
   });
 
   subscribe('sale.completed', (tx, scope, e) => postSaleCompleted(tx, scope, e.saleId));

@@ -150,7 +150,7 @@ const kindIcon = { cash: Banknote, bank: Landmark, e_wallet: Landmark };
 .acct__name { display: flex; flex-direction: column; font-weight: var(--weight-medium); }
 .acct__bal { font-size: var(--text-xl); letter-spacing: -0.02em; margin-top: var(--space-2); }
 .mb { margin-bottom: var(--space-4); }
-.recsum { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); margin-bottom: var(--space-4); }
+.recsum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
 .recsum div { display: flex; flex-direction: column; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); }
 .reclines { list-style: none; margin: 0; padding: 0; }
 .reclines li { display: flex; justify-content: space-between; gap: var(--space-3); padding: 8px 0; border-bottom: 1px solid var(--border); font-size: var(--text-sm); }

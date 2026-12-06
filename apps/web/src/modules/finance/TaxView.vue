@@ -6,6 +6,8 @@ import { api } from '@/app/api';
 import { useTax, type TaxCode } from '@/app/finance';
 import { useApiMutation } from '@/app/query';
 import { useSession } from '@/app/session';
+import ContributionsPanel from './ContributionsPanel.vue';
+import IncomeTaxPanel from './IncomeTaxPanel.vue';
 
 const session = useSession();
 const tax = useTax();
@@ -27,7 +29,7 @@ const vatCodeOptions = () => (tax.data.value?.codes ?? []).filter((c) => c.activ
   <div class="page">
     <UiPageHeader title="Tax" description="Versioned tax configuration with legal references. Starting values for Cambodia — confirm them with your tax adviser." />
     <UiAlert tone="info" class="mb">This system calculates and reports taxes from your configuration. It does not file returns with the General Department of Taxation and is not certified for e-filing.</UiAlert>
-    <UiTabs v-model="tab" :tabs="[{ key: 'vat', label: 'VAT & profile' }, { key: 'wht', label: 'Withholding' }, { key: 'salary', label: 'Salary tax & NSSF' }]" class="mb" />
+    <UiTabs v-model="tab" :tabs="[{ key: 'vat', label: 'VAT & profile' }, { key: 'income', label: 'Tax on income' }, { key: 'wht', label: 'Withholding' }, { key: 'salary', label: 'Salary tax & NSSF' }]" class="mb" />
     <div v-if="tab === 'vat'" class="split">
       <UiCard title="VAT codes" flush>
         <template #actions><UiPermissionGate permission="tax.manage"><UiButton size="sm" :icon="Plus" @click="codeOpen = true">New code</UiButton></UiPermissionGate></template>
@@ -53,6 +55,7 @@ const vatCodeOptions = () => (tax.data.value?.codes ?? []).filter((c) => c.activ
         </form>
       </UiCard>
     </div>
+    <IncomeTaxPanel v-else-if="tab === 'income'" />
     <UiCard v-else-if="tab === 'wht'" title="Withholding tax rules" flush>
       <UiDataTable :columns="[{ key: 'name', label: 'Rule' }, { key: 'payeeResidency', label: 'Payee' }, { key: 'rate', label: 'Rate', align: 'right' }, { key: 'legalReference', label: 'Reference', hideBelow: 'md' }]" :rows="tax.data.value?.withholding" dense>
         <template #cell-name="{ row }"><span class="cell-title">{{ row.name }}</span><div class="cell-sub mono">{{ row.code }}</div></template>
@@ -70,14 +73,8 @@ const vatCodeOptions = () => (tax.data.value?.codes ?? []).filter((c) => c.activ
         <p v-if="Number(s.dependentAllowance)" class="muted">Dependent allowance: {{ formatMoney(s.dependentAllowance, 'KHR') }} per qualifying dependent per month.</p>
         <p v-if="s.notes" class="cell-sub">{{ s.notes }}</p>
       </UiCard>
-      <UiCard title="Social security (NSSF)" flush>
-        <UiDataTable :columns="[{ key: 'name', label: 'Scheme' }, { key: 'employeeRate', label: 'Employee', align: 'right' }, { key: 'employerRate', label: 'Employer', align: 'right' }, { key: 'wage', label: 'Wage floor / ceiling', align: 'right', hideBelow: 'sm' }]" :rows="tax.data.value?.contributions" dense>
-          <template #cell-name="{ row }"><span class="cell-title">{{ row.name }}</span><div class="cell-sub">From {{ formatDate(row.effectiveFrom) }} · {{ row.legalReference }}</div></template>
-          <template #cell-employeeRate="{ row }">{{ formatPercent(row.employeeRate) }}</template>
-          <template #cell-employerRate="{ row }">{{ formatPercent(row.employerRate) }}</template>
-          <template #cell-wage="{ row }">{{ row.wageFloor ? formatMoney(row.wageFloor, 'KHR') : '—' }} / {{ row.wageCeiling ? formatMoney(row.wageCeiling, 'KHR') : '—' }}</template>
-        </UiDataTable>
-      </UiCard>
+      <h2 class="section-title">Social security (NSSF)</h2>
+      <ContributionsPanel :versions="tax.data.value?.contributions ?? []" />
     </div>
     <UiModal :open="!!rateFor" :title="`Change ${rateFor?.code} rate`" description="Rates are effective-dated; the previous rate is kept for history." size="sm" @update:open="(v) => !v && (rateFor = null)">
       <div class="ui-stack">
@@ -100,6 +97,7 @@ const vatCodeOptions = () => (tax.data.value?.codes ?? []).filter((c) => c.activ
 </template>
 <style scoped>
 .mb { margin-bottom: var(--space-5); }
+.section-title { font-size: var(--text-md); font-weight: var(--weight-semibold); margin-top: var(--space-3); }
 .brackets { display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
 .bracket { display: flex; justify-content: space-between; padding: 8px 12px; border-radius: var(--radius-md); background: var(--surface-sunken); }
 </style>

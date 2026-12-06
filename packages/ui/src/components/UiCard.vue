@@ -21,7 +21,12 @@ withDefaults(defineProps<{ title?: string; description?: string; padded?: boolea
 .card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-5) 0; }
 .card__title { font-size: var(--text-md); }
 .card__desc { margin-top: 2px; color: var(--text-muted); font-size: var(--text-sm); }
-.card__actions { display: flex; gap: var(--space-2); flex-shrink: 0; }
+.card__actions { display: flex; gap: var(--space-2); flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+/* Phones: header actions go under the title and wrap, instead of pushing the page wider than the screen. */
+@media (max-width: 640px) {
+  .card__head { flex-wrap: wrap; }
+  .card__actions { flex-shrink: 1; justify-content: flex-start; width: 100%; }
+}
 .padded .card__body { padding: var(--space-4) var(--space-5) var(--space-5); }
 .flush .card__body { padding: 0; }
 .flush .card__head { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }

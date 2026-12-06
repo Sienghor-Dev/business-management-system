@@ -10,9 +10,12 @@ import { router } from './router';
 import { useSession } from './app/session';
 import { setApiHandlers, ApiError } from './app/api';
 import { initTheme } from './app/theme';
+import { initMonitoring } from './app/monitoring';
 import './styles/app.css';
 
 const app = createApp(App);
+// Error monitoring before anything else can fail (no-op without VITE_SENTRY_DSN).
+initMonitoring(app, router);
 const pinia = createPinia();
 app.use(pinia);
 const queryClient = new QueryClient({

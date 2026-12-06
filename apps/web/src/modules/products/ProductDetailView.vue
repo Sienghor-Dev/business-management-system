@@ -136,6 +136,6 @@ const createVariants = useApiMutation(
 .locs { list-style: none; margin: 0; padding: 0; }
 .locs li { display: flex; justify-content: space-between; padding: 10px var(--space-5); border-bottom: 1px solid var(--border); }
 .locs li:last-child { border-bottom: 0; }
-.variant-row { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1.2fr auto; gap: var(--space-2); align-items: end; }
-@media (max-width: 720px) { .variant-row { grid-template-columns: 1fr 1fr; } }
+.variant-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.2fr) auto; gap: var(--space-2); align-items: end; }
+@media (max-width: 720px) { .variant-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 </style>

@@ -24,8 +24,27 @@ export class ExpenseRepository extends TenantRepository {
 
   /** Largest own expense (base currency) a non-owner may approve. */
   async selfApprovalLimit() {
-    const [s] = await this.db.select({ limit: tables.financeSettings.expenseSelfApprovalLimit }).from(tables.financeSettings).where(eq(tables.financeSettings.organizationId, this.organizationId));
-    return s?.limit ?? '0';
+    return (await this.approvalPolicy()).selfApprovalLimit;
+  }
+
+  /** Approval policy from Finance settings (Phase 8): staff self-approval limit, self-approval policy, second-approval threshold. */
+  async approvalPolicy() {
+    const [s] = await this.db
+      .select({ limit: tables.financeSettings.expenseSelfApprovalLimit, policy: tables.financeSettings.selfApprovalPolicy, second: tables.financeSettings.expenseSecondApprovalThreshold })
+      .from(tables.financeSettings)
+      .where(eq(tables.financeSettings.organizationId, this.organizationId));
+    return { selfApprovalLimit: s?.limit ?? '0', selfApprovalPolicy: s?.policy ?? 'allowed', secondApprovalThreshold: s?.second ?? null };
+  }
+
+  /** Active members other than these users who can approve expenses (owners, or a role granting expenses.approve). */
+  async otherApprovers(excludeUserIds: string[]) {
+    const rows = rowsOf<{ n: number }>(
+      await this.db.execute(sql`
+        SELECT count(DISTINCT m.id)::int AS n FROM organization_members m
+        WHERE m.organization_id = ${this.organizationId} AND m.status = 'active' AND m.user_id NOT IN (${sql.join(excludeUserIds.map((u) => sql`${u}`), sql`, `)})
+          AND (m.is_owner OR EXISTS (SELECT 1 FROM member_roles mr JOIN role_permissions rp ON rp.role_id = mr.role_id WHERE mr.member_id = m.id AND rp.permission_code = 'expenses.approve'))`),
+    );
+    return rows[0]?.n ?? 0;
   }
 
   async findCategory(id: string) {

@@ -1,47 +1,19 @@
-import type { tables, Database, DbExecutor } from '@bms/database';
-import { BusinessRuleError, NotFoundError } from '@bms/shared';
+import type { tables, DbExecutor } from '@bms/database';
+import { BusinessRuleError, NotFoundError, ValidationError, currencyDecimals, dec, toBusinessDate } from '@bms/shared';
 import type { ThemeSettings } from '@bms/contracts';
 import { audit, diff } from '../../../shared/audit';
-import type { RequestMeta, ServiceScope } from '../../../shared/context';
+import type { ServiceScope } from '../../../shared/context';
 import { can } from '../../../shared/context';
-import { installBaseRoles } from '../../access-control/infrastructure/role-provisioning';
-import { SubscriptionService } from '../../subscriptions/application/subscription-service';
-import { assertWithinLimit, slugify } from '../domain/limits';
-import { OrganizationProvisioningRepository, OrganizationRepository } from '../infrastructure/organization-repository';
-
-const DEFAULT_UNITS = [
-  { code: 'pcs', name: 'Piece', allowFraction: false },
-  { code: 'box', name: 'Box', allowFraction: false },
-  { code: 'pack', name: 'Pack', allowFraction: false },
-  { code: 'kg', name: 'Kilogram', allowFraction: true },
-  { code: 'l', name: 'Litre', allowFraction: true },
-];
+import { assertWithinLimit } from '../domain/limits';
+import { OrganizationRepository } from '../infrastructure/organization-repository';
 
 export const DEFAULT_THEME: ThemeSettings = { primary: '#4f46e5', accent: '#0ea5e9', neutral: 'slate', radius: 'default', density: 'comfortable' };
 
-/** Create a business with its owner, default roles, location, units and the free plan — atomically. */
-export async function createOrganization(db: Database, owner: { id: string }, input: { name: string }, meta: RequestMeta) {
-  return db.transaction(async (tx) => {
-    const repo = new OrganizationProvisioningRepository(tx);
-    const org = await repo.insertOrganization({ name: input.name, slug: slugify(input.name), createdBy: owner.id }, DEFAULT_THEME);
-    const location = await repo.insertLocation({ organizationId: org.id, name: 'Main Store', code: 'MAIN', isDefault: true });
-    const roleIds = await installBaseRoles(tx, org.id);
-    const member = await repo.insertOwner(org.id, owner.id, roleIds.get('owner')!);
-    await repo.insertUnits(org.id, DEFAULT_UNITS);
-    await new SubscriptionService(db).assignDefaultPlan(tx, org.id, { userId: owner.id });
-    await repo.insertAuditLog({
-      organizationId: org.id,
-      actorUserId: owner.id,
-      action: 'organization.created',
-      entityType: 'organization',
-      entityId: org.id,
-      summary: `Business "${input.name}" registered`,
-      requestId: meta.requestId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-    });
-    return { organization: org, location, memberId: member.id };
-  });
+/** The business and its settings (theme defaulted) for a signed-in member's UI context. */
+export async function organizationContext(db: DbExecutor, organizationId: string) {
+  const repo = new OrganizationRepository(db, organizationId);
+  const [organization, settings] = await Promise.all([repo.organization(), repo.settings()]);
+  return { organization, settings, theme: settings?.theme ?? DEFAULT_THEME };
 }
 
 export class OrganizationService {
@@ -88,6 +60,54 @@ export class OrganizationService {
       await repo.setProductCurrency(input.baseCurrency);
       await audit(tx, this.scope, { action: 'organization.onboarded', entityType: 'organization', entityId: this.orgId, summary: 'Business setup completed' });
       return this.getProfile(tx);
+    });
+  }
+
+  /** What switching the base currency to `currency` would do, or why it is not possible. */
+  async baseCurrencyPreview(currency: string, db: DbExecutor = this.scope.db) {
+    const repo = this.repo(db);
+    const org = await repo.organization();
+    const blocker = await repo.currencyLockingActivity();
+    const converts = await repo.baseCurrencyAmounts();
+    const reason =
+      currency === org.baseCurrency ? `The base currency is already ${currency}`
+      : blocker ? `The base currency is fixed because ${blocker} already exist: every recorded amount is in ${org.baseCurrency}. Changing it after trading starts needs a period cut-over agreed with your accountant.`
+      : null;
+    return { from: org.baseCurrency, to: currency, allowed: !reason, reason, needsRate: Object.values(converts).some((n) => n > 0), converts };
+  }
+
+  /**
+   * Switch the base currency before any activity exists. Stored amounts (prices, approval limits, credit
+   * limits, an opening-balance draft) are converted at the rate given as "1 fromCurrency = rate toCurrency",
+   * which must name the old and new currencies in either order; the rate is also saved for the POS.
+   */
+  async changeBaseCurrency(input: { currency: string; rate?: { fromCurrency: string; toCurrency: string; rate: string } }) {
+    return this.scope.db.transaction(async (tx) => {
+      const repo = this.repo(tx);
+      const org = await repo.organization({ lock: true });
+      const preview = await this.baseCurrencyPreview(input.currency, tx);
+      if (!preview.allowed) throw new BusinessRuleError(preview.reason!);
+      const from = org.baseCurrency, to = input.currency;
+      const r = input.rate;
+      if (r) {
+        const pair = [r.fromCurrency, r.toCurrency].sort().join('/');
+        if (pair !== [from, to].sort().join('/')) throw new ValidationError(`Give the rate between ${from} and ${to}`, [{ path: 'rate', message: `Use ${from} and ${to}` }]);
+        if (dec(r.rate).lte(0)) throw new ValidationError('The rate must be greater than zero', [{ path: 'rate.rate', message: 'Must be greater than zero' }]);
+      } else if (preview.needsRate) {
+        throw new ValidationError(`An exchange rate is needed to convert existing prices and limits from ${from} to ${to}`, [{ path: 'rate', message: 'Required' }]);
+      }
+      // new amount = old × num ÷ den. "1 USD = 4,100 KHR" converts KHR→USD as ÷ 4,100 and USD→KHR as × 4,100.
+      const [num, den] = !r ? ['1', '1'] : r.fromCurrency === to ? ['1', r.rate] : [r.rate, '1'];
+      await repo.rebaseAmounts(from, to, num, den, currencyDecimals(to));
+      await repo.updateOrganization({ baseCurrency: to });
+      if (r) await repo.saveExchangeRate({ ...r, rateDate: toBusinessDate(new Date(), org.timezone), createdBy: this.scope.tenant.userId });
+      const c = preview.converts;
+      await audit(tx, this.scope, {
+        action: 'organization.base_currency_changed', entityType: 'organization', entityId: this.orgId,
+        summary: `Base currency changed from ${from} to ${to}${r ? ` at 1 ${r.fromCurrency} = ${r.rate} ${r.toCurrency}` : ''}`,
+        changes: { from, to, rate: r ?? null, converted: c },
+      });
+      return { ...(await this.getProfile(tx)), converted: c };
     });
   }
 

@@ -160,8 +160,8 @@ function exportTb() {
 .pad { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
 .code { color: var(--text-subtle); margin-right: 6px; }
 .gl-head { display: flex; justify-content: space-between; padding: var(--space-3) var(--space-4); background: var(--surface-sunken); border-bottom: 1px solid var(--border); }
-.jline { display: grid; grid-template-columns: 2fr 1fr 1fr 1.4fr auto; gap: var(--space-2); }
+.jline { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: var(--space-2); }
 .balance { display: flex; gap: var(--space-5); justify-content: flex-end; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning-text); }
 .balance.ok { background: var(--success-soft); color: var(--success-text); }
-@media (max-width: 900px) { .jline { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) { .jline { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 </style>

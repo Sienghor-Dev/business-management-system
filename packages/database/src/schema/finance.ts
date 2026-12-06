@@ -21,6 +21,13 @@ export const financeSettings = pgTable('finance_settings', {
   cashVarianceApprovalThreshold: money().notNull().default('0'),
   /** Largest expense (base currency) a non-owner may approve when they created it. 0 = never (segregation of duties, audit F-12). */
   expenseSelfApprovalLimit: money().notNull().default('0'),
+  /**
+   * Phase 8: 'allowed' keeps self-approval (owner always; staff up to the limit). 'sole_approver_only'
+   * refuses any self-approval while someone else can approve — sole-owner businesses still can.
+   */
+  selfApprovalPolicy: text().$type<'allowed' | 'sole_approver_only'>().notNull().default('allowed'),
+  /** Expenses at or above this base-currency amount need two different approvers. NULL = single approval. */
+  expenseSecondApprovalThreshold: money(),
   initializedAt: tstz(),
   updatedAt: updatedAt(),
 });
@@ -330,6 +337,34 @@ export const cashSessions = pgTable(
   ],
 );
 
+/** One drawer per currency in a register session: float, expected, counted and variance in that currency. */
+export const cashSessionCurrencies = pgTable(
+  'cash_session_currencies',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: uuid()
+      .notNull()
+      .references(() => cashSessions.id, { onDelete: 'cascade' }),
+    currency: text().notNull(),
+    /** Cash account (and so ledger account) holding this currency's cash. */
+    cashAccountId: uuid()
+      .notNull()
+      .references(() => cashAccounts.id),
+    openingFloat: money().notNull().default('0'),
+    expectedCash: money(),
+    countedCash: money(),
+    variance: money(),
+    /** Rate used to value the variance at closing (units of base per 1 unit); 1 for the base currency. */
+    closingRate: fxRate(),
+    varianceBase: money(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex().on(t.sessionId, t.currency), index().on(t.organizationId)],
+);
+
 export const cashSessionMovements = pgTable(
   'cash_session_movements',
   {
@@ -342,6 +377,8 @@ export const cashSessionMovements = pgTable(
       .references(() => organizations.id, { onDelete: 'cascade' }),
     movementType: text().$type<'pay_in' | 'pay_out'>().notNull(),
     amount: money().notNull(),
+    /** Drawer currency; NULL = the base currency (movements before dual-currency drawers). */
+    currency: text(),
     counterAccountId: uuid()
       .notNull()
       .references(() => accounts.id),
@@ -680,6 +717,11 @@ export const expenses = pgTable(
     paymentStatus: text().$type<'unpaid' | 'partial' | 'paid'>().notNull().default('unpaid'),
     approvedBy: text().references(() => user.id),
     approvedAt: tstz(),
+    /** First of two approvals when the second-approval threshold applies (Phase 8). */
+    firstApprovedBy: text().references(() => user.id),
+    firstApprovedAt: tstz(),
+    /** The creator approved it (at either level) — identifiable without reading the audit log. */
+    selfApproved: boolean().notNull().default(false),
     rejectionReason: text(),
     recurringExpenseId: uuid().references(() => recurringExpenses.id),
     journalEntryId: uuid().references(() => journalEntries.id),
@@ -774,3 +816,56 @@ export const openingBalanceInventory = pgTable('opening_balance_inventory', {
     .references(() => locations.id),
   unitCost: unitCost().notNull(),
 });
+
+/**
+ * Month-end revaluation of foreign-currency balances (Plan B5): balances valued at the closing rate, the
+ * difference posted as unrealised exchange gain/loss on the period's last day and reversed on the next day.
+ */
+export const fxRevaluations = pgTable(
+  'fx_revaluations',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    periodId: uuid()
+      .notNull()
+      .references(() => accountingPeriods.id),
+    revaluationDate: date().notNull(),
+    /** Closing rates used, per currency, as quoted ("1 USD = 4,100 KHR"). */
+    rates: jsonb().$type<Record<string, { from: string; to: string; rate: string; source: 'saved' | 'entered' }>>().notNull(),
+    totalAdjustment: money().notNull(),
+    journalEntryId: uuid().references(() => journalEntries.id),
+    reversalEntryId: uuid().references(() => journalEntries.id),
+    createdBy: text().references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.organizationId, t.periodId)],
+);
+
+export const fxRevaluationLines = pgTable(
+  'fx_revaluation_lines',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    revaluationId: uuid()
+      .notNull()
+      .references(() => fxRevaluations.id, { onDelete: 'cascade' }),
+    accountId: uuid()
+      .notNull()
+      .references(() => accounts.id),
+    partyType: text().$type<'customer' | 'supplier' | 'employee'>(),
+    partyId: uuid(),
+    currency: text().notNull(),
+    /** Balance in `currency` and its carrying amount in base before revaluation. */
+    foreignBalance: money().notNull(),
+    bookBalance: money().notNull(),
+    /** Units of base per 1 unit of `currency` at closing. */
+    rate: fxRate().notNull(),
+    revaluedBalance: money().notNull(),
+    adjustment: money().notNull(),
+  },
+  (t) => [index().on(t.revaluationId)],
+);

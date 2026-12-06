@@ -1,6 +1,6 @@
 import type { DbExecutor } from '@bms/database';
 import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from '@bms/shared';
-import type { AuthInstance } from '../../identity/infrastructure/auth';
+import type { AppVariables } from '../../../config/env';
 import { emailLayout, type EmailSender } from '../../../shared/email';
 import { audit } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
@@ -10,7 +10,7 @@ import { MemberRepository, RoleRepository } from '../infrastructure/member-repos
 export class MemberService {
   constructor(
     private readonly scope: ServiceScope,
-    private readonly auth: AuthInstance,
+    private readonly auth: AppVariables['auth'],
     private readonly email?: EmailSender,
     private readonly appUrl?: string,
   ) {}

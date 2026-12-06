@@ -1,7 +1,8 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import type { ThemeConfig } from '@bms/design-tokens';
 import { api, setApiOrganization } from './api';
+import { setMonitoringContext } from './monitoring';
 
 export interface Membership {
   organizationId: string;
@@ -33,6 +34,8 @@ export const useSession = defineStore('session', () => {
   const context = ref<TenantContextDto | null>(null);
   const loaded = ref(false);
   const organizationId = ref<string | null>(localStorage.getItem(ORG_KEY));
+  // Error monitoring sees opaque ids only (Phase 8, F-18). No-op when monitoring is not initialised.
+  watch([() => user.value?.id ?? null, organizationId], ([userId, orgId]) => setMonitoringContext({ userId, organizationId: orgId }), { immediate: true });
 
   const isAuthenticated = computed(() => !!user.value);
   const organization = computed(() => context.value?.organization ?? null);

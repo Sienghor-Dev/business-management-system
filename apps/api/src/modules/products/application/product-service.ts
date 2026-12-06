@@ -1,6 +1,7 @@
 import type { tables, DbExecutor } from '@bms/database';
 import type { CreateProductInput } from '@bms/contracts';
-import { BusinessRuleError, ForbiddenError, NotFoundError, dec, gt, toMoney, toQuantity } from '@bms/shared';
+import { BusinessRuleError, ForbiddenError, NotFoundError, currencyDecimals, dec, gt, round, secondCurrencyFor, toBusinessDate, toMoney, toQuantity } from '@bms/shared';
+import { convertWith, lookupExchangeRate } from '../../currency/infrastructure/exchange-rates';
 import { audit, diff } from '../../../shared/audit';
 import { can, hasFeature, type ServiceScope } from '../../../shared/context';
 import { assertWithinLimit } from '../../tenancy/domain/limits';
@@ -22,6 +23,17 @@ export class ProductService {
 
   private repo(db: DbExecutor = this.scope.db) {
     return new ProductRepository(db, this.orgId);
+  }
+
+  /**
+   * A product is priced in the base currency or the business's other cash currency (Plan B4: a riel shop can
+   * list imported goods in dollars). The till converts at the day's rate.
+   */
+  private priceCurrency(currency: string | undefined) {
+    const base = this.scope.tenant.organization.baseCurrency;
+    if (!currency || currency === base) return base;
+    if (currency === secondCurrencyFor(base)) return currency;
+    throw new BusinessRuleError(`Prices can be in ${[base, secondCurrencyFor(base)].filter(Boolean).join(' or ')}, not ${currency}`);
   }
 
   /** Purchase cost / valuation fields belong to Finance & Accounting. */
@@ -81,7 +93,7 @@ export class ProductService {
         unitId: input.unitId ?? null,
         productType: input.productType,
         sellingPrice: toMoney(input.sellingPrice),
-        currency: this.scope.tenant.organization.baseCurrency,
+        currency: this.priceCurrency(input.currency),
         trackInventory: isService ? false : input.trackInventory,
         minStock: toQuantity(input.minStock),
         taxCodeId: input.taxCodeId ?? null,
@@ -120,6 +132,11 @@ export class ProductService {
         if (input[k] !== undefined) (patch as Record<string, unknown>)[k] = input[k];
       }
       if (input.sellingPrice !== undefined) patch.sellingPrice = toMoney(input.sellingPrice);
+      if (input.currency !== undefined && input.currency !== before.currency) {
+        if (before.parentId) throw new BusinessRuleError('A variant is priced in its product’s currency; change the currency on the product');
+        patch.currency = this.priceCurrency(input.currency);
+        await this.repriceVariants(tx, id, before.currency, patch.currency);
+      }
       if (input.minStock !== undefined) patch.minStock = toQuantity(input.minStock);
       if (patch.productType === 'service') patch.trackInventory = false;
       const row = await repo.update(id, patch);
@@ -133,6 +150,16 @@ export class ProductService {
       });
       return this.present(row);
     });
+  }
+
+  /** Variants follow their product's price currency; their own prices are converted at today's rate. */
+  private async repriceVariants(tx: DbExecutor, parentId: string, from: string, to: string) {
+    const variants = await this.repo(tx).variants(parentId);
+    if (!variants.length) return;
+    const t = this.scope.tenant;
+    const found = await lookupExchangeRate(tx, t.organizationId, from, to, toBusinessDate(new Date(), t.organization.timezone));
+    if (!found) throw new BusinessRuleError(`Set today's ${from}/${to} rate first: the variants' prices are converted with it`);
+    for (const v of variants) await this.repo(tx).update(v.id, { currency: to, sellingPrice: toMoney(round(convertWith(found, v.sellingPrice), currencyDecimals(to))) });
   }
 
   async setStatus(id: string, status: 'active' | 'inactive') {
@@ -203,6 +230,13 @@ export class ProductService {
       for (const r of rows) {
         if (r.unit && !units.has(r.unit)) allErrors.push({ line: r.line, message: `unknown unit "${r.unit}"` });
         if (bySku.has(r.sku.toLowerCase()) && !opts.updateExisting) allErrors.push({ line: r.line, message: `sku "${r.sku}" already exists` });
+        if (r.currency) {
+          try {
+            this.priceCurrency(r.currency);
+          } catch (e) {
+            allErrors.push({ line: r.line, message: (e as Error).message });
+          }
+        }
       }
       const toCreate = rows.filter((r) => !bySku.has(r.sku.toLowerCase())).length;
       const repo = this.repo(tx);
@@ -244,10 +278,12 @@ export class ProductService {
           sellingPrice: toMoney(r.sellingPrice),
           minStock: toQuantity(r.minStock),
           trackInventory: r.trackInventory,
+          // An empty currency keeps an existing product's currency (base for new ones).
+          ...(r.currency ? { currency: this.priceCurrency(r.currency) } : {}),
         };
         const ex = bySku.get(r.sku.toLowerCase());
         if (ex) await repo.update(ex.id, values);
-        else await repo.insert({ ...values, sku: r.sku, currency: this.scope.tenant.organization.baseCurrency, createdBy: this.scope.tenant.userId });
+        else await repo.insert({ currency: this.priceCurrency(undefined), ...values, sku: r.sku, createdBy: this.scope.tenant.userId });
       }
       await audit(tx, this.scope, { action: 'product.imported', entityType: 'product', summary: `CSV import: ${summary.create} created, ${summary.update} updated` });
       return { ...summary, imported: true };
@@ -258,7 +294,7 @@ export class ProductService {
     const r = await this.repo().list({ status: 'all', stock: 'all', includeVariantParents: false, order: 'asc', sort: 'name', limit: 100000, offset: 0 });
     return toCsv(
       [...PRODUCT_CSV_COLUMNS, 'status', 'on_hand'],
-      r.rows.map((p) => [p.name, p.sku, p.barcode, p.categoryName, p.unitCode, p.sellingPrice, p.minStock, p.trackInventory ? 'yes' : 'no', p.productType, p.description, p.status, p.onHand]),
+      r.rows.map((p) => [p.name, p.sku, p.barcode, p.categoryName, p.unitCode, p.sellingPrice, p.minStock, p.trackInventory ? 'yes' : 'no', p.productType, p.description, p.currency, p.status, p.onHand]),
     );
   }
 }

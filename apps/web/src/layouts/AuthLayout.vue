@@ -43,5 +43,5 @@ import { UiThemeSwitcher } from '@bms/ui';
 .auth__top { display: flex; justify-content: flex-end; }
 .auth__card { flex: 1; display: flex; align-items: center; justify-content: center; }
 .auth__card > :deep(*) { width: 100%; max-width: 420px; }
-@media (max-width: 960px) { .auth { grid-template-columns: 1fr; } .auth__art { display: none; } }
+@media (max-width: 960px) { .auth { grid-template-columns: minmax(0, 1fr); } .auth__art { display: none; } }
 </style>

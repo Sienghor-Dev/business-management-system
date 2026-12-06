@@ -1,0 +1,107 @@
+# Staging deployment and verification (Phase 8).
+#
+# Manual only. Deploys to the separate staging Worker (wrangler env "staging") backed by its own Neon
+# database/branch through its own Hyperdrive config (caching disabled), with isolated secrets and a
+# Sentry "staging" environment — then proves it with scripts/staging-verification.ts.
+#
+# Configure the protected GitHub environment "staging" with:
+#   secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, STAGING_DATABASE_URL (direct/unpooled Neon URL),
+#            SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT (backend), SENTRY_PROJECT_WEB (frontend),
+#            STAGING_ADMIN_EMAIL, STAGING_ADMIN_PASSWORD (a platform super admin on staging),
+#            VITE_SENTRY_DSN (frontend DSN)
+#   vars:    STAGING_URL (must equal env.staging.vars.APP_URL in apps/api/wrangler.jsonc)
+# Worker secrets (wrangler secret put … --env staging): BETTER_AUTH_SECRET, SENTRY_DSN [, RESEND_API_KEY, EMAIL_FROM]
+name: Staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 22
+
+jobs:
+  staging:
+    name: Verify, migrate, deploy and verify staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+    steps:
+      - name: Check configuration
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+        run: |
+          missing=""
+          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID DATABASE_URL STAGING_URL SENTRY_AUTH_TOKEN VITE_SENTRY_DSN; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then echo "::error::Staging is not configured; missing:$missing (see docs/deployment-guide.md)"; exit 1; fi
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint && pnpm typecheck
+
+      # Cloudflare-side checks first, so a misconfigured environment is refused before its database is touched.
+      - name: Verify Cloudflare configuration before migrating
+        working-directory: apps/api
+        run: pnpm exec tsx scripts/verify-deployment.ts --env staging --skip-db
+      # Migrations are forward-only and additive; they run before the Worker so new code never meets an old schema.
+      - name: Migrate the staging database
+        run: pnpm db:migrate && pnpm db:seed
+
+      # Bindings, isolation from production, Worker secrets, Hyperdrive caching DISABLED and pointing at
+      # this database, connectivity and every migration applied — checked against Cloudflare and Neon.
+      - name: Verify deployment configuration (fails closed)
+        working-directory: apps/api
+        run: pnpm exec tsx scripts/verify-deployment.ts --env staging
+
+      - name: Build SPA (Sentry staging, source maps uploaded then removed)
+        run: pnpm --filter @bms/web build
+        env:
+          VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+          VITE_ENVIRONMENT: staging
+          VITE_SENTRY_RELEASE: ${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_WEB: ${{ secrets.SENTRY_PROJECT_WEB }}
+      - name: Refuse to ship public source maps
+        run: if find apps/web/dist -name '*.map' | grep -q .; then echo "::error::Source maps left in dist"; exit 1; fi
+
+      - name: Deploy Worker and static assets to staging
+        working-directory: apps/api
+        run: pnpm exec wrangler deploy --env staging --var SENTRY_RELEASE:${{ github.sha }}
+
+      - name: Verify staging end to end
+        working-directory: apps/api
+        run: pnpm exec tsx scripts/staging-verification.ts --expect-env staging --report staging-verification.md
+        env:
+          BASE_URL: ${{ vars.STAGING_URL }}
+          STAGING_ADMIN_EMAIL: ${{ secrets.STAGING_ADMIN_EMAIL }}
+          STAGING_ADMIN_PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-verification
+          path: apps/api/staging-verification.md
+          retention-days: 90

@@ -8,6 +8,14 @@ export interface CashAccount { id: string; name: string; accountKind: 'cash' | '
 export interface Supplier { id: string; code: string | null; name: string; contactName: string | null; phone: string | null; email: string | null; address: string | null; taxId: string | null; taxResidency: 'resident' | 'non_resident'; paymentTermsDays: number; currency: string | null; notes: string | null; active: boolean; balanceDue?: string; openBills?: number }
 export interface TaxCode { id: string; code: string; name: string; treatment: string; appliesTo: string; inputRecoverable: boolean; active: boolean; currentRate: string | null; history: { id: string; rate: string; effectiveFrom: string; effectiveTo: string | null; legalReference: string | null }[] }
 
+export interface SourceReference { title: string; reference: string | null; issuedOn: string | null; kind: 'primary' | 'secondary'; language: 'km' | 'en' | null; url: string | null }
+export type VerificationStatus = 'pending_adviser_verification' | 'verified';
+export interface ContributionVersion {
+  id: string; code: string; name: string; employeeRate: string; employerRate: string; wageFloor: string | null; wageCeiling: string | null; currency: string;
+  effectiveFrom: string; effectiveTo: string | null; legalReference: string | null; notes: string | null; calculationMethod: string;
+  verificationStatus: VerificationStatus; sourceReferences: SourceReference[]; verifiedBy: string | null; verifiedAt: string | null; verificationNote: string | null;
+}
+
 export const ACCOUNT_TYPES = [
   { value: 'asset', label: 'Asset' },
   { value: 'liability', label: 'Liability' },
@@ -41,7 +49,7 @@ export function useSuppliers() {
 
 export function useTax() {
   return useApiQuery(['finance', 'tax'], () =>
-    api.get<{ data: { profile: Record<string, unknown> | null; codes: TaxCode[]; withholding: { id: string; code: string; name: string; rate: string; payeeResidency: string; active: boolean; legalReference: string | null }[]; salarySchemes: { id: string; code: string; name: string; method: string; flatRate: string | null; dependentAllowance: string; effectiveFrom: string; legalReference: string | null; notes: string | null; brackets: { lowerBound: string; upperBound: string | null; rate: string }[] }[]; contributions: { id: string; code: string; name: string; employeeRate: string; employerRate: string; wageFloor: string | null; wageCeiling: string | null; effectiveFrom: string; legalReference: string | null }[] } }>('/finance/tax').then((r) => r.data),
+    api.get<{ data: { profile: Record<string, unknown> | null; codes: TaxCode[]; withholding: { id: string; code: string; name: string; rate: string; payeeResidency: string; active: boolean; legalReference: string | null }[]; salarySchemes: { id: string; code: string; name: string; method: string; flatRate: string | null; dependentAllowance: string; effectiveFrom: string; legalReference: string | null; notes: string | null; brackets: { lowerBound: string; upperBound: string | null; rate: string }[] }[]; contributions: ContributionVersion[] } }>('/finance/tax').then((r) => r.data),
   );
 }
 

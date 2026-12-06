@@ -4,7 +4,16 @@ import { audit } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
 import { LedgerQueries } from '../infrastructure/ledger-queries';
 import { PostingService } from './posting-service';
+import { FxRevaluationService } from './fx-revaluation-service';
 import { PeriodRepository } from '../infrastructure/period-repository';
+
+type Uncosted = Awaited<ReturnType<PeriodRepository['uncostedStock']>>;
+const uncostedSummary = (u: Uncosted) => {
+  const names = u.products.map((p) => p.name).join(', ');
+  return `${u.count} product${u.count === 1 ? '' : 's'} in stock ${u.count === 1 ? 'has' : 'have'} no cost (${names}${u.count > u.products.length ? ', …' : ''}).`;
+};
+const uncostedRemedy = (openingPosted: boolean) =>
+  openingPosted ? 'Opening balances are already posted: revalue these products with their unit cost.' : 'Give them a unit cost in Opening balances → Inventory valuation.';
 
 export interface ChecklistItem {
   key: string;
@@ -48,6 +57,12 @@ export class PeriodService {
     return p;
   }
 
+  /** Products in stock with no cost, for the warning shown across Finance (and the close checklist). */
+  async uncostedStock(limit = 20) {
+    const u = await this.repo().uncostedStock(limit);
+    return { ...u, message: u.count ? `${uncostedSummary(u)} ${uncostedRemedy(u.openingBalancesPosted)}` : null };
+  }
+
   async checklist(id: string, tx: DbExecutor = this.scope.db): Promise<{ items: ChecklistItem[]; trialBalance: Awaited<ReturnType<LedgerQueries['trialBalance']>> }> {
     const p = await this.period(tx, id);
     const repo = this.repo(tx);
@@ -68,7 +83,18 @@ export class PeriodService {
       const inv = await repo.inventoryLedgerVersusStock();
       const diff = dec(inv.ledger).minus(inv.stock);
       items.push({ key: 'inventory', label: 'Inventory ledger matches stock valuation', status: diff.eq(0) ? 'ok' : 'warning', detail: diff.eq(0) ? `Both ${toMoney(inv.ledger)}` : `Ledger ${toMoney(inv.ledger)} vs stock ${toMoney(inv.stock)} (difference ${toMoney(diff)}; stock received before Finance needs an opening valuation)` });
+      // Ledger and stock can agree at zero while stock has no cost — the check above cannot see that.
+      const u = await repo.uncostedStock(3);
+      items.push({
+        key: 'uncosted_stock',
+        label: 'Stock on hand has a cost',
+        status: u.count ? 'warning' : 'ok',
+        detail: u.count ? `${uncostedSummary(u)} Sales of them record no cost of goods sold, so profit is overstated. ${uncostedRemedy(u.openingBalancesPosted)}` : 'Every product in stock has a cost',
+      });
     }
+    // B5: foreign-currency balances valued at the closing rate (only when there are any).
+    const fx = await new FxRevaluationService(this.scope).checkItem(tx, id);
+    if (fx) items.push({ key: 'fx_revaluation', label: 'Foreign balances revalued at the closing rate', ...fx });
     const tb = await new LedgerQueries({ db: tx, tenant: this.scope.tenant }).trialBalance(p.startDate, p.endDate);
     items.push({ key: 'trial_balance', label: 'Trial balance balances', status: tb.balanced ? 'ok' : 'error', detail: `Debits ${tb.totals.closingDebit} / credits ${tb.totals.closingCredit}` });
     return { items, trialBalance: tb };

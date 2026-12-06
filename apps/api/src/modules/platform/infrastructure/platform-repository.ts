@@ -130,6 +130,11 @@ export class PlatformRepository {
       .limit(200);
   }
 
+  async planCodeOf(planId: string) {
+    const [row] = await this.db.select({ code: tables.plans.code, name: tables.plans.name }).from(tables.plans).where(eq(tables.plans.id, planId));
+    return row ?? null;
+  }
+
   async resolveRequest(id: string, values: { status: 'fulfilled' | 'rejected'; resolvedBy: string; resolvedAt: Date }) {
     const [row] = await this.db
       .update(tables.subscriptionRequests)

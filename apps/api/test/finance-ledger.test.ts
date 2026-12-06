@@ -58,7 +58,9 @@ describe('Scenario D — accounting for sales', () => {
     expect(sale.status).toBe(201);
     expect(sale.body.data.lines[0].costTotal).toBe('3000.0000');
     const [entry] = await journalFor(owner, 'sale');
-    expect(byAccount(entry)).toEqual({ '1110': 8250, '4100': -7500, '2210': -750, '5100': 3000, '1300': -3000 });
+    // Change of 1,750 ៛ is handed back as 1,800 ៛ (no riel coins below 100): the 50 ៛ given away is cash short.
+    expect(sale.body.data.change).toMatchObject([{ currency: 'KHR', amount: '1800.0000' }]);
+    expect(byAccount(entry)).toEqual({ '1110': 8200, '6900': 50, '4100': -7500, '2210': -750, '5100': 3000, '1300': -3000 });
     expect(entry.totalDebit).toBe(entry.totalCredit);
     expect(entry.entryDate).toBe(today());
   });

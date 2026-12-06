@@ -28,27 +28,20 @@ describe('architecture', () => {
     expect(roots.filter((f) => DIRECT_DB.test(readFileSync(f, 'utf8'))).map((f) => relative(src, f))).toEqual([]);
   });
 
-  /**
-   * Module dependency cycles (audit F-16). Business modules may depend on Finance, never the reverse:
-   * cross-module wiring goes through the composition root (modules/routes.ts, modules/integrations.ts).
-   * KNOWN_CYCLE is the one remaining platform-core cycle (registration orchestration across identity,
-   * tenancy, access control and subscriptions), tracked in docs/audits/fix-tracking-phase-7.md. The test
-   * fails if any other cycle appears or this one grows.
-   */
-  it('modules have no import cycles except the documented platform-core one', () => {
-    const KNOWN_CYCLE = ['access-control', 'identity', 'subscriptions', 'tenancy'];
-    const graph = new Map<string, Set<string>>();
-    for (const f of files(join(src, 'modules'))) {
-      const parts = relative(join(src, 'modules'), f).split('/');
-      if (parts.length < 2) continue; // composition root
-      const from = parts[0]!;
-      for (const [, spec] of readFileSync(f, 'utf8').matchAll(/from '(\.[^']+)'/g)) {
-        const target = relative(join(src, 'modules'), join(f, '..', spec!)).split('/');
-        if (target[0] === '..' || target.length < 2 || target[0] === from) continue;
-        graph.set(from, (graph.get(from) ?? new Set()).add(target[0]!));
-      }
-    }
-    // Tarjan's strongly connected components.
+  /** Relative imports of a source file: specifier, resolved file and whether it survives compilation. */
+  const importsOf = (f: string) =>
+    [...readFileSync(f, 'utf8').matchAll(/^\s*(import|export)\s+(type\s+)?[^;]*?\bfrom\s+'(\.[^']+)'/gm)].map(([, , typeOnly, spec]) => {
+      const base = join(f, '..', spec!);
+      const target = [`${base}.ts`, join(base, 'index.ts'), base].find((p) => { try { return statSync(p).isFile(); } catch { return false; } }) ?? `${base}.ts`;
+      return { spec: spec!, target, typeOnly: !!typeOnly };
+    });
+  const moduleOf = (f: string) => {
+    const parts = relative(join(src, 'modules'), f).split('/');
+    return parts[0] === '..' || parts.length < 2 ? null : parts[0]!; // null = shared code or the composition root
+  };
+
+  /** Tarjan's strongly connected components; returns every component with more than one node. */
+  const cyclesOf = (graph: Map<string, Set<string>>) => {
     const index = new Map<string, number>(), low = new Map<string, number>(), stack: string[] = [], onStack = new Set<string>(), cycles: string[][] = [];
     let i = 0;
     const visit = (v: string) => {
@@ -61,13 +54,76 @@ describe('architecture', () => {
         const comp: string[] = [];
         let w: string;
         do { w = stack.pop()!; onStack.delete(w); comp.push(w); } while (w !== v);
-        if (comp.length > 1) cycles.push(comp.sort());
+        if (comp.length > 1 || graph.get(v)?.has(v)) cycles.push(comp.sort());
       }
     };
     for (const v of graph.keys()) if (!index.has(v)) visit(v);
-    expect(cycles).toEqual([KNOWN_CYCLE]);
+    return cycles;
+  };
+
+  /**
+   * Module dependency cycles (audit F-16). Business modules may depend on Finance, never the reverse,
+   * and the platform core (identity, tenancy, access control, subscriptions) is acyclic since the
+   * Phase 8 onboarding refactor: cross-module wiring goes through the composition root
+   * (modules/app wiring, modules/routes.ts, modules/integrations.ts). Type-only imports count here.
+   */
+  it('modules have no import cycles', () => {
+    const graph = new Map<string, Set<string>>();
+    for (const f of files(join(src, 'modules'))) {
+      const from = moduleOf(f);
+      if (!from) continue;
+      for (const { target } of importsOf(f)) {
+        const to = moduleOf(target);
+        if (to && to !== from) graph.set(from, (graph.get(from) ?? new Set()).add(to));
+      }
+    }
+    expect(cyclesOf(graph)).toEqual([]);
     // Finance in particular depends on no module that depends on it.
     expect([...(graph.get('finance') ?? [])].filter((m) => graph.get(m)?.has('finance'))).toEqual([]);
+  });
+
+  /**
+   * Runtime circular dependencies: a cycle of value imports between FILES (anywhere under src/) means
+   * module initialisation order matters and a binding can be undefined when first used. Type-only
+   * imports are erased by the compiler and cannot form a runtime cycle, so they are ignored here.
+   */
+  it('source files have no runtime (value-import) cycles', () => {
+    const graph = new Map<string, Set<string>>();
+    for (const f of files(src)) {
+      for (const { target, typeOnly } of importsOf(f)) {
+        if (typeOnly || target.endsWith('.json')) continue;
+        graph.set(relative(src, f), (graph.get(relative(src, f)) ?? new Set()).add(relative(src, target)));
+      }
+    }
+    expect(graph.size).toBeGreaterThan(100);
+    expect(cyclesOf(graph)).toEqual([]);
+  });
+
+  it('no lazy/dynamic imports hide a dependency from these checks', () => {
+    const offenders = files(src).filter((f) => /\bimport\s*\(/.test(readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, ''))).map((f) => relative(src, f));
+    expect(offenders).toEqual([]);
+  });
+
+  /**
+   * Platform-core boundaries (audit F-16): identity, tenancy, access control and subscriptions use each
+   * other only through application services, ports and domain code — never another module's
+   * infrastructure. Onboarding orchestrates through ports and imports no other module at all.
+   */
+  it('platform-core modules do not import each other\'s internals; onboarding depends only on ports', () => {
+    const CORE = new Set(['identity', 'tenancy', 'access-control', 'subscriptions', 'onboarding']);
+    const violations: string[] = [];
+    for (const f of files(join(src, 'modules'))) {
+      const from = moduleOf(f);
+      if (!from || !CORE.has(from)) continue;
+      for (const { spec, target } of importsOf(f)) {
+        const to = moduleOf(target);
+        if (!to || to === from) continue;
+        const layer = relative(join(src, 'modules', to), target).split('/')[0];
+        if (from === 'onboarding') violations.push(`${relative(src, f)} → ${spec}`);
+        else if (CORE.has(to) && layer !== 'application' && layer !== 'domain') violations.push(`${relative(src, f)} → ${spec}`);
+      }
+    }
+    expect(violations).toEqual([]);
   });
 
   it('tenant repositories are constructed with an organization id', () => {

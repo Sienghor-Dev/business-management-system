@@ -114,6 +114,6 @@ const oneOff = computed(() => (components.data.value ?? []).filter((c) => c.acti
 .fact { padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: 4px; }
 .fact strong { font-size: var(--text-xl); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .fact.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
-.input-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1.3fr 1fr; gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
-@media (max-width: 900px) { .input-row { grid-template-columns: 1fr 1fr; } }
+.input-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
+@media (max-width: 900px) { .input-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 </style>

@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { createdAt, fxRate, money, percent, pk, quantity, tstz, updatedAt } from './_helpers';
 import { user } from './identity';
 import { locations, organizations } from './tenancy';
-import { products } from './catalog';
+import { categories, products } from './catalog';
 import { taxCodes } from './tax';
 import { cashSessions, customers } from './finance';
 
@@ -26,6 +26,11 @@ export const sales = pgTable(
     total: money().notNull(),
     amountPaid: money().notNull(),
     changeDue: money().notNull().default('0'),
+    /** The other cash currency and its rate at the time of sale (units of sale currency per 1 unit), for receipts. */
+    secondCurrency: text(),
+    secondRate: fxRate(),
+    /** Change due less the cash actually handed back (cash rounding, e.g. to 100 ៛); positive = kept by the business. */
+    changeRounding: money().notNull().default('0'),
     /** Unpaid amount on credit sales (Finance: receivables). */
     balanceDue: money().notNull().default('0'),
     refundedTotal: money().notNull().default('0'),
@@ -83,8 +88,65 @@ export const saleLines = pgTable(
     /** Cost of goods sold at sale time (moving average), base currency. Finance-visible only. */
     costTotal: money().notNull().default('0'),
     refundedQuantity: quantity().notNull().default('0'),
+    /** Automatic promotion applied to this line (its discount is included in discountAmount). */
+    promotionId: uuid().references(() => promotions.id),
+    promotionDiscount: money().notNull().default('0'),
+    /** Units sold at the promotion price — counted against its limits, returned on void. */
+    promotionQuantity: quantity().notNull().default('0'),
+    /** Price as listed on the product when it is in another currency (e.g. $2.50); unitPrice is that converted to the sale currency. */
+    priceCurrency: text(),
+    originalUnitPrice: money(),
   },
-  (t) => [index().on(t.saleId), index().on(t.organizationId, t.productId)],
+  (t) => [index().on(t.saleId), index().on(t.organizationId, t.productId), index().on(t.promotionId)],
+);
+
+/**
+ * Automatic discounts: "10% off these products from Dec 1 to Dec 31, first 100 units, max 2 per sale".
+ * Applied at the POS before any manual discount (both stack). Dates are business days, inclusive.
+ */
+export const promotions = pgTable(
+  'promotions',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    description: text(),
+    /** percent: discountValue is a percentage of the unit price; amount: off each unit, in base currency. */
+    discountType: text().$type<'percent' | 'amount'>().notNull(),
+    discountValue: money().notNull(),
+    /** all: every product; otherwise the products / categories in promotion_targets. */
+    appliesTo: text().$type<'all' | 'products' | 'categories'>().notNull().default('products'),
+    startsOn: date(),
+    endsOn: date(),
+    /** Total discounted units across all sales; NULL = unlimited. */
+    maxTotalUnits: quantity(),
+    /** Discounted units in one sale; NULL = unlimited. Extra units sell at the normal price. */
+    maxUnitsPerSale: quantity(),
+    unitsUsed: quantity().notNull().default('0'),
+    status: text().$type<'active' | 'paused' | 'archived'>().notNull().default('active'),
+    createdBy: text().references(() => user.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.organizationId, t.status)],
+);
+
+export const promotionTargets = pgTable(
+  'promotion_targets',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    promotionId: uuid()
+      .notNull()
+      .references(() => promotions.id, { onDelete: 'cascade' }),
+    productId: uuid().references(() => products.id),
+    categoryId: uuid().references(() => categories.id),
+  },
+  (t) => [index().on(t.promotionId), index().on(t.organizationId, t.productId), index().on(t.organizationId, t.categoryId)],
 );
 
 export const salePayments = pgTable(
@@ -105,6 +167,29 @@ export const salePayments = pgTable(
     /** Amount applied to the sale, in sale currency (after change). */
     amountApplied: money().notNull(),
     reference: text(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.saleId)],
+);
+
+/** Change handed back at the till, per currency (e.g. $7 + 1,300 ៛). */
+export const saleChange = pgTable(
+  'sale_change',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
+    currency: text().notNull(),
+    /** Amount handed back in `currency`. */
+    amount: money().notNull(),
+    /** Units of sale currency per 1 unit of `currency`. */
+    exchangeRate: fxRate().notNull().default('1'),
+    /** The same amount in sale currency. */
+    amountBase: money().notNull(),
     createdAt: createdAt(),
   },
   (t) => [index().on(t.saleId)],

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { CheckCircle2, Lock, LockOpen, Plus, Trash2 } from 'lucide-vue-next';
+import { useRoute } from 'vue-router';
+import { CheckCircle2, Lock, LockOpen, Plus, RefreshCw, Trash2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiCurrencyInput, UiDataTable, UiDatePicker, UiDrawer, UiFormField, UiPageHeader, UiPermissionGate, UiSelect, UiStatusBadge, UiTabs, formatDate, formatDateTime, formatMoney, useConfirm } from '@bms/ui';
 import { add, dec, mul } from '@bms/shared';
 import { api, type Paged } from '@/app/api';
@@ -9,6 +10,8 @@ import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { Product } from '@/app/types';
 import ProductPicker from '@/components/ProductPicker.vue';
+import UncostedStockAlert from './UncostedStockAlert.vue';
+import FxRevaluationDrawer from './FxRevaluationDrawer.vue';
 
 const session = useSession();
 const confirm = useConfirm();
@@ -42,6 +45,20 @@ async function onPost() {
 async function addProduct(p: Product) {
   if (!ob.inventory.some((i) => i.productId === p.id)) ob.inventory.push({ productId: p.id, name: p.name, quantity: p.onHand ?? '0', unitCost: p.lastPurchaseCost ? String(Number(p.lastPurchaseCost)) : '' });
 }
+/** Products in stock with no cost — the ones whose sales currently post no cost of goods sold. */
+async function addUncosted() {
+  const r = await api.get<{ data: { products: { productId: string; name: string; quantity: string }[] } }>('/finance/inventory/uncosted', { limit: 500 });
+  for (const p of r.data.products) if (!ob.inventory.some((i) => i.productId === p.productId)) ob.inventory.push({ productId: p.productId, name: p.name, quantity: p.quantity, unitCost: '' });
+}
+// Arriving from the "Set their cost" warning: list them straight away, once the draft has loaded.
+const route = useRoute();
+let addedFromLink = false;
+watch(opening.data, (d) => {
+  if (!d || addedFromLink || route.query.value !== 'uncosted' || d.batch?.status === 'posted') return;
+  addedFromLink = true;
+  tab.value = 'opening';
+  void addUncosted();
+}, { immediate: true });
 async function addAllStock() {
   const r = await api.get<Paged<Product>>('/products', { pageSize: 200, includeVariantParents: false, stock: 'all', status: 'active' });
   for (const p of r.data.filter((x) => x.trackInventory && Number(x.onHand) > 0)) await addProduct(p);
@@ -58,6 +75,21 @@ async function onReopen(p: Period) {
   const r = await confirm({ title: `Reopen ${p.name}?`, message: 'Postings into this period become possible again. The reason is kept in the audit log.', confirmLabel: 'Reopen', tone: 'danger', requireReason: true });
   if (r.confirmed) reopen.mutate({ id: p.id, reason: r.reason });
 }
+// B5: foreign-currency revaluation, from a period row or from the close checklist (which reopens after).
+const revalueFor = ref<Period | null>(null);
+let backToChecklist: Period | null = null;
+function revalueFromChecklist() {
+  backToChecklist = checkFor.value;
+  revalueFor.value = checkFor.value;
+  checkFor.value = null;
+}
+function closeRevaluation() {
+  revalueFor.value = null;
+  if (backToChecklist) {
+    checkFor.value = backToChecklist;
+    backToChecklist = null;
+  }
+}
 const hasErrors = computed(() => checklist.data.value?.items.some((i) => i.status === 'error'));
 const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.status === 'warning'));
 </script>
@@ -66,6 +98,7 @@ const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.sta
     <UiPageHeader title="Opening balances & closing" description="Start your books from a known position, then lock each month once it's reviewed." />
     <UiTabs v-model="tab" :tabs="[{ key: 'opening', label: 'Opening balances' }, { key: 'periods', label: 'Accounting periods' }]" class="mb" />
     <template v-if="tab === 'opening'">
+      <UncostedStockAlert v-if="!posted" here @add="addUncosted" />
       <UiAlert v-if="posted" tone="success" title="Opening balances posted" class="mb">Posted {{ formatDateTime(opening.data.value?.batch?.postedAt, session.timezone) }} as of {{ formatDate(opening.data.value?.batch?.asOfDate) }}. Use journal entries for corrections.</UiAlert>
       <div class="split">
         <div class="ui-stack">
@@ -112,25 +145,32 @@ const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.sta
         <template #cell-status="{ row }"><UiStatusBadge :status="row.status === 'closed' ? 'closed' : 'open'" /></template>
         <template #cell-last="{ row }"><span v-if="row.events[0]" class="muted">{{ row.events[0].action === 'close' ? 'Closed' : 'Reopened' }} by {{ row.events[0].actor }}<template v-if="row.events[0].reason"> — {{ row.events[0].reason }}</template></span></template>
         <template #cell-act="{ row }">
-          <UiPermissionGate permission="periods.close"><UiButton v-if="row.status === 'open'" size="sm" :icon="Lock" @click="ack = false; checkFor = row">Close…</UiButton></UiPermissionGate>
+          <UiPermissionGate permission="periods.close"><div class="row-acts"><UiButton v-if="row.status === 'open'" size="sm" variant="ghost" :icon="RefreshCw" @click="revalueFor = row">Revalue…</UiButton><UiButton v-if="row.status === 'open'" size="sm" :icon="Lock" @click="ack = false; checkFor = row">Close…</UiButton></div></UiPermissionGate>
           <UiPermissionGate permission="periods.reopen"><UiButton v-if="row.status === 'closed'" size="sm" variant="ghost" :icon="LockOpen" @click="onReopen(row)">Reopen</UiButton></UiPermissionGate>
         </template>
       </UiDataTable>
     </UiCard>
     <UiDrawer :open="!!checkFor" :title="`Close ${checkFor?.name ?? ''}`" description="Review the checklist. Closed periods reject new postings." width="560px" @update:open="(v) => !v && (checkFor = null)">
       <ul v-if="checklist.data.value" class="check">
-        <li v-for="i in checklist.data.value.items" :key="i.key" :class="i.status"><UiStatusBadge :status="i.status === 'ok' ? 'ok' : i.status === 'warning' ? 'pending' : 'rejected'" :label="i.status" /><div><strong>{{ i.label }}</strong><p class="muted">{{ i.detail }}</p></div></li>
+        <li v-for="i in checklist.data.value.items" :key="i.key" :class="i.status"><UiStatusBadge :status="i.status === 'ok' ? 'ok' : i.status === 'warning' ? 'pending' : 'rejected'" :label="i.status" /><div><strong>{{ i.label }}</strong><p class="muted">{{ i.detail }}</p><UiButton v-if="i.key === 'fx_revaluation'" size="sm" :icon="RefreshCw" class="fx-btn" @click="revalueFromChecklist">{{ i.status === 'ok' ? 'View revaluation' : 'Revalue now' }}</UiButton></div></li>
       </ul>
       <UiCheckbox v-if="hasWarnings && !hasErrors" v-model="ack" label="I have reviewed the warnings" class="ack" />
       <template #footer><UiButton @click="checkFor = null">Cancel</UiButton><UiButton variant="primary" :icon="Lock" :disabled="hasErrors || (hasWarnings && !ack)" :loading="closePeriod.isPending.value" @click="closePeriod.mutate(undefined)">Close period</UiButton></template>
     </UiDrawer>
+    <FxRevaluationDrawer :period="revalueFor" @close="closeRevaluation" />
   </div>
 </template>
 <style scoped>
 .mb { margin-bottom: var(--space-4); }
 .narrow { max-width: 240px; margin-bottom: var(--space-4); }
-.obline { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: var(--space-2); margin-bottom: var(--space-2); align-items: center; }
-.obline.inv { grid-template-columns: 2fr 1fr 1fr auto; }
+.obline { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-2); margin-bottom: var(--space-2); align-items: center; }
+.obline.inv { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+.obline > * { min-width: 0; }
+/* Phones: the account (or product) gets its own row; amounts and the remove button share the next. */
+@media (max-width: 640px) {
+  .obline, .obline.inv { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+  .obline > :first-child { grid-column: 1 / -1; }
+}
 .grow { flex: 1; }
 .sticky { position: sticky; top: calc(var(--topbar-h) + 16px); align-self: start; }
 .issues { list-style: none; margin: var(--space-4) 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); }
@@ -142,4 +182,6 @@ const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.sta
 .check { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .check li { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); }
 .ack { margin-top: var(--space-4); }
+.row-acts { display: flex; gap: var(--space-2); justify-content: flex-end; flex-wrap: wrap; }
+.fx-btn { margin-top: var(--space-2); }
 </style>

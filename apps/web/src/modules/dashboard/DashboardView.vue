@@ -6,6 +6,7 @@ import { api } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { Movement, SaleSummary } from '@/app/types';
+import UncostedStockAlert from '@/modules/finance/UncostedStockAlert.vue';
 
 interface Dashboard {
   date: string;
@@ -45,6 +46,7 @@ const movementLabel: Record<string, string> = { sale: 'Sale', receipt: 'Received
         <UiPermissionGate permission="sales.create"><RouterLink to="/pos" class="ui-btn ui-btn--primary"><ShoppingCart /> New sale</RouterLink></UiPermissionGate>
       </template>
     </UiPageHeader>
+    <UncostedStockAlert />
 
     <section class="metrics">
       <UiMetricCard v-if="!d || d.todaySales" label="Today's sales" :value="Number(d?.todaySales?.netSales ?? 0)" :format="money" :icon="TrendingUp" :loading="q.isLoading.value" hint="Net of refunds" to="/sales" />

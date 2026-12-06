@@ -1,5 +1,5 @@
 import type { DbExecutor } from '@bms/database';
-import { dec, div, isZero, neg, sum, toBusinessDate, toMoney } from '@bms/shared';
+import { currencyDecimals, dec, div, isZero, mul, neg, round, sum, toBusinessDate, toMoney } from '@bms/shared';
 import { hasFeature, type ServiceScope } from '../../../shared/context';
 import { PostingService, type AccountRef, type PostingLine } from './posting-service';
 import { PostingSourceRepository } from '../infrastructure/posting-source-repository';
@@ -17,14 +17,14 @@ async function ledgerActive(tx: DbExecutor, scope: ServiceScope) {
   return sources(tx, scope).ledgerInitialized();
 }
 
-/** Ledger account receiving a tender. Cash goes to the cash register's account when a session is open. */
-async function tenderAccount(tx: DbExecutor, scope: ServiceScope, method: string, cashSessionId: string | null): Promise<AccountRef> {
+/**
+ * Ledger account receiving a tender. Cash goes to the register's drawer for its currency when a session is
+ * open, else to a cash account in that currency, else to the mapped cash-on-hand account.
+ */
+async function tenderAccount(tx: DbExecutor, scope: ServiceScope, method: string, cashSessionId: string | null, currency: string): Promise<AccountRef> {
   if (method === 'cash') {
-    if (cashSessionId) {
-      const ledger = await sources(tx, scope).sessionCashLedgerAccount(cashSessionId);
-      if (ledger) return { id: ledger };
-    }
-    return { key: 'cash_on_hand' };
+    const ledger = await sources(tx, scope).cashLedgerAccount(cashSessionId, currency);
+    return ledger ? { id: ledger } : { key: 'cash_on_hand' };
   }
   if (method === 'bank_transfer') return { key: 'bank_default' };
   if (method === 'credit') return { key: 'accounts_receivable' };
@@ -35,22 +35,45 @@ export async function postSaleCompleted(tx: DbExecutor, scope: ServiceScope, sal
   if (!(await ledgerActive(tx, scope))) return;
   const src = await sources(tx, scope).sale(saleId);
   if (!src) return;
-  const { sale, lines, payments } = src;
+  const { sale, lines, payments, change } = src;
   const taxes = await sources(tx, scope).taxCodeAccounts();
   const base = scope.tenant.organization.baseCurrency;
+  const decimals = currencyDecimals(base);
   const out: PostingLine[] = [];
+  // Cash: each drawer receives the whole amount tendered in its currency, and the change leaves the drawer
+  // it was handed back from (dollars in, riel out). Sales before per-currency change recorded the tender net
+  // of change; they have no change rows (nor rounding) and keep that form.
+  const grossCash = change.length > 0 || !isZero(sale.changeRounding);
+  // Cash in and change out of the same drawer net to one line per drawer and currency.
+  const cash = new Map<string, PostingLine>();
+  const addCash = (l: PostingLine) => {
+    const k = JSON.stringify([l.account, l.currency, l.exchangeRate]);
+    const prev = cash.get(k);
+    if (!prev) return void cash.set(k, l);
+    prev.amount = dec(prev.amount).plus(dec(l.amount));
+    if (prev.foreignAmount !== undefined || l.foreignAmount !== undefined) prev.foreignAmount = dec(prev.foreignAmount ?? 0).plus(dec(l.foreignAmount ?? 0));
+    prev.description = 'cash receipt less change';
+  };
   for (const p of payments) {
     if (p.method === 'credit') continue;
     const foreign = p.currency !== base;
-    out.push({
-      account: await tenderAccount(tx, scope, p.method, sale.cashSessionId),
-      amount: p.amountApplied,
+    const gross = grossCash && p.method === 'cash';
+    const amount = gross ? (foreign ? toMoney(round(mul(p.amount, p.exchangeRate), decimals)) : p.amount) : p.amountApplied;
+    (p.method === 'cash' ? addCash : (l: PostingLine) => out.push(l))({
+      account: await tenderAccount(tx, scope, p.method, sale.cashSessionId, p.currency),
+      amount,
       description: `${p.method} receipt`,
       currency: p.currency,
       exchangeRate: p.exchangeRate,
-      foreignAmount: foreign ? toMoney(div(p.amountApplied, p.exchangeRate)) : undefined,
+      foreignAmount: foreign ? (gross ? p.amount : toMoney(div(p.amountApplied, p.exchangeRate))) : undefined,
     });
   }
+  for (const c of change) {
+    addCash({ account: await tenderAccount(tx, scope, 'cash', sale.cashSessionId, c.currency), amount: neg(c.amountBase), description: 'Change given', currency: c.currency, exchangeRate: c.exchangeRate, foreignAmount: c.currency !== base ? neg(c.amount) : undefined });
+  }
+  out.unshift(...[...cash.values()].filter((l) => !dec(l.amount).eq(0) || !dec(l.foreignAmount ?? 0).eq(0)));
+  // Change rounded to cash steps (no riel coins): what the business kept or gave is cash over/short.
+  if (!isZero(sale.changeRounding)) out.push({ account: { key: 'cash_over_short' }, amount: neg(sale.changeRounding), description: 'Change rounding' });
   if (!isZero(sale.balanceDue)) out.push({ account: { key: 'accounts_receivable' }, amount: sale.balanceDue, partyType: 'customer', partyId: sale.customerId, description: 'Credit sale' });
   out.push({ account: { key: 'sales_revenue' }, amount: neg(sum(lines.map((l) => l.netAmount))), description: 'Sales revenue' });
   for (const l of lines) {
@@ -96,7 +119,7 @@ export async function postSaleRefunded(tx: DbExecutor, scope: ServiceScope, sale
   const customerId = src.customerId;
   if (credited.gt(0)) out.push({ account: { key: 'accounts_receivable' }, amount: neg(credited), partyType: 'customer', partyId: customerId, description: 'Credit note against balance due' });
   const paidOut = dec(refund.total).minus(credited);
-  if (paidOut.gt(0)) out.push({ account: await tenderAccount(tx, scope, refund.method, refund.cashSessionId), amount: neg(paidOut), description: `Refund paid (${refund.method})` });
+  if (paidOut.gt(0)) out.push({ account: await tenderAccount(tx, scope, refund.method, refund.cashSessionId, scope.tenant.organization.baseCurrency), amount: neg(paidOut), description: `Refund paid (${refund.method})` });
   const cost = sum(rl.map((x) => x.r.costTotal));
   if (refund.restock && !cost.eq(0)) {
     out.push({ account: { key: 'inventory' }, amount: cost, description: 'Returned to stock' });

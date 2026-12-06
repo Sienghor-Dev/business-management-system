@@ -18,6 +18,8 @@ const MOVES: Partial<Record<CashTransactionType, { from: 'cash' | 'bank'; to: 'c
 // e-wallets behave like bank accounts for deposits/withdrawals.
 const kindOf = (k: string) => (k === 'cash' ? 'cash' : 'bank');
 
+type CashAccountInput = { name: string; accountKind: 'cash' | 'bank' | 'e_wallet'; currency: string; bankName?: string | null; accountNumber?: string | null; ledgerAccountId?: string; active: boolean };
+
 export class CashService {
   constructor(private readonly scope: ServiceScope) {}
   private get orgId() {
@@ -35,8 +37,13 @@ export class CashService {
     return this.repo().balances();
   }
 
-  async create(input: { name: string; accountKind: 'cash' | 'bank' | 'e_wallet'; currency: string; bankName?: string | null; accountNumber?: string | null; ledgerAccountId?: string; active: boolean }) {
-    return this.scope.db.transaction(async (tx) => {
+  async create(input: CashAccountInput) {
+    return this.scope.db.transaction((tx) => this.createIn(tx, input));
+  }
+
+  /** Create a cash/bank account (with its own ledger account) inside the caller's transaction. */
+  async createIn(tx: DbExecutor, input: CashAccountInput) {
+    {
       const repo = this.repo(tx);
       let ledgerId = input.ledgerAccountId;
       if (ledgerId) {
@@ -55,7 +62,7 @@ export class CashService {
       const row = await repo.insert({ ...input, ledgerAccountId: ledgerId });
       await audit(tx, this.scope, { action: 'cash_account.created', entityType: 'cash_account', entityId: row.id, summary: `${input.accountKind} account "${input.name}" (${input.currency}) created` });
       return row;
-    });
+    }
   }
 
   async update(id: string, input: { name?: string; bankName?: string | null; accountNumber?: string | null; active?: boolean }) {

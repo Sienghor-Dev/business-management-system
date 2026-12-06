@@ -26,7 +26,8 @@ interface Notification { id: string; title: string; body: string | null; readAt:
 const notifications = useApiQuery(['notifications'], () => api.get<{ data: Notification[]; meta: { unread: number } }>('/notifications'), { refetchInterval: 60_000 });
 const markAll = useApiMutation(() => api.post('/notifications/read-all'), { invalidate: [['notifications']] });
 const openNotification = async (n: Notification) => {
-  if (!n.readAt) await api.post(`/notifications/${n.id}/read`);
+  // Marking as read must never stop the user from opening what the notification points to.
+  if (!n.readAt) await api.post(`/notifications/${n.id}/read`).catch(() => undefined);
   qc.invalidateQueries({ queryKey: [session.organizationId, 'notifications'] });
   if (n.data?.productId) router.push(`/products/${n.data.productId}`);
 };

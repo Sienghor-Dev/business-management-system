@@ -44,6 +44,10 @@ Seeded with the Cambodia-oriented chart of accounts; administrators can remap an
 | `fringe_benefit_expense` | 6120 Fringe benefits & FBT | expense |
 | `cash_over_short` | 6900 Cash over / short | expense |
 | `fx_gain_loss` | 7100 Exchange gain / loss | other_expense |
+| `income_tax_prepaid` | 1440 Prepayment of tax on profit (prepaid tax credit) | asset |
+| `income_tax_prepayment_payable` | 2251 Prepayment of tax on income payable (new, Phase 8) | liability |
+| `income_tax_payable` | 2250 Tax on profit payable | liability |
+| `income_tax_expense` | 7900 Tax on profit expense | other_expense |
 
 Payment methods map to accounts: `cash` → the cash session's cash account (or `cash_on_hand`), `card`/`qr` → `payment_clearing`, `bank_transfer` → `bank_default`, `credit` → `accounts_receivable`.
 
@@ -74,6 +78,9 @@ Amounts: *net* = after discounts, excluding VAT; *tax* = VAT; *cost* = moving-av
 | **Payroll paid** | `salaries_payable` | cash/bank |
 | **Salary advance / loan disbursed** | `employee_advances` | cash/bank |
 | **Opening balances** | as entered (+ `inventory` from opening valuation) | as entered (+ `opening_balance_equity` for inventory) |
+| **Prepayment of tax on income recorded** (Phase 8) — dated the last day of the tax month | `income_tax_prepaid` (a tax credit, **not** an operating expense) | `income_tax_prepayment_payable` |
+| **Prepayment of tax on income paid** | `income_tax_prepayment_payable` | cash/bank (base currency) |
+| **Annual tax-on-income settlement** | `income_tax_expense` (tax due = max(tax on income, minimum tax if applicable)) · `income_tax_expense` (expired credit written off) | `income_tax_prepaid` (credits applied + expired) · `income_tax_payable` (balance still due) |
 | **Year-end close** | each revenue / other income account (to zero) | each COGS / expense / other expense account (to zero) · net to `retained_earnings` |
 
 ## Inventory costing
@@ -102,3 +109,25 @@ Reopening requires `periods.reopen`, a reason, and is audited.
 ## Reports
 
 All financial statements are computed from posted `journal_lines` (never from operational tables), filtered by `entry_date`, grouped by account type. Operational "sales totals" (Free package) are explicitly not profit.
+
+
+## Approval policies (Phase 8)
+
+Finance settings → accounting policies:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `expenseSelfApprovalLimit` | 0 | Staff may approve an expense they created only up to this base-currency amount |
+| `selfApprovalPolicy` | `allowed` | `allowed`: the owner may always self-approve; staff within the limit. `sole_approver_only`: **nobody** (owner included) approves their own expense while another active member can approve expenses — a sole owner still can |
+| `expenseSecondApprovalThreshold` | none | At or above it, two **different** approvers are needed: the first approval leaves the expense *pending* with `firstApprovedBy`; the second posts the accrual. If no other approver exists, the second approval is waived and that is recorded. Paying on the spot is refused when a second approver is required. Editing or rejecting clears the first approval |
+
+Every self-approval is identifiable twice: `expenses.self_approved = true` on the record, and the audit entry (`changes.selfApproval = true`, summary "self-approved by …"). First approvals are audited as `expense.first_approval`; waived second approvals carry `approvalLevel: "second_waived_sole_approver"`.
+
+## AR/AP aging (Phase 8)
+
+Aging is built from posted ledger lines on receivable/payable accounts up to `asOf` (audit F-10), so the total always equals the control account (1200 / 2100) on that date — opening balances, manual journals with a party, and lines without a party ("Unassigned" / "No supplier") included.
+
+* `allocation=fifo` (default policy): a party's balance is its most recent charges; payments settle the oldest first.
+* `allocation=explicit`: each document is first netted with what was recorded against it — customer payments and refunds against their sale; bill payments against their purchase or expense; purchase returns against their purchase. Only unlinked lines (manual journals, opening balances, over-payments) fall back to FIFO.
+
+Both are available on `GET /finance/reports/receivables-aging` and `/payables-aging` (`?asOf=&allocation=`), JSON/CSV/PDF.

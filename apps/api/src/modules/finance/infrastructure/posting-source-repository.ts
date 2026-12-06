@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { tables } from '@bms/database';
 import { rowsOf } from '../../../shared/sequences';
 import { TenantRepository } from '../../../shared/repository';
@@ -21,11 +21,12 @@ export class PostingSourceRepository extends TenantRepository {
   async sale(id: string) {
     const [s] = await this.db.select().from(tables.sales).where(and(eq(tables.sales.id, id), eq(tables.sales.organizationId, this.org)));
     if (!s) return null;
-    const [lines, payments] = await Promise.all([
+    const [lines, payments, change] = await Promise.all([
       this.db.select().from(tables.saleLines).where(and(eq(tables.saleLines.organizationId, this.org), eq(tables.saleLines.saleId, id))),
       this.db.select().from(tables.salePayments).where(and(eq(tables.salePayments.organizationId, this.org), eq(tables.salePayments.saleId, id))),
+      this.db.select().from(tables.saleChange).where(and(eq(tables.saleChange.organizationId, this.org), eq(tables.saleChange.saleId, id))),
     ]);
-    return { sale: s, lines, payments };
+    return { sale: s, lines, payments, change };
   }
 
   async refund(id: string) {
@@ -40,14 +41,32 @@ export class PostingSourceRepository extends TenantRepository {
     return { refund: r, lines, customerId: sale?.customerId ?? null };
   }
 
-  /** Ledger account of the cash register a session uses. */
-  async sessionCashLedgerAccount(cashSessionId: string) {
-    const [row] = await this.db
+  /**
+   * Ledger account holding cash of `currency`: the register drawer for that currency when a session is open
+   * (falling back to the register's main account), otherwise the default cash account in that currency.
+   */
+  async cashLedgerAccount(cashSessionId: string | null, currency: string) {
+    if (cashSessionId) {
+      const [drawer] = await this.db
+        .select({ ledger: tables.cashAccounts.ledgerAccountId })
+        .from(tables.cashSessionCurrencies)
+        .innerJoin(tables.cashAccounts, eq(tables.cashAccounts.id, tables.cashSessionCurrencies.cashAccountId))
+        .where(and(eq(tables.cashSessionCurrencies.sessionId, cashSessionId), eq(tables.cashSessionCurrencies.organizationId, this.org), eq(tables.cashSessionCurrencies.currency, currency)));
+      if (drawer) return drawer.ledger;
+      const [row] = await this.db
+        .select({ ledger: tables.cashAccounts.ledgerAccountId })
+        .from(tables.cashSessions)
+        .innerJoin(tables.cashAccounts, eq(tables.cashAccounts.id, tables.cashSessions.cashAccountId))
+        .where(and(eq(tables.cashSessions.id, cashSessionId), eq(tables.cashSessions.organizationId, this.org)));
+      if (row) return row.ledger;
+    }
+    const [acc] = await this.db
       .select({ ledger: tables.cashAccounts.ledgerAccountId })
-      .from(tables.cashSessions)
-      .innerJoin(tables.cashAccounts, eq(tables.cashAccounts.id, tables.cashSessions.cashAccountId))
-      .where(and(eq(tables.cashSessions.id, cashSessionId), eq(tables.cashSessions.organizationId, this.org)));
-    return row?.ledger ?? null;
+      .from(tables.cashAccounts)
+      .where(and(eq(tables.cashAccounts.organizationId, this.org), eq(tables.cashAccounts.accountKind, 'cash'), eq(tables.cashAccounts.currency, currency), eq(tables.cashAccounts.active, true)))
+      .orderBy(desc(tables.cashAccounts.isDefault))
+      .limit(1);
+    return acc?.ledger ?? null;
   }
 
   /** Output/input accounts configured on each tax code. */

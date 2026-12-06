@@ -7,6 +7,7 @@ import { ExpenseService } from './expenses/application/expense-service';
 import { organizationForJob, recurringTemplatesDue } from './expenses/infrastructure/recurring-schedule-queries';
 import { hasFeature, type TenantContext } from '../shared/context';
 import { logger } from '../shared/logger';
+import { monitoring } from '../shared/monitoring';
 
 /** Cron trigger entry point (see wrangler.jsonc "triggers"). Each job is isolated so one failure doesn't stop the others. */
 export async function runScheduledJobs(db: Database, now = new Date()) {
@@ -14,6 +15,7 @@ export async function runScheduledJobs(db: Database, now = new Date()) {
     await new SubscriptionService(db).applyTimeBasedTransitions(now);
   } catch (err) {
     logger.error('scheduled_subscriptions_failed', { error: String(err) });
+    monitoring.captureJobError('subscriptions', err);
   }
   await generateRecurringExpenses(db, now);
 }
@@ -38,6 +40,7 @@ async function generateRecurringExpenses(db: Database, now: Date) {
       if (r.created) logger.info('recurring_expenses_generated', { organizationId, created: r.created });
     } catch (err) {
       logger.error('recurring_expenses_failed', { organizationId, error: String(err) });
+      monitoring.captureJobError('recurring_expenses', err, organizationId);
     }
   }
 }

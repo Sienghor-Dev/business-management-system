@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { Plus, Trash2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCurrencyInput, UiDataTable, UiDatePicker, UiFormField, UiModal, UiPageHeader, UiSelect, UiStatusBadge, UiSwitch, UiTabs, UiTextInput, UiTextarea, UiThemeSwitcher, formatDate, useConfirm } from '@bms/ui';
 import { DEFAULT_THEME, themeWarnings, type ThemeConfig } from '@bms/design-tokens';
+import { CURRENCIES } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
@@ -63,6 +64,37 @@ interface Rate { id: string; fromCurrency: string; toCurrency: string; rate: str
 const rates = useApiQuery(['exchange-rates'], () => api.get<{ data: Rate[] }>('/exchange-rates').then((r) => r.data));
 const rate = reactive({ fromCurrency: 'USD', toCurrency: session.currency === 'USD' ? 'KHR' : session.currency, rate: '', rateDate: new Intl.DateTimeFormat('en-CA', { timeZone: session.timezone }).format(new Date()) });
 const saveRate = useApiMutation(() => api.post('/exchange-rates', rate), { success: 'Exchange rate saved', invalidate: [['exchange-rates']], onSuccess: () => (rate.rate = '') });
+// Base currency: switchable until trading starts; existing prices and limits convert at the rate given.
+const CURRENCY_STRENGTH = ['USD', 'KHR', 'VND'];
+const ccyOpen = ref(false);
+const ccy = reactive({ to: '', rate: '' });
+interface CurrencyPreview { from: string; to: string; allowed: boolean; reason: string | null; needsRate: boolean; converts: { products: number; approvalLimits: number; customerCreditLimits: number; openingBalanceLines: number } }
+const ccyPreview = useApiQuery(computed(() => ['organization', 'currency-preview', ccy.to]), () => api.get<{ data: CurrencyPreview }>('/organization/base-currency/preview', { currency: ccy.to }).then((r) => r.data), { enabled: () => ccyOpen.value && !!ccy.to });
+/** Quote the rate the way people say it: 1 of the stronger currency = n of the other ("1 USD = 4,100 KHR"). */
+const ratePair = computed(() => {
+  const pair = [session.currency, ccy.to].sort((a, b) => CURRENCY_STRENGTH.indexOf(a) - CURRENCY_STRENGTH.indexOf(b));
+  return { fromCurrency: pair[0]!, toCurrency: pair[1]! };
+});
+const convertList = computed(() => {
+  const c = ccyPreview.data.value?.converts;
+  if (!c) return [];
+  return [[c.products, 'product price'], [c.approvalLimits, 'set of approval limits'], [c.customerCreditLimits, 'customer credit limit'], [c.openingBalanceLines, 'opening-balance draft line']]
+    .filter(([n]) => (n as number) > 0).map(([n, label]) => `${n} ${label}${n === 1 ? '' : label === 'set of approval limits' ? '' : 's'}`);
+});
+function openCurrency() {
+  ccy.to = Object.keys(CURRENCIES).find((c) => c !== session.currency) ?? '';
+  ccy.rate = '';
+  ccyOpen.value = true;
+}
+watch([() => ccy.to, ccyOpen], async () => {
+  if (!ccyOpen.value || !ccy.to) return;
+  const r = await api.get<{ data: { rate: string | null } }>('/exchange-rates/current', { from: ratePair.value.fromCurrency, to: ratePair.value.toCurrency }).catch(() => null);
+  ccy.rate = r?.data.rate ? String(Number(r.data.rate)) : '';
+});
+const changeCurrency = useApiMutation(
+  () => api.post('/organization/base-currency', { currency: ccy.to, ...(ccyPreview.data.value?.needsRate ? { rate: { ...ratePair.value, rate: ccy.rate } } : {}) }),
+  { success: () => `Base currency is now ${ccy.to}`, invalidate: [[]], onSuccess: () => { ccyOpen.value = false; void session.loadContext(); } },
+);
 const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${id}`), { success: 'Rate removed', invalidate: [['exchange-rates']] });
 </script>
 <template>
@@ -78,7 +110,7 @@ const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${
           <UiFormField label="Tax ID (VATTIN)"><template #default="{ id }"><UiTextInput :id="id" v-model="biz.taxId" :disabled="!canManage" /></template></UiFormField>
           <UiFormField label="Phone"><template #default="{ id }"><UiTextInput :id="id" v-model="biz.phone" :disabled="!canManage" /></template></UiFormField>
           <UiFormField label="Email"><template #default="{ id }"><UiTextInput :id="id" v-model="biz.email" type="email" :disabled="!canManage" /></template></UiFormField>
-          <UiFormField label="Base currency" hint="Fixed once trading starts"><template #default="{ id }"><UiTextInput :id="id" :model-value="profile.data.value?.organization.baseCurrency" disabled /></template></UiFormField>
+          <UiFormField label="Base currency" hint="Can change until the first sale or stock movement"><template #default="{ id }"><div class="inline"><UiTextInput :id="id" :model-value="profile.data.value?.organization.baseCurrency" disabled /><UiButton v-if="canManage" type="button" @click="openCurrency">Change</UiButton></div></template></UiFormField>
           <UiFormField label="Address" class="span-2"><template #default="{ id }"><UiTextarea :id="id" v-model="biz.address" :rows="2" :disabled="!canManage" /></template></UiFormField>
         </div>
         <div v-if="canManage" class="actions"><UiButton type="submit" variant="primary" :loading="saveBiz.isPending.value">Save profile</UiButton></div>
@@ -137,7 +169,7 @@ const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${
     <div v-else class="ui-stack">
       <UiCard v-if="canManage" title="Set an exchange rate" description="Used to accept foreign-currency cash at the POS and to convert foreign-currency documents.">
         <form class="rate-form" @submit.prevent="saveRate.mutate(undefined)">
-          <UiFormField label="1 unit of"><template #default="{ id }"><UiSelect :id="id" v-model="rate.fromCurrency" :options="['USD', 'KHR', 'THB', 'VND'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
+          <UiFormField label="1 unit of"><template #default="{ id }"><UiSelect :id="id" v-model="rate.fromCurrency" :options="['USD', 'KHR', 'VND'].map((c) => ({ value: c, label: c }))" /></template></UiFormField>
           <UiFormField label="equals"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="rate.rate" :currency="rate.toCurrency" /></template></UiFormField>
           <UiFormField label="Effective from"><template #default="{ id }"><UiDatePicker :id="id" v-model="rate.rateDate" /></template></UiFormField>
           <UiButton type="submit" variant="primary" :disabled="!rate.rate" :loading="saveRate.isPending.value">Save rate</UiButton>
@@ -165,14 +197,28 @@ const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${
       </form>
       <template #footer><UiButton @click="locOpen = false">Cancel</UiButton><UiButton variant="primary" type="submit" form="loc-form" :loading="saveLoc.isPending.value">Save</UiButton></template>
     </UiModal>
+    <UiModal v-model:open="ccyOpen" title="Change base currency" description="Every amount in the books is kept in this currency. Existing prices and limits are converted at the rate below." size="sm">
+      <div class="ui-stack">
+        <UiFormField label="New base currency"><template #default="{ id }"><UiSelect :id="id" v-model="ccy.to" :options="Object.values(CURRENCIES).filter((c) => c.code !== session.currency).map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))" /></template></UiFormField>
+        <UiAlert v-if="ccyPreview.data.value && !ccyPreview.data.value.allowed" tone="warning" title="Can't change now">{{ ccyPreview.data.value.reason }}</UiAlert>
+        <template v-else-if="ccyPreview.data.value?.needsRate">
+          <UiFormField :label="`Exchange rate: 1 ${ratePair.fromCurrency} =`" :hint="`How many ${ratePair.toCurrency} one ${ratePair.fromCurrency} is worth. Also saved as today's rate for the POS.`" required><template #default="{ id }"><UiCurrencyInput :id="id" v-model="ccy.rate" :currency="ratePair.toCurrency" /></template></UiFormField>
+          <p class="muted">Will convert: {{ convertList.join(', ') }}.</p>
+        </template>
+        <p v-else-if="ccyPreview.data.value" class="muted">Nothing is priced yet, so nothing needs converting.</p>
+      </div>
+      <template #footer><UiButton @click="ccyOpen = false">Cancel</UiButton><UiButton variant="primary" :disabled="!ccyPreview.data.value?.allowed || (ccyPreview.data.value.needsRate && !(Number(ccy.rate) > 0))" :loading="changeCurrency.isPending.value" @click="changeCurrency.mutate(undefined)">Change to {{ ccy.to }}</UiButton></template>
+    </UiModal>
   </div>
 </template>
 <style scoped>
 .mb { margin-bottom: var(--space-5); }
 .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.inline { display: flex; gap: var(--space-2); align-items: center; }
+.inline > :first-child { flex: 1; min-width: 0; }
 .color { display: flex; gap: var(--space-2); align-items: center; }
 .color input[type='color'] { width: 44px; height: var(--control-h); padding: 3px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; }
 .preview { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-sunken); border: 1px solid var(--border); }
-.rate-form { display: grid; grid-template-columns: 120px 1fr 180px auto; gap: var(--space-3); align-items: end; }
-@media (max-width: 720px) { .rate-form { grid-template-columns: 1fr; } }
+.rate-form { display: grid; grid-template-columns: 120px minmax(0, 1fr) 180px auto; gap: var(--space-3); align-items: end; }
+@media (max-width: 720px) { .rate-form { grid-template-columns: minmax(0, 1fr); } }
 </style>

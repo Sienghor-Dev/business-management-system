@@ -97,6 +97,6 @@ const saveLoan = useApiMutation(() => api.post('/payroll/loans', { ...loan, empl
 </template>
 <style scoped>
 .mb { margin-bottom: var(--space-4); }
-.inline-form { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: var(--space-2); }
+.inline-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-2); }
 h4 { margin-top: var(--space-3); }
 </style>

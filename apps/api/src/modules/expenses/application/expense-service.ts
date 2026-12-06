@@ -74,7 +74,7 @@ export class ExpenseService {
       await audit(tx, this.scope, { action: 'expense.created', entityType: 'expense', entityId: e.id, summary: `Expense ${expenseNo}: ${input.description} (${c.total} ${c.currency})` });
       if (input.payNow) {
         if (!can(this.scope.tenant, 'expenses.approve') || !can(this.scope.tenant, 'expenses.pay')) throw new ForbiddenError('Paying on the spot requires approval and payment permissions');
-        await this.approveInTx(tx, e.id);
+        if ((await this.approveInTx(tx, e.id)) !== 'approved') throw new BusinessRuleError('This expense needs a second approver, so it cannot be paid on the spot');
         const fresh = await this.lock(tx, e.id);
         await this.payInTx(tx, fresh, { paymentDate: input.payNow.paymentDate ?? input.expenseDate, cashAccountId: input.payNow.cashAccountId, amount: fresh.balanceDue });
       }
@@ -93,6 +93,8 @@ export class ExpenseService {
         description: input.description, reference: input.reference ?? null, currency: c.currency, exchangeRate: c.rate, taxCodeId: input.taxCodeId ?? null, taxRate: c.taxRate,
         withholdingRuleId: input.withholdingRuleId ?? null, withholdingAmount: c.withholding, subtotal: c.subtotal, taxAmount: c.tax, total: c.total,
         totalBase: toMoney(round(mul(c.total, c.rate), 4)), balanceDue: c.payable, status: input.submit ? 'pending_approval' : 'draft', rejectionReason: null,
+        // An edited expense is a different expense: any first approval no longer applies.
+        firstApprovedBy: null, firstApprovedAt: null,
       });
       await audit(tx, this.scope, { action: 'expense.updated', entityType: 'expense', entityId: id, summary: `Expense ${e.expenseNo} updated` });
     });
@@ -104,18 +106,45 @@ export class ExpenseService {
     if (e.status === 'approved') throw new ConflictError('This expense is already approved');
     if (!['draft', 'pending_approval'].includes(e.status)) throw new BusinessRuleError(`A ${e.status} expense cannot be approved`);
     const repo = this.repo(tx);
-    // Segregation of duties (audit F-12): staff may approve their own expenses only up to the
-    // configured limit. The owner has no one above them, so their self-approvals are allowed and flagged.
-    const selfApproval = e.createdBy === this.scope.tenant.userId;
+    const policy = await repo.approvalPolicy();
+    const me = this.scope.tenant.userId;
+    // Segregation of duties (audit F-12, Phase 8). Self-approval: staff up to the configured limit; the
+    // owner always under the 'allowed' policy. Under 'sole_approver_only' nobody approves their own
+    // expense while someone else can — a sole owner still can. Every self-approval is flagged.
+    const selfApproval = e.createdBy === me;
     let selfNote = '';
     if (selfApproval) {
-      if (this.scope.tenant.isOwner) selfNote = ' (self-approved by the owner)';
+      if (policy.selfApprovalPolicy === 'sole_approver_only' && (await repo.otherApprovers([me])) > 0) {
+        throw new ForbiddenError('Your business requires another approver for expenses you created. Ask another approver.');
+      }
+      if (this.scope.tenant.isOwner) selfNote = policy.selfApprovalPolicy === 'sole_approver_only' ? ' (self-approved by the owner as the sole approver)' : ' (self-approved by the owner)';
       else {
-        const limit = await repo.selfApprovalLimit();
+        const limit = policy.selfApprovalLimit;
         if (dec(e.totalBase).gt(limit)) {
           throw new ForbiddenError(dec(limit).gt(0) ? `You can approve your own expenses only up to ${toMoney(limit)}. Ask another approver.` : 'You cannot approve an expense you created. Ask another approver.');
         }
         selfNote = ` (self-approved within the ${toMoney(limit)} limit)`;
+      }
+    }
+    // Second approval (Phase 8): at or above the threshold two different people approve. When nobody
+    // else can approve (e.g. a sole owner) the second approval is waived and that is recorded.
+    let secondNote = '';
+    const threshold = policy.secondApprovalThreshold;
+    if (threshold && dec(e.totalBase).gte(threshold)) {
+      if (!e.firstApprovedBy) {
+        if ((await repo.otherApprovers([me])) > 0) {
+          await repo.update(id, { status: 'pending_approval', firstApprovedBy: me, firstApprovedAt: new Date(), selfApproved: e.selfApproved || selfApproval });
+          await audit(tx, this.scope, {
+            action: 'expense.first_approval', entityType: 'expense', entityId: id,
+            summary: `Expense ${e.expenseNo} approved (1 of 2 — at or above the ${toMoney(threshold)} second-approval threshold)${selfNote}`,
+            changes: { approvalLevel: 1, ...(selfApproval ? { selfApproval: true } : {}) },
+          });
+          return 'awaiting_second_approval' as const;
+        }
+        secondNote = ' (second approval waived: no other approver in this business)';
+      } else {
+        if (e.firstApprovedBy === me) throw new ForbiddenError('This expense needs a second approval by a different person');
+        secondNote = ' (2 of 2)';
       }
     }
     const cat = await repo.findCategory(e.categoryId);
@@ -139,17 +168,22 @@ export class ExpenseService {
         { account: whtRule?.payableAccountId ? { id: whtRule.payableAccountId } : { key: 'withholding_tax_payable' }, amount: neg(whtBase), description: 'Withholding tax' },
       ],
     });
-    await repo.update(id, { status: 'approved', approvedBy: this.scope.tenant.userId, approvedAt: new Date(), journalEntryId: entry?.id ?? null });
-    await audit(tx, this.scope, { action: 'expense.approved', entityType: 'expense', entityId: id, summary: `Expense ${e.expenseNo} approved${selfNote}`, ...(selfApproval ? { changes: { selfApproval: true } } : {}) });
+    await repo.update(id, { status: 'approved', approvedBy: me, approvedAt: new Date(), journalEntryId: entry?.id ?? null, selfApproved: e.selfApproved || selfApproval });
+    const changes = { ...(selfApproval ? { selfApproval: true } : {}), ...(secondNote ? { approvalLevel: secondNote.includes('waived') ? 'second_waived_sole_approver' : 2, firstApprovedBy: e.firstApprovedBy } : {}) };
+    await audit(tx, this.scope, { action: 'expense.approved', entityType: 'expense', entityId: id, summary: `Expense ${e.expenseNo} approved${secondNote}${selfNote}`, ...(Object.keys(changes).length ? { changes } : {}) });
+    return 'approved' as const;
   }
 
   async decide(id: string, decision: 'approve' | 'reject', reason?: string | null) {
     await this.scope.db.transaction(async (tx) => {
-      if (decision === 'approve') return this.approveInTx(tx, id);
+      if (decision === 'approve') {
+        await this.approveInTx(tx, id);
+        return;
+      }
       const e = await this.lock(tx, id);
       if (e.status !== 'pending_approval') throw new BusinessRuleError('Only expenses awaiting approval can be rejected');
       if (!reason) throw new BusinessRuleError('Give a reason for rejecting');
-      await this.repo(tx).update(id, { status: 'rejected', rejectionReason: reason });
+      await this.repo(tx).update(id, { status: 'rejected', rejectionReason: reason, firstApprovedBy: null, firstApprovedAt: null });
       await audit(tx, this.scope, { action: 'expense.rejected', entityType: 'expense', entityId: id, summary: `Expense ${e.expenseNo} rejected: ${reason}` });
     });
     return this.get(id);

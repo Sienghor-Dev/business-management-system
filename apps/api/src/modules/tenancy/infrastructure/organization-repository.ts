@@ -1,4 +1,4 @@
-import { and, count, eq } from 'drizzle-orm';
+import { and, count, eq, sql, type AnyColumn } from 'drizzle-orm';
 import { tables, type DbExecutor } from '@bms/database';
 import { TenantRepository } from '../../../shared/repository';
 
@@ -41,6 +41,59 @@ export class OrganizationRepository extends TenantRepository {
       if ((r?.value ?? 0) > 0) return true;
     }
     return false;
+  }
+
+  /**
+   * The first kind of recorded activity that fixes the base currency for good, or null. Broader than
+   * hasTransactions(): an open register's float and draft payroll runs are amounts in the old currency too.
+   */
+  async currencyLockingActivity(): Promise<string | null> {
+    const checks = [
+      [tables.sales, 'sales'], [tables.inventoryMovements, 'stock movements'], [tables.journalEntries, 'journal entries'], [tables.purchases, 'purchases'],
+      [tables.expenses, 'expenses'], [tables.cashSessions, 'cash register sessions'], [tables.payrollRuns, 'payroll runs'],
+    ] as const;
+    for (const [t, label] of checks) {
+      const [r] = await this.db.select({ value: count() }).from(t).where(eq(t.organizationId, this.org));
+      if ((r?.value ?? 0) > 0) return label;
+    }
+    return null;
+  }
+
+  /** Amounts held in the base currency that a currency change must convert. */
+  async baseCurrencyAmounts() {
+    const n = async (q: Promise<{ value: number }[]>) => (await q)[0]?.value ?? 0;
+    const p = tables.products, fs = tables.financeSettings, cu = tables.customers;
+    const [products, limits, customers, openingLines, openingStock] = await Promise.all([
+      n(this.db.select({ value: count() }).from(p).where(and(eq(p.organizationId, this.org), sql`((${p.sellingPrice} <> 0 AND ${p.currency} = (SELECT base_currency FROM organizations WHERE id = ${this.org})) OR coalesce(${p.lastPurchaseCost}, 0) <> 0)`))),
+      n(this.db.select({ value: count() }).from(fs).where(and(eq(fs.organizationId, this.org), sql`(${fs.cashVarianceApprovalThreshold} <> 0 OR ${fs.expenseSelfApprovalLimit} <> 0 OR coalesce(${fs.expenseSecondApprovalThreshold}, 0) <> 0)`))),
+      n(this.db.select({ value: count() }).from(cu).where(and(eq(cu.organizationId, this.org), sql`coalesce(${cu.creditLimit}, 0) <> 0`))),
+      n(this.db.select({ value: count() }).from(tables.openingBalanceLines).where(eq(tables.openingBalanceLines.organizationId, this.org))),
+      n(this.db.select({ value: count() }).from(tables.openingBalanceInventory).where(eq(tables.openingBalanceInventory.organizationId, this.org))),
+    ]);
+    return { products, approvalLimits: limits, customerCreditLimits: customers, openingBalanceLines: openingLines + openingStock };
+  }
+
+  /**
+   * Re-denominate every stored base-currency amount: amount × num ÷ den, rounded to the new
+   * currency's minor unit (unit costs keep 8 places). Only valid while no activity exists.
+   */
+  async rebaseAmounts(from: string, to: string, num: string, den: string, decimals: number) {
+    const conv = (col: AnyColumn, places = decimals) => sql`round(${col} * ${num}::numeric / ${den}::numeric, ${places})`;
+    const p = tables.products, fs = tables.financeSettings, cu = tables.customers, ol = tables.openingBalanceLines, oi = tables.openingBalanceInventory;
+    // Prices listed in the old base currency are converted; prices deliberately in another currency (B4) keep it.
+    await this.db.update(p).set({ sellingPrice: conv(p.sellingPrice), currency: to }).where(and(eq(p.organizationId, this.org), eq(p.currency, from)));
+    await this.db.update(p).set({ lastPurchaseCost: conv(p.lastPurchaseCost) }).where(eq(p.organizationId, this.org));
+    await this.db.update(fs).set({ cashVarianceApprovalThreshold: conv(fs.cashVarianceApprovalThreshold), expenseSelfApprovalLimit: conv(fs.expenseSelfApprovalLimit), expenseSecondApprovalThreshold: conv(fs.expenseSecondApprovalThreshold) }).where(eq(fs.organizationId, this.org));
+    await this.db.update(cu).set({ creditLimit: conv(cu.creditLimit) }).where(eq(cu.organizationId, this.org));
+    await this.db.update(ol).set({ debit: conv(ol.debit), credit: conv(ol.credit) }).where(eq(ol.organizationId, this.org));
+    await this.db.update(oi).set({ unitCost: conv(oi.unitCost, 8) }).where(eq(oi.organizationId, this.org));
+    // Cash and bank accounts that were in the base currency follow it (deliberately foreign ones keep theirs).
+    await this.db.update(tables.cashAccounts).set({ currency: to }).where(and(eq(tables.cashAccounts.organizationId, this.org), eq(tables.cashAccounts.currency, from)));
+  }
+
+  async saveExchangeRate(values: { fromCurrency: string; toCurrency: string; rate: string; rateDate: string; createdBy: string }) {
+    await this.db.insert(tables.exchangeRates).values({ ...values, organizationId: this.org })
+      .onConflictDoUpdate({ target: [tables.exchangeRates.organizationId, tables.exchangeRates.fromCurrency, tables.exchangeRates.toCurrency, tables.exchangeRates.rateDate], set: { rate: values.rate } });
   }
 
   /** Re-denominate selling prices after the base currency is chosen during onboarding (no transactions exist yet). */

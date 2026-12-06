@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { tables } from '@bms/database';
 import { NotFoundError } from '@bms/shared';
 import { TenantRepository } from '../../../shared/repository';
@@ -46,6 +46,10 @@ export class SaleRepository extends TenantRepository {
 
   async insertPayments(saleId: string, payments: Org<Omit<typeof tables.salePayments.$inferInsert, 'saleId'>>[]) {
     if (payments.length) await this.db.insert(tables.salePayments).values(payments.map((p) => ({ ...p, saleId, organizationId: this.organizationId })));
+  }
+
+  async insertChange(saleId: string, lines: Org<Omit<typeof tables.saleChange.$inferInsert, 'saleId'>>[]) {
+    if (lines.length) await this.db.insert(tables.saleChange).values(lines.map((l) => ({ ...l, saleId, organizationId: this.organizationId })));
   }
 
   lines(saleId: string) {
@@ -114,12 +118,13 @@ export class SaleRepository extends TenantRepository {
       .where(this.sale(id));
     if (!row) return null;
     const org = this.organizationId;
-    const [lines, payments, refunds] = await Promise.all([
+    const [lines, payments, refunds, change] = await Promise.all([
       this.lines(id),
       this.db.select().from(tables.salePayments).where(and(eq(tables.salePayments.organizationId, org), eq(tables.salePayments.saleId, id))),
       this.db.select().from(tables.saleRefunds).where(and(eq(tables.saleRefunds.organizationId, org), eq(tables.saleRefunds.saleId, id))).orderBy(asc(tables.saleRefunds.createdAt)),
+      this.db.select().from(tables.saleChange).where(and(eq(tables.saleChange.organizationId, org), eq(tables.saleChange.saleId, id))).orderBy(desc(tables.saleChange.amountBase)),
     ]);
-    return { ...row, lines, payments, refunds };
+    return { ...row, lines, payments, refunds, change };
   }
 
   /** Business details and receipt texts for printing. */

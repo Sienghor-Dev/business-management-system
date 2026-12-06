@@ -2,7 +2,7 @@ import type { DbExecutor } from '@bms/database';
 import type { CompleteSaleInput } from '@bms/contracts';
 import {
   BusinessRuleError, ConflictError, FeatureLockedError, ForbiddenError, NotFoundError,
-  currencyDecimals, dec, div, gt, isZero, sub, sum, toBusinessDate, toMoney, toQuantity,
+  currencyDecimals, dec, div, gt, isZero, mul, round, roundCashUp, secondCurrencyFor, sub, sum, toBusinessDate, toMoney, toQuantity,
 } from '@bms/shared';
 import { audit } from '../../../shared/audit';
 import { findPgError } from '../../../shared/errors';
@@ -11,11 +11,17 @@ import { publish } from '../../../shared/events';
 import { nextDocumentNumber } from '../../../shared/sequences';
 import { resolveLocation } from '../../tenancy/application/organization-service';
 import { applyStockMovements } from '../../inventory/application/stock-ledger';
-import { findExchangeRate } from '../../currency/infrastructure/exchange-rates';
+import { convertWith, lookupExchangeRate, type FoundRate } from '../../currency/infrastructure/exchange-rates';
 import { applyTenders, calculateSale } from '../domain/sale-calculator';
+import { makeChange } from '../domain/change';
+import { applyPromotions, type ActivePromotion } from '../domain/promotions';
+import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
 import { getCashSessionLocator, getSaleTaxResolver } from './ports';
 import { SaleRepository } from '../infrastructure/sale-repository';
+
+/** An amount converted to the other currency, to its minor unit, then up to a payable cash step. */
+const inSecond = (amount: ReturnType<typeof dec>, currency: string) => roundCashUp(round(amount, currencyDecimals(currency)), currency);
 
 export class SaleService {
   constructor(private readonly scope: ServiceScope) {}
@@ -28,11 +34,57 @@ export class SaleService {
     return this.scope.db.transaction(async (tx) => {
       const priced = await this.price(tx, input);
       // Never persist a quote.
-      return { ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, lines: priced.totals.lines.map((l, i) => ({ ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku })) };
+      return {
+        ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount,
+        ...this.secondView(priced.second, priced.totals.total),
+        lines: priced.totals.lines.map((l, i) => ({
+          ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku,
+          promotionId: priced.promos[i]!.promotionId, promotionName: priced.promos[i]!.promotionName, promotionDiscount: priced.promos[i]!.discount, promotionUnits: priced.promos[i]!.units,
+          manualDiscount: priced.manual[i]!,
+          ...priced.originals[i]!,
+        })),
+      };
     });
   }
 
-  private async price(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>) {
+  /**
+   * The other cash currency and its rate today, both ways: `rate` = units of base per 1 unit (as on payments)
+   * and `perBase` = units of it per 1 base unit. One of them is the saved rate, so conversions stay exact.
+   */
+  private async secondCurrency(tx: DbExecutor, date: string) {
+    const base = this.t.organization.baseCurrency;
+    const currency = secondCurrencyFor(base);
+    if (!currency) return { currency: null, rate: null, perBase: null, rateDate: null };
+    const found = await lookupExchangeRate(tx, this.t.organizationId, currency, base, date);
+    const perBase = found ? (await lookupExchangeRate(tx, this.t.organizationId, base, currency, date))!.rate : null;
+    return { currency, rate: found?.rate ?? null, perBase, rateDate: found?.rateDate ?? null };
+  }
+
+  /** The total in the other currency, rounded up to a payable cash amount (e.g. to 100 ៛). */
+  private secondView(second: { currency: string | null; rate: string | null; perBase: string | null; rateDate: string | null }, total: string) {
+    return {
+      secondCurrency: second.currency,
+      secondRate: second.rate,
+      secondRateDate: second.rateDate,
+      totalInSecond: second.currency && second.perBase ? inSecond(mul(total, second.perBase), second.currency) : null,
+    };
+  }
+
+  /** Promotions on sale today, shaped for the pricing rules. `lock` serializes limited promotions across concurrent sales. */
+  private async activePromotions(tx: DbExecutor, date: string, lock: boolean): Promise<ActivePromotion[]> {
+    const repo = new PromotionRepository(tx, this.t.organizationId);
+    const rows = await repo.activeOn(date, { lock });
+    const targets = await repo.targets(rows.map((r) => r.id));
+    return rows.map((r) => ({
+      id: r.id, name: r.name, discountType: r.discountType, discountValue: r.discountValue, appliesTo: r.appliesTo,
+      productIds: new Set(targets.filter((t) => t.promotionId === r.id && t.productId).map((t) => t.productId!)),
+      categoryIds: new Set(targets.filter((t) => t.promotionId === r.id && t.categoryId).map((t) => t.categoryId!)),
+      remainingUnits: r.maxTotalUnits === null ? null : sub(r.maxTotalUnits, r.unitsUsed).toString(),
+      maxUnitsPerSale: r.maxUnitsPerSale,
+    }));
+  }
+
+  private async price(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, opts: { lockPromotions?: boolean } = {}) {
     const currency = this.t.organization.baseCurrency;
     const decimals = currencyDecimals(currency);
     const ids = [...new Set(input.lines.map((l) => l.productId))];
@@ -45,8 +97,51 @@ export class SaleService {
       if (p.hasVariants) throw new BusinessRuleError(`Choose a variant of "${p.name}"`);
       return p;
     });
-    const discounted = input.lines.some((l, i) => gt(l.discountAmount, 0) || (l.unitPrice !== undefined && !dec(l.unitPrice).eq(products[i]!.sellingPrice))) || gt(input.orderDiscount, 0);
+    // Prices listed in another currency (B4: a $2.50 item in a riel shop) are converted at the day's rate,
+    // using the saved rate in its own direction, and rounded to the sale currency's minor unit.
+    const businessDate = toBusinessDate(new Date(), this.t.organization.timezone);
+    const rateFor = new Map<string, FoundRate>();
+    for (const c of new Set(products.map((p) => p.currency).filter((c) => c !== currency))) {
+      const found = await lookupExchangeRate(tx, this.t.organizationId, c, currency, businessDate);
+      if (!found) throw new BusinessRuleError(`"${products.find((p) => p.currency === c)!.name}" is priced in ${c}. Set today's ${c} rate to sell it.`);
+      rateFor.set(c, found);
+    }
+    const listPrices = products.map((p) => (p.currency === currency ? p.sellingPrice : toMoney(round(convertWith(rateFor.get(p.currency)!, p.sellingPrice), decimals))));
+    // Manual discounts (not automatic promotions) need the permission.
+    const discounted =
+      input.lines.some((l, i) => gt(l.discountAmount, 0) || gt(l.discountPercent ?? 0, 0) || (l.unitPrice !== undefined && !dec(l.unitPrice).eq(listPrices[i]!))) ||
+      gt(input.orderDiscount, 0) || gt(input.orderDiscountPercent ?? 0, 0);
     if (discounted && !can(this.t, 'sales.discount')) throw new ForbiddenError('Discounts and price changes require the "sales.discount" permission');
+    if (input.lines.some((l) => gt(l.discountAmount, 0) && l.discountPercent !== undefined) || (gt(input.orderDiscount, 0) && input.orderDiscountPercent !== undefined)) {
+      throw new BusinessRuleError('Give a discount as an amount or a percentage, not both');
+    }
+
+    // Promotions first (best one per line, within its limits), then the manual line discount on what is left.
+    const parentIds = [...new Set(products.filter((p) => p.parentId && !p.categoryId).map((p) => p.parentId!))];
+    const parentCategory = new Map((parentIds.length ? await this.repo(tx).findProducts(parentIds) : []).map((p) => [p.id, p.categoryId]));
+    const unitPrices = input.lines.map((l, i) => l.unitPrice ?? listPrices[i]!);
+    // The original foreign price is kept on the line only when the listed price was used as is.
+    const originals = input.lines.map((l, i) => (products[i]!.currency !== currency && l.unitPrice === undefined ? { priceCurrency: products[i]!.currency, originalUnitPrice: products[i]!.sellingPrice } : { priceCurrency: null, originalUnitPrice: null }));
+    const promos = applyPromotions(
+      input.lines.map((l, i) => ({
+        productId: l.productId, parentId: products[i]!.parentId, quantity: l.quantity, unitPrice: unitPrices[i]!,
+        categoryId: products[i]!.categoryId ?? (products[i]!.parentId ? (parentCategory.get(products[i]!.parentId!) ?? null) : null),
+      })),
+      await this.activePromotions(tx, businessDate, !!opts.lockPromotions),
+      decimals,
+    );
+    const manual = input.lines.map((l, i) => {
+      const afterPromo = sub(round(mul(l.quantity, unitPrices[i]!), decimals), promos[i]!.discount);
+      const m = l.discountPercent !== undefined ? round(mul(afterPromo, dec(l.discountPercent).div(100)), decimals) : dec(l.discountAmount);
+      if (m.gt(afterPromo)) throw new BusinessRuleError('A line discount cannot exceed the line amount');
+      return m.toFixed(4);
+    });
+    const lineDiscounts = manual.map((m, i) => dec(m).plus(promos[i]!.discount).toFixed(4));
+    let orderDiscount = input.orderDiscount;
+    if (input.orderDiscountPercent !== undefined) {
+      const base = sum(input.lines.map((l, i) => sub(round(mul(l.quantity, unitPrices[i]!), decimals), lineDiscounts[i]!).toString()));
+      orderDiscount = round(mul(base, dec(input.orderDiscountPercent).div(100)), decimals).toFixed(4);
+    }
 
     let pricesIncludeTax = false;
     let taxes = new Map<string, { taxCodeId: string | null; rate: string }>();
@@ -60,14 +155,15 @@ export class SaleService {
       input.lines.map((l, i) => ({
         productId: l.productId,
         quantity: l.quantity,
-        unitPrice: l.unitPrice ?? products[i]!.sellingPrice,
-        lineDiscount: l.discountAmount,
+        unitPrice: unitPrices[i]!,
+        lineDiscount: lineDiscounts[i]!,
         taxRate: taxes.get(l.productId)?.rate ?? '0',
       })),
-      input.orderDiscount,
+      orderDiscount,
       { pricesIncludeTax, decimals },
     );
-    return { totals, products, currency, decimals, pricesIncludeTax, taxes };
+    const second = await this.secondCurrency(tx, businessDate);
+    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals };
   }
 
   async complete(input: CompleteSaleInput, idempotencyKey?: string | null) {
@@ -95,18 +191,37 @@ export class SaleService {
     const orgId = this.t.organizationId;
     return this.scope.db.transaction(async (tx) => {
       const location = await resolveLocation(tx, orgId, input.locationId);
-      const priced = await this.price(tx, input);
+      const priced = await this.price(tx, input, { lockPromotions: true });
       const { totals, products, currency, decimals } = priced;
       const businessDate = toBusinessDate(new Date(), this.t.organization.timezone);
 
-      // Payments: convert foreign-currency tenders at the provided or latest stored rate.
+      // Payments: convert foreign-currency tenders at the day's saved rate. Only someone allowed to give
+      // discounts may use another rate (a better rate is a discount); cashiers cannot.
       const tenders: { method: string; amount: string; rate: string; currency: string; reference: string | null }[] = [];
+      let secondRate = priced.second.rate;
+      let secondPerBase = priced.second.perBase;
       for (const p of input.payments) {
         const pc = p.currency ?? currency;
-        const rate = pc === currency ? '1' : (p.exchangeRate ?? (await findExchangeRate(tx, orgId, pc, currency, businessDate)));
+        let rate = '1';
+        if (pc !== currency) {
+          const saved = pc === priced.second.currency ? priced.second.rate : ((await lookupExchangeRate(tx, orgId, pc, currency, businessDate))?.rate ?? null);
+          if (p.exchangeRate && !(saved && dec(saved).eq(p.exchangeRate)) && !can(this.t, 'sales.discount')) {
+            throw new ForbiddenError(saved ? 'Only a manager can use a different exchange rate at the till' : `No ${pc} rate is set for today. Ask a manager to set it.`);
+          }
+          rate = p.exchangeRate ?? saved ?? '';
+          if (!rate) throw new BusinessRuleError(`No ${pc} rate is set for today. Ask a manager to set it before taking ${pc}.`);
+          if (pc === priced.second.currency && rate !== saved) {
+            secondRate = rate;
+            secondPerBase = null; // an override: convert with the rate given
+          }
+        }
         tenders.push({ method: p.method, amount: p.amount, rate, currency: pc, reference: p.reference ?? null });
       }
       const applied = applyTenders(totals.total, tenders, decimals);
+      // Change: in riel by default where the business handles riel (decision 5), rounded to cash steps.
+      const second = { currency: priced.second.currency, rate: secondRate, perBase: secondPerBase };
+      const defaultChange = currency === 'KHR' || (second.currency === 'KHR' && second.rate) ? 'KHR' : currency;
+      const change = makeChange(applied.change, { base: currency, second: second.currency, secondRate: second.rate, secondPerBase: second.perBase, changeIn: input.changeIn ?? defaultChange });
       if (gt(applied.balanceDue, 0)) {
         if (!hasFeature(this.t, 'finance.receivables')) throw new FeatureLockedError('Customers & receivables');
         if (!input.customerId) throw new BusinessRuleError('Select a customer for a credit sale');
@@ -133,6 +248,9 @@ export class SaleService {
           total: totals.total,
           amountPaid: applied.paid,
           changeDue: applied.change,
+          secondCurrency: second.rate ? second.currency : null,
+          secondRate: second.rate,
+          changeRounding: change.rounding,
           balanceDue: applied.balanceDue,
           pricesIncludeTax: priced.pricesIncludeTax,
           customerId: input.customerId ?? null,
@@ -176,8 +294,16 @@ export class SaleService {
           netAmount: l.netAmount,
           lineTotal: l.lineTotal,
           costTotal: toMoney(dec(movements[i]!.valueChange).abs()),
+          promotionId: priced.promos[i]!.promotionId,
+          promotionDiscount: priced.promos[i]!.discount,
+          promotionQuantity: toQuantity(priced.promos[i]!.units),
+          ...priced.originals[i]!,
         })),
       );
+      // Count promotion units (rows were locked while pricing; the database also refuses to exceed a limit).
+      const promoUnits = new Map<string, string>();
+      for (const p of priced.promos) if (p.promotionId) promoUnits.set(p.promotionId, dec(promoUnits.get(p.promotionId) ?? 0).plus(p.units).toString());
+      for (const [id, units] of promoUnits) await new PromotionRepository(tx, orgId).addUnitsUsed(id, units);
       await repo.insertPayments(
         sale.id,
         applied.tenders.map((p, i) => ({
@@ -189,6 +315,7 @@ export class SaleService {
           reference: tenders[i]!.reference,
         })),
       );
+      await repo.insertChange(sale.id, change.lines.map((l) => ({ currency: l.currency, amount: l.amount, exchangeRate: l.rate, amountBase: l.amountBase })));
       await audit(tx, this.scope, { action: 'sale.completed', entityType: 'sale', entityId: sale.id, summary: `Sale ${saleNo} completed: ${totals.total} ${currency}` });
       await publish(tx, this.scope, 'sale.completed', { saleId: sale.id });
       return sale.id;
@@ -217,6 +344,8 @@ export class SaleService {
       if (sale.businessDate !== today) throw new BusinessRuleError('Only sales from today can be voided. Use a refund for earlier sales.');
       if (sale.cashierId !== this.t.userId && !can(this.t, 'sales.view_all')) throw new ForbiddenError("You cannot void another cashier's sale");
       const lines = await this.repo(tx).lines(id);
+      // A voided sale never happened: its promotion units become available again.
+      for (const l of lines) if (l.promotionId && gt(l.promotionQuantity, 0)) await new PromotionRepository(tx, this.t.organizationId).addUnitsUsed(l.promotionId, dec(l.promotionQuantity).neg().toString());
       await applyStockMovements(
         tx,
         this.scope,
@@ -333,14 +462,23 @@ export class SaleService {
     const row = await this.repo().detail(id);
     if (!row) throw new NotFoundError('Sale');
     if (row.sale.cashierId !== this.t.userId && !can(this.t, 'sales.view_all')) throw new NotFoundError('Sale');
-    const { lines, payments, refunds } = row;
+    const { lines, payments, refunds, change } = row;
     const showCosts = hasFeature(this.t, 'finance.costing', 'read') && can(this.t, 'costing.view');
+    // Promotion names for receipts and the sale page (kept even if the promotion is later archived).
+    const promoIds = [...new Set(lines.map((l) => l.promotionId).filter((x): x is string => !!x))];
+    const promoNames = new Map<string, string>();
+    for (const pid of promoIds) {
+      const p = await new PromotionRepository(this.scope.db, this.t.organizationId).get(pid);
+      if (p) promoNames.set(pid, p.name);
+    }
     return {
       ...row.sale,
       cashierName: row.cashierName,
       locationName: row.locationName,
-      lines: lines.map((l) => (showCosts ? l : { ...l, costTotal: undefined })),
+      lines: lines.map((l) => ({ ...(showCosts ? l : { ...l, costTotal: undefined }), promotionName: l.promotionId ? (promoNames.get(l.promotionId) ?? null) : null })),
       payments,
+      change,
+      totalInSecond: row.sale.secondCurrency && row.sale.secondRate ? inSecond(div(row.sale.total, row.sale.secondRate), row.sale.secondCurrency) : null,
       refunds,
     };
   }

@@ -1,5 +1,7 @@
 import type { DbExecutor } from '@bms/database';
 import { BusinessRuleError, NotFoundError, addDays, toBusinessDate } from '@bms/shared';
+import type { SourceReference } from '@bms/database/schema';
+import { IncomeTaxRepository } from '../infrastructure/income-tax-repository';
 import { audit, diff } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
 import { effectiveRates } from '../infrastructure/tax-rate-resolver';
@@ -68,6 +70,52 @@ export class TaxService {
       if (prev && !prev.effectiveTo) await repo.closeRate(prev.id, addDays(input.effectiveFrom, -1));
       const row = await repo.insertRate({ taxCodeId, rate: input.rate, effectiveFrom: input.effectiveFrom, legalReference: input.legalReference ?? null, notes: input.notes ?? null, createdBy: this.scope.tenant.userId });
       await audit(tx, this.scope, { action: 'tax.rate_added', entityType: 'tax_code', entityId: taxCodeId, summary: `${code.code}: ${input.rate}% from ${input.effectiveFrom}${prev ? ` (was ${prev.rate}%)` : ''}` });
+      return row;
+    });
+  }
+
+  /**
+   * Add an NSSF (contribution scheme) version going forward (Phase 8, F-05/F-11). The previous open
+   * version ends the day before; earlier versions are never edited, so historical payrolls keep the
+   * rates they were calculated with. Every new version starts as pending adviser verification.
+   */
+  async addContributionVersion(code: string, input: { employeeRate: string; employerRate: string; wageFloor?: string | null; wageCeiling?: string | null; effectiveFrom: string; legalReference: string; sourceReferences?: SourceReference[]; notes?: string | null }) {
+    return this.scope.db.transaction(async (tx) => {
+      const repo = new IncomeTaxRepository(tx, this.orgId);
+      const versions = await repo.contributionVersions(code);
+      const latest = versions[0];
+      if (!latest) throw new NotFoundError('Contribution scheme');
+      if (versions.some((v) => v.effectiveFrom >= input.effectiveFrom)) throw new BusinessRuleError('A version already starts on or after this date. Versions can only be added going forward.');
+      const open = versions.find((v) => !v.effectiveTo || v.effectiveTo >= input.effectiveFrom);
+      if (open) await repo.updateContribution(open.id, { effectiveTo: addDays(input.effectiveFrom, -1) });
+      const row = await repo.insertContribution({
+        code, name: latest.name, currency: latest.currency, appliesTo: latest.appliesTo, reducesTaxableSalary: latest.reducesTaxableSalary, calculationMethod: latest.calculationMethod,
+        employeeRate: input.employeeRate, employerRate: input.employerRate, wageFloor: input.wageFloor ?? null, wageCeiling: input.wageCeiling ?? null,
+        effectiveFrom: input.effectiveFrom, legalReference: input.legalReference, sourceReferences: input.sourceReferences ?? [], notes: input.notes ?? null,
+        verificationStatus: 'pending_adviser_verification', createdBy: this.scope.tenant.userId,
+      });
+      await audit(tx, this.scope, {
+        action: 'tax.contribution_version_added', entityType: 'contribution_scheme', entityId: row.id,
+        summary: `${code}: employee ${input.employeeRate}% / employer ${input.employerRate}% from ${input.effectiveFrom} (was ${Number(latest.employeeRate)}% / ${Number(latest.employerRate)}%)`,
+        changes: { previous: open ? { id: open.id, effectiveTo: { from: open.effectiveTo, to: addDays(input.effectiveFrom, -1) } } : null, added: row },
+      });
+      return row;
+    });
+  }
+
+  /** Record the outcome of an adviser review of one version. Audited with who and when. */
+  async setContributionVerification(id: string, input: { status: 'verified' | 'pending_adviser_verification'; note: string }) {
+    return this.scope.db.transaction(async (tx) => {
+      const repo = new IncomeTaxRepository(tx, this.orgId);
+      const before = await repo.contribution(id);
+      if (!before) throw new NotFoundError('Contribution scheme');
+      const verified = input.status === 'verified';
+      const row = await repo.updateContribution(id, { verificationStatus: input.status, verificationNote: input.note, verifiedBy: verified ? this.scope.tenant.userId : null, verifiedAt: verified ? new Date() : null });
+      await audit(tx, this.scope, {
+        action: 'tax.contribution_verification', entityType: 'contribution_scheme', entityId: id,
+        summary: `${before.code} from ${before.effectiveFrom}: ${verified ? 'verified' : 'marked pending verification'} — ${input.note}`,
+        changes: { verificationStatus: { from: before.verificationStatus, to: input.status } },
+      });
       return row;
     });
   }

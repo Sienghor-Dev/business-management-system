@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 /**
  * Single-series bar chart (magnitude over time/category). One hue, thin bars
  * with rounded data-ends, recessive grid, per-bar hover tooltip and an
@@ -24,13 +24,23 @@ const x = (i: number) => (W / props.data.length) * i + gap / 2;
 const PAD_TOP = 8;
 const plotH = computed(() => props.height - 28 - PAD_TOP);
 const h = (v: number) => (v / max.value) * plotH.value;
-/** At most ~7 axis labels; the last is always shown and never crowded by a neighbour. */
-const step = computed(() => Math.max(1, Math.ceil(props.data.length / 7)));
+/** As many axis labels as fit (~60px each, at most 7); the last is always shown and never crowded by a neighbour. */
+const plotEl = ref<HTMLElement | null>(null);
+const plotWidth = ref(0);
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  if (!plotEl.value || typeof ResizeObserver === 'undefined') return;
+  ro = new ResizeObserver(([e]) => (plotWidth.value = e!.contentRect.width));
+  ro.observe(plotEl.value);
+});
+onBeforeUnmount(() => ro?.disconnect());
+const maxLabels = computed(() => (plotWidth.value ? Math.max(2, Math.min(7, Math.floor(plotWidth.value / 60))) : 7));
+const step = computed(() => Math.max(1, Math.ceil(props.data.length / maxLabels.value)));
 const showLabel = (i: number) => i === props.data.length - 1 || (i % step.value === 0 && props.data.length - 1 - i >= Math.max(2, step.value));
 </script>
 <template>
   <div class="chart" :style="{ height: `${height}px` }">
-    <div class="chart__plot" role="img" :aria-label="label">
+    <div ref="plotEl" class="chart__plot" role="img" :aria-label="label">
       <div v-for="t in ticks" :key="t" class="chart__grid" :style="{ bottom: `${28 + h(t)}px` }"><span class="chart__tick tabular">{{ format(t) }}</span></div>
       <svg class="chart__svg" :viewBox="`0 0 ${W} ${height}`" preserveAspectRatio="none" aria-hidden="true">
         <g v-for="(d, i) in data" :key="d.label">

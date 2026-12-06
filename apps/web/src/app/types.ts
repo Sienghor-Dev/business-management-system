@@ -21,11 +21,16 @@ export interface SaleSummary {
   id: string; saleNo: string; status: 'completed' | 'voided'; currency: string; total: string; amountPaid: string; refundedTotal: string; balanceDue: string;
   customerName: string | null; businessDate: string; completedAt: string; cashierName: string; locationName: string; lineCount: number; methods: string[];
 }
-export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string }
+export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null }
 export interface SaleDetail extends Omit<SaleSummary, 'lineCount' | 'methods'> {
   subtotal: string; discountTotal: string; taxTotal: string; changeDue: string; note: string | null; voidReason: string | null; voidedAt: string | null; cashierId: string; pricesIncludeTax: boolean;
   lines: SaleLine[];
   payments: { id: string; method: string; currency: string; amount: string; exchangeRate: string; amountApplied: string; reference: string | null }[];
+  /** Change handed back per currency (e.g. $4 + 1,800 ៛); `changeRounding` = change due − handed back. */
+  change: { id: string; currency: string; amount: string; exchangeRate: string; amountBase: string }[];
+  changeRounding: string;
+  /** The other cash currency and its rate at the sale (units of sale currency per 1 unit), and the total in it. */
+  secondCurrency: string | null; secondRate: string | null; totalInSecond: string | null;
   /** `receivableCredit`: part of the refund credited against the open balance due (not paid out). */
   refunds: { id: string; refundNo: string; reason: string; total: string; receivableCredit: string; restock: boolean; method: string; createdAt: string }[];
 }

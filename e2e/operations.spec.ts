@@ -76,7 +76,7 @@ test('refund, void, receipt upload, period close/reopen and password reset throu
   await drawer.locator('input[type=file]').setInputFiles({ name: 'water-bill.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% test receipt\n') });
   await expect(drawer.getByRole('button', { name: 'water-bill.pdf' })).toBeVisible();
   await drawer.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.getByText('Expense updated')).toBeVisible();
+  await expect(page.getByText('Expense approved')).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'Remove' })).toHaveCount(0); // retained after approval
   await page.keyboard.press('Escape');
 

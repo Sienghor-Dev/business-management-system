@@ -5,7 +5,10 @@ import { TenantRepository } from '../../../shared/repository';
 
 type SessionValues = Omit<typeof tables.cashSessions.$inferInsert, 'organizationId'>;
 
-export interface SessionTotals { cash_sales_base: string; cash_sales_fx: string; refunds: string; pay_ins: string; pay_outs: string }
+/** Cash movements of one currency's drawer during a session, in that currency. */
+export interface DrawerTotals { currency: string; cashIn: string; changeOut: string; refunds: string; payIns: string; payOuts: string }
+
+type DrawerValues = Omit<typeof tables.cashSessionCurrencies.$inferInsert, 'organizationId'>;
 
 export class CashSessionRepository extends TenantRepository {
   /** The cashier's open register session, if any (used to route POS cash to the register's account). */
@@ -74,21 +77,61 @@ export class CashSessionRepository extends TenantRepository {
     return this.db.select().from(tables.cashSessionMovements).where(and(eq(tables.cashSessionMovements.organizationId, this.organizationId), eq(tables.cashSessionMovements.sessionId, sessionId))).orderBy(desc(tables.cashSessionMovements.createdAt));
   }
 
-  /** Cash taken and paid out during a session (base currency). */
-  async totals(sessionId: string): Promise<SessionTotals> {
+  /** The drawers (one per currency) of a session, with their cash account names. */
+  drawers(sessionId: string) {
+    const d = tables.cashSessionCurrencies;
+    return this.db
+      .select({ d, accountName: tables.cashAccounts.name, ledgerAccountId: tables.cashAccounts.ledgerAccountId })
+      .from(d)
+      .innerJoin(tables.cashAccounts, eq(tables.cashAccounts.id, d.cashAccountId))
+      .where(and(eq(d.organizationId, this.organizationId), eq(d.sessionId, sessionId)))
+      .orderBy(d.createdAt);
+  }
+
+  async insertDrawer(values: DrawerValues) {
+    await this.db.insert(tables.cashSessionCurrencies).values({ ...values, organizationId: this.organizationId }).onConflictDoNothing();
+  }
+
+  async updateDrawer(id: string, values: Partial<DrawerValues>) {
+    await this.db.update(tables.cashSessionCurrencies).set(values).where(and(eq(tables.cashSessionCurrencies.id, id), eq(tables.cashSessionCurrencies.organizationId, this.organizationId)));
+  }
+
+  /** Active cash account in a currency (the default one first). */
+  async cashAccountIn(currency: string) {
+    const [a] = await this.db
+      .select()
+      .from(tables.cashAccounts)
+      .where(and(eq(tables.cashAccounts.organizationId, this.organizationId), eq(tables.cashAccounts.accountKind, 'cash'), eq(tables.cashAccounts.currency, currency), eq(tables.cashAccounts.active, true)))
+      .orderBy(desc(tables.cashAccounts.isDefault))
+      .limit(1);
+    return a ?? null;
+  }
+
+  /**
+   * Per currency: cash tendered, change handed back, cash refunds (paid from the base drawer), pay-ins and
+   * pay-outs during a session. Only completed sales count; a void takes its cash back out.
+   */
+  async drawerTotals(sessionId: string, base: string): Promise<DrawerTotals[]> {
     const org = this.organizationId;
-    const [r] = rowsOf<SessionTotals>(
+    const rows = rowsOf<{ currency: string; kind: string; amount: string }>(
       await this.db.execute(sql`
-        SELECT
-          coalesce((SELECT sum(p.amount_applied) FROM sale_payments p JOIN sales s ON s.id = p.sale_id
-                    WHERE s.organization_id = ${org} AND s.cash_session_id = ${sessionId} AND s.status = 'completed' AND p.method = 'cash' AND p.currency = s.currency), 0)::text AS cash_sales_base,
-          coalesce((SELECT sum(p.amount_applied) FROM sale_payments p JOIN sales s ON s.id = p.sale_id
-                    WHERE s.organization_id = ${org} AND s.cash_session_id = ${sessionId} AND s.status = 'completed' AND p.method = 'cash' AND p.currency <> s.currency), 0)::text AS cash_sales_fx,
-          coalesce((SELECT sum(total - receivable_credit) FROM sale_refunds WHERE organization_id = ${org} AND cash_session_id = ${sessionId} AND method = 'cash'), 0)::text AS refunds,
-          coalesce((SELECT sum(amount) FROM cash_session_movements WHERE organization_id = ${org} AND session_id = ${sessionId} AND movement_type = 'pay_in'), 0)::text AS pay_ins,
-          coalesce((SELECT sum(amount) FROM cash_session_movements WHERE organization_id = ${org} AND session_id = ${sessionId} AND movement_type = 'pay_out'), 0)::text AS pay_outs`),
+        SELECT p.currency, 'in' AS kind, sum(p.amount)::text AS amount FROM sale_payments p JOIN sales s ON s.id = p.sale_id
+          WHERE s.organization_id = ${org} AND s.cash_session_id = ${sessionId} AND s.status = 'completed' AND p.method = 'cash' GROUP BY p.currency
+        UNION ALL
+        SELECT c.currency, 'change', sum(c.amount)::text FROM sale_change c JOIN sales s ON s.id = c.sale_id
+          WHERE s.organization_id = ${org} AND s.cash_session_id = ${sessionId} AND s.status = 'completed' GROUP BY c.currency
+        UNION ALL
+        SELECT ${base}::text, 'refund', sum(total - receivable_credit)::text FROM sale_refunds
+          WHERE organization_id = ${org} AND cash_session_id = ${sessionId} AND method = 'cash'
+        UNION ALL
+        SELECT coalesce(currency, ${base}::text), movement_type, sum(amount)::text FROM cash_session_movements
+          WHERE organization_id = ${org} AND session_id = ${sessionId} GROUP BY 1, 2`),
     );
-    return r!;
+    const by = new Map<string, DrawerTotals>();
+    const of = (c: string) => by.get(c) ?? by.set(c, { currency: c, cashIn: '0', changeOut: '0', refunds: '0', payIns: '0', payOuts: '0' }).get(c)!;
+    const field = { in: 'cashIn', change: 'changeOut', refund: 'refunds', pay_in: 'payIns', pay_out: 'payOuts' } as const;
+    for (const r of rows) if (r.amount !== null) of(r.currency)[field[r.kind as keyof typeof field]] = r.amount;
+    return [...by.values()];
   }
 
   async varianceThreshold() {

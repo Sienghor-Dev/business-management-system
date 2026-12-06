@@ -22,6 +22,13 @@ export interface Env {
   /** Transactional email (optional). Without it, staff onboarding uses temporary passwords. */
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  /** Sentry DSN (secret). Absent locally → monitoring disabled; required in staging/production (Phase 8). */
+  SENTRY_DSN?: string;
+  /** Release identifier (git SHA), set at deploy time with `--var SENTRY_RELEASE:<sha>`. */
+  SENTRY_RELEASE?: string;
+  SENTRY_TRACES_SAMPLE_RATE?: string;
+  /** Cloudflare version metadata binding (fallback release id). */
+  CF_VERSION_METADATA?: { id: string; tag?: string };
 }
 
 export interface SessionUser {

@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { Building2, Lock, Mail, User, CheckCircle2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiFormField, UiTextInput } from '@bms/ui';
 import { registerSchema } from '@bms/contracts';
-import { api, ApiError, errorMessage } from '@/app/api';
+import { api, ApiError, errorMessage, firstPerField } from '@/app/api';
 import { useSession } from '@/app/session';
 
 const router = useRouter();
@@ -19,7 +19,7 @@ async function submit() {
   // Same Zod contract as the API: validation is never duplicated by hand.
   const parsed = registerSchema.safeParse(form);
   if (!parsed.success) {
-    errors.value = Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0]), i.message]));
+    errors.value = firstPerField(parsed.error.issues.map((i) => [String(i.path[0]), i.message]));
     return;
   }
   errors.value = {};

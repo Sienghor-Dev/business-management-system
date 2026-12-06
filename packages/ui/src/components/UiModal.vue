@@ -5,7 +5,7 @@ import { X } from 'lucide-vue-next';
 import { useOverlay, useId } from '../composables/overlay';
 
 const open = defineModel<boolean>('open', { required: true });
-const props = withDefaults(defineProps<{ title: string; description?: string; size?: 'sm' | 'md' | 'lg' | 'xl'; persistent?: boolean }>(), { size: 'md' });
+const props = withDefaults(defineProps<{ title: string; description?: string; size?: 'sm' | 'md' | 'lg' | 'xl'; persistent?: boolean; /** Above every other dialog and drawer (confirmations). */ elevated?: boolean }>(), { size: 'md' });
 const panel = ref<HTMLElement | null>(null);
 const titleId = useId('modal');
 const close = () => {
@@ -16,7 +16,7 @@ useOverlay(toRef(open), panel, close);
 <template>
   <Teleport to="body">
     <AnimatePresence>
-      <div v-if="open" class="modal-root">
+      <div v-if="open" class="modal-root" :class="{ 'modal-root--elevated': elevated }">
         <motion.div class="modal-overlay" :initial="{ opacity: 0 }" :animate="{ opacity: 1 }" :exit="{ opacity: 0 }" :transition="{ duration: 0.18 }" @click="close" />
         <motion.div
           ref="panel"
@@ -46,9 +46,10 @@ useOverlay(toRef(open), panel, close);
   </Teleport>
 </template>
 <style scoped>
-.modal-root { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: var(--space-4); }
+.modal-root--elevated { z-index: calc(var(--z-modal) + 10) !important; }
+.modal-root { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--space-4); }
 .modal-overlay { position: absolute; inset: 0; background: var(--overlay); backdrop-filter: blur(3px); }
-.modal { position: relative; width: 100%; max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); outline: none; }
+.modal { position: relative; width: 100%; min-width: 0; max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); outline: none; }
 .modal--sm { max-width: 420px; }
 .modal--md { max-width: 560px; }
 .modal--lg { max-width: 760px; }
@@ -56,7 +57,7 @@ useOverlay(toRef(open), panel, close);
 .modal__head { display: flex; justify-content: space-between; gap: var(--space-4); padding: var(--space-5) var(--space-6) var(--space-3); }
 .modal__title { font-size: var(--text-lg); }
 .modal__desc { margin-top: 4px; color: var(--text-muted); }
-.modal__body { padding: var(--space-2) var(--space-6) var(--space-5); overflow-y: auto; }
+.modal__body { padding: var(--space-2) var(--space-6) var(--space-5); overflow-y: auto; min-width: 0; }
 .modal__foot { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-6); border-top: 1px solid var(--border); background: var(--surface-sunken); border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
 @media (max-width: 640px) {
   .modal-root { align-items: end; padding: 0; }
