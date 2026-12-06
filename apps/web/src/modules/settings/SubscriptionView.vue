@@ -115,5 +115,5 @@ const request = useApiMutation(() => api.post('/subscription/requests', { planCo
 .soon { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-4); }
 .soon__item { display: flex; flex-direction: column; gap: 2px; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); font-size: var(--text-sm); }
 .history { list-style: none; margin: 0; padding: 0; }
-.history li { display: grid; grid-template-columns: 1fr 1.2fr auto; gap: var(--space-3); align-items: center; padding: 10px var(--space-5); border-bottom: 1px solid var(--border); text-transform: capitalize; }
+.history li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: var(--space-3); align-items: center; padding: 10px var(--space-5); border-bottom: 1px solid var(--border); text-transform: capitalize; }
 </style>

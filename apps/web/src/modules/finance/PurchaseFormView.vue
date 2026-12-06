@@ -127,9 +127,9 @@ const purchaseCodes = computed(() => (tax.data.value?.codes ?? []).filter((c) =>
 .row { display: flex; gap: var(--space-2); align-items: center; }
 .mt { margin-top: var(--space-4); }
 .pad { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
-.pline { display: grid; grid-template-columns: 2fr 0.8fr 1.1fr 1fr 1.1fr auto; gap: var(--space-2); align-items: end; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.pline { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: var(--space-2); align-items: end; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
 .pline__name { display: flex; flex-direction: column; align-self: center; min-width: 0; }
-.cline { display: grid; grid-template-columns: 2fr 1fr auto; gap: var(--space-2); margin-bottom: var(--space-2); }
+.cline { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: var(--space-2); margin-bottom: var(--space-2); }
 .sum { display: flex; gap: var(--space-6); align-items: flex-start; }
 .grow { flex: 1; }
 .totals { margin: 0; min-width: 280px; display: flex; flex-direction: column; gap: 6px; }
@@ -138,5 +138,5 @@ const purchaseCodes = computed(() => (tax.data.value?.codes ?? []).filter((c) =>
 .totals dd { margin: 0; font-variant-numeric: tabular-nums; }
 .totals .grand { padding-top: var(--space-2); border-top: 1px solid var(--border); font-weight: var(--weight-bold); font-size: var(--text-md); }
 .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
-@media (max-width: 900px) { .three { grid-template-columns: 1fr; } .pline { grid-template-columns: 1fr 1fr; } .sum { flex-direction: column; } }
+@media (max-width: 900px) { .three { grid-template-columns: minmax(0, 1fr); } .pline { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .sum { flex-direction: column; } }
 </style>

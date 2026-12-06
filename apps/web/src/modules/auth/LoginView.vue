@@ -22,7 +22,9 @@ async function submit() {
     await session.loadUser();
     router.replace((route.query.redirect as string) || '/');
   } catch (e) {
-    error.value = /invalid/i.test(errorMessage(e)) ? 'Incorrect email or password.' : errorMessage(e);
+    // Same message for an unknown account and a wrong password, so sign-in does not reveal who has an account.
+    const code = (e as { code?: string }).code;
+    error.value = code === 'INVALID_EMAIL_OR_PASSWORD' || /invalid/i.test(errorMessage(e)) ? 'Incorrect email or password.' : errorMessage(e);
   } finally {
     loading.value = false;
   }

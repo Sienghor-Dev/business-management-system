@@ -193,10 +193,10 @@ const featureLocked = (p: Permission) => session.feature(p.feature) === 'none';
 .role-picks { display: flex; flex-direction: column; gap: var(--space-3); }
 .perm-group { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-4); }
 .perm-group__head { display: flex; justify-content: space-between; margin-bottom: var(--space-3); }
-.perm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.perm-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); }
 .count { margin-right: auto; }
 .timeline { list-style: none; margin: 0; padding: 0; }
 .timeline li { display: flex; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
 .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--primary); margin-top: 7px; flex-shrink: 0; }
-@media (max-width: 640px) { .perm-grid { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .perm-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

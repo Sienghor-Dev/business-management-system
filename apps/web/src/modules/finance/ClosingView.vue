@@ -146,8 +146,14 @@ const hasWarnings = computed(() => checklist.data.value?.items.some((i) => i.sta
 <style scoped>
 .mb { margin-bottom: var(--space-4); }
 .narrow { max-width: 240px; margin-bottom: var(--space-4); }
-.obline { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: var(--space-2); margin-bottom: var(--space-2); align-items: center; }
-.obline.inv { grid-template-columns: 2fr 1fr 1fr auto; }
+.obline { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-2); margin-bottom: var(--space-2); align-items: center; }
+.obline.inv { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+.obline > * { min-width: 0; }
+/* Phones: the account (or product) gets its own row; amounts and the remove button share the next. */
+@media (max-width: 640px) {
+  .obline, .obline.inv { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+  .obline > :first-child { grid-column: 1 / -1; }
+}
 .grow { flex: 1; }
 .sticky { position: sticky; top: calc(var(--topbar-h) + 16px); align-self: start; }
 .issues { list-style: none; margin: var(--space-4) 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); }

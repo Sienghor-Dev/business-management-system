@@ -66,9 +66,9 @@ const print = () => window.print();
 .slip__head h1 { font-size: var(--text-lg); }
 .slip__head h2 { font-size: var(--text-xl); }
 .right { text-align: right; }
-.slip__emp { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-4); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }
+.slip__emp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }
 .slip__emp div { display: flex; flex-direction: column; font-size: var(--text-sm); }
-.slip__cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); padding: var(--space-4) 0; }
+.slip__cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); padding: var(--space-4) 0; }
 .slip__cols h3 { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: var(--space-2); }
 .row { display: flex; justify-content: space-between; gap: var(--space-3); padding: 5px 0; border-bottom: 1px dashed var(--border); font-variant-numeric: tabular-nums; }
 .row.total { font-weight: var(--weight-semibold); border-bottom: 1px solid var(--text); }
@@ -77,5 +77,5 @@ const print = () => window.print();
 .slip__foot { margin-top: var(--space-4); font-size: var(--text-xs); color: var(--text-muted); display: flex; flex-direction: column; gap: 4px; }
 .draft { color: var(--danger-text); font-weight: var(--weight-bold); }
 @media print { .slip-page { padding: 0; } .slip { border: 0; padding: 0; max-width: none; } }
-@media (max-width: 640px) { .slip__emp, .slip__cols { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .slip__emp, .slip__cols { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -89,10 +89,10 @@ const chart = computed(() => rows.value.map((r) => ({ label: groupBy.value === '
 .tabs-wrap { padding: var(--space-2) var(--space-4) 0; }
 .range { display: flex; align-items: center; gap: var(--space-2); }
 .range :deep(.ui-control) { height: var(--control-h-sm); }
-.summary { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--border); }
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--border); }
 .summary div { display: flex; flex-direction: column; padding: var(--space-4) var(--space-5); border-right: 1px solid var(--border); }
 .summary div:last-child { border-right: 0; }
 .summary strong { font-size: var(--text-lg); }
 .chart { padding: var(--space-5) var(--space-5) var(--space-3); border-bottom: 1px solid var(--border); }
-@media (max-width: 720px) { .summary { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 720px) { .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

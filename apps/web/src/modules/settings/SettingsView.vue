@@ -219,6 +219,6 @@ const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${
 .color { display: flex; gap: var(--space-2); align-items: center; }
 .color input[type='color'] { width: 44px; height: var(--control-h); padding: 3px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; }
 .preview { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-sunken); border: 1px solid var(--border); }
-.rate-form { display: grid; grid-template-columns: 120px 1fr 180px auto; gap: var(--space-3); align-items: end; }
-@media (max-width: 720px) { .rate-form { grid-template-columns: 1fr; } }
+.rate-form { display: grid; grid-template-columns: 120px minmax(0, 1fr) 180px auto; gap: var(--space-3); align-items: end; }
+@media (max-width: 720px) { .rate-form { grid-template-columns: minmax(0, 1fr); } }
 </style>

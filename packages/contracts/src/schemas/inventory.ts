@@ -16,7 +16,7 @@ export const categorySchema = z.object({
 
 const productBase = z.object({
   name: requiredText(200),
-  sku: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._\-/]+$/, 'Letters, numbers and . _ - / only'),
+  sku: z.string().trim().min(1, 'Required').max(64).regex(/^[A-Za-z0-9._\-/]+$/, 'Letters, numbers and . _ - / only'),
   barcode: optionalText(64),
   description: optionalText(2000),
   categoryId: uuid.optional().nullable(),
