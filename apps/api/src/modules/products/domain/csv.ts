@@ -35,7 +35,7 @@ export function parseCsv(text: string): string[][] {
 
 export { csvCell, toCsv } from '@bms/shared';
 
-export const PRODUCT_CSV_COLUMNS = ['name', 'sku', 'barcode', 'category', 'unit', 'selling_price', 'min_stock', 'track_inventory', 'product_type', 'description'] as const;
+export const PRODUCT_CSV_COLUMNS = ['name', 'sku', 'barcode', 'category', 'unit', 'selling_price', 'min_stock', 'track_inventory', 'product_type', 'description', 'currency'] as const;
 
 export interface ProductCsvRow {
   line: number;
@@ -49,6 +49,8 @@ export interface ProductCsvRow {
   trackInventory: boolean;
   productType: 'stock' | 'service';
   description: string | null;
+  /** Price currency (e.g. USD); empty = the base currency. */
+  currency: string | null;
 }
 
 export interface CsvRowError {
@@ -87,6 +89,8 @@ export function parseProductCsv(text: string): { rows: ProductCsvRow[]; errors: 
     if (!DECIMAL.test(min)) problems.push('min_stock must be a non-negative number');
     if (track && !['yes', 'no', 'true', 'false', '1', '0', 'y', 'n'].includes(track)) problems.push('track_inventory must be yes or no');
     if (!['stock', 'service'].includes(type)) problems.push('product_type must be stock or service');
+    const currency = get('currency').toUpperCase();
+    if (currency && !/^[A-Z]{3}$/.test(currency)) problems.push('currency must be a code such as KHR or USD');
     if (problems.length) {
       errors.push({ line, message: problems.join('; ') });
       return;
@@ -105,6 +109,7 @@ export function parseProductCsv(text: string): { rows: ProductCsvRow[]; errors: 
       trackInventory: type === 'service' ? false : !['no', 'false', '0', 'n'].includes(track),
       productType: type as 'stock' | 'service',
       description: get('description') || null,
+      currency: currency || null,
     });
   });
   return { rows, errors };

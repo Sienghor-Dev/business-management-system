@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { UiSkeleton, formatDateTime, formatMoney, formatQuantity } from '@bms/ui';
-import { mul } from '@bms/shared';
+import { dec, mul } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import type { SaleDetail } from '@/app/types';
@@ -10,6 +10,12 @@ interface Receipt { business: { name: string; legalName: string | null; address:
 const props = defineProps<{ saleId: string; compact?: boolean }>();
 const q = useApiQuery(computed(() => ['sales', 'receipt', props.saleId]), () => api.get<{ data: Receipt }>(`/sales/${props.saleId}/receipt`).then((r) => r.data));
 const r = computed(() => q.data.value);
+/** "1 USD = 4,100 ៛", whichever way round the sale stored the rate. */
+const rateLabel = computed(() => {
+  const s = r.value?.sale;
+  if (!s?.secondRate || !s.secondCurrency) return '';
+  return s.secondCurrency === 'USD' ? `1 USD = ${formatMoney(s.secondRate, s.currency)}` : `1 ${s.currency} = ${formatMoney(dec(1).div(s.secondRate).round(2).toString(), s.secondCurrency)}`;
+});
 const methodLabel: Record<string, string> = { cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', qr: 'KHQR', credit: 'On account', other: 'Other' };
 defineExpose({ loaded: computed(() => !!r.value) });
 </script>
@@ -33,7 +39,7 @@ defineExpose({ loaded: computed(() => !!r.value) });
         <tr v-for="l in r.sale.lines" :key="l.id">
           <td>
             <div>{{ l.productName }}</div>
-            <div class="sub">{{ formatQuantity(l.quantity) }} × {{ formatMoney(l.unitPrice, r.sale.currency) }}<template v-if="Number(l.discountAmount)"> · −{{ formatMoney(l.discountAmount, r.sale.currency) }}</template></div>
+            <div class="sub">{{ formatQuantity(l.quantity) }} × {{ formatMoney(l.unitPrice, r.sale.currency) }}<template v-if="l.priceCurrency && l.originalUnitPrice"> ({{ formatMoney(l.originalUnitPrice, l.priceCurrency) }})</template><template v-if="Number(l.discountAmount)"> · −{{ formatMoney(l.discountAmount, r.sale.currency) }}</template></div>
             <div v-if="l.promotionName" class="sub">{{ l.promotionName }}: −{{ formatMoney(l.promotionDiscount, r.sale.currency) }}</div>
           </td>
           <td class="amt">{{ formatMoney(l.lineTotal, r.sale.currency) }}</td>
@@ -45,8 +51,10 @@ defineExpose({ loaded: computed(() => !!r.value) });
       <div v-if="Number(r.sale.discountTotal)"><dt>Discount</dt><dd>−{{ formatMoney(r.sale.discountTotal, r.sale.currency) }}</dd></div>
       <div v-if="Number(r.sale.taxTotal)"><dt>VAT {{ r.sale.pricesIncludeTax ? '(included)' : '' }}</dt><dd>{{ formatMoney(r.sale.taxTotal, r.sale.currency) }}</dd></div>
       <div class="total"><dt>Total</dt><dd>{{ formatMoney(r.sale.total, r.sale.currency) }}</dd></div>
+      <div v-if="r.sale.totalInSecond && r.sale.secondCurrency" class="alt"><dt>Total in {{ r.sale.secondCurrency }}<span class="rate">{{ rateLabel }}</span></dt><dd>{{ formatMoney(r.sale.totalInSecond, r.sale.secondCurrency) }}</dd></div>
       <div v-for="p in r.sale.payments" :key="p.id"><dt>{{ methodLabel[p.method] ?? p.method }}<template v-if="p.currency !== r.sale.currency"> ({{ formatMoney(p.amount, p.currency) }})</template></dt><dd>{{ formatMoney(p.currency === r.sale.currency ? p.amount : mul(p.amount, p.exchangeRate).toFixed(4), r.sale.currency) }}</dd></div>
-      <div v-if="Number(r.sale.changeDue)"><dt>Change</dt><dd>{{ formatMoney(r.sale.changeDue, r.sale.currency) }}</dd></div>
+      <div v-if="r.sale.change?.length"><dt>Change</dt><dd>{{ r.sale.change.map((c) => formatMoney(c.amount, c.currency)).join(' + ') }}</dd></div>
+      <div v-else-if="Number(r.sale.changeDue)"><dt>Change</dt><dd>{{ formatMoney(r.sale.changeDue, r.sale.currency) }}</dd></div>
       <div v-if="Number(r.sale.refundedTotal)"><dt>Refunded</dt><dd>−{{ formatMoney(r.sale.refundedTotal, r.sale.currency) }}</dd></div>
     </dl>
     <footer class="receipt__foot">{{ r.footer }}</footer>
@@ -59,7 +67,7 @@ defineExpose({ loaded: computed(() => !!r.value) });
 .receipt__head { display: flex; flex-direction: column; align-items: center; text-align: center; padding-bottom: var(--space-3); border-bottom: 1px dashed var(--border-strong); }
 .receipt__biz { font-family: var(--font-sans); font-size: 16px; }
 .receipt__note { margin-top: 6px; white-space: pre-line; }
-.receipt__meta { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: var(--space-2) 0; border-bottom: 1px dashed var(--border-strong); }
+.receipt__meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: var(--space-2) 0; border-bottom: 1px dashed var(--border-strong); }
 .receipt__meta span:nth-child(even) { text-align: right; }
 .receipt__void { text-align: center; font-weight: 700; color: var(--danger-text); padding: 6px 0; }
 .receipt__lines { width: 100%; border-collapse: collapse; margin: var(--space-2) 0; }
@@ -70,6 +78,9 @@ defineExpose({ loaded: computed(() => !!r.value) });
 .receipt__sums div { display: flex; justify-content: space-between; }
 .receipt__sums dd { margin: 0; }
 .receipt__sums .total { font-weight: 700; font-size: 15px; padding: 4px 0; }
+.receipt__sums .alt { padding-bottom: 4px; }
+.receipt__sums .alt dt { display: flex; flex-direction: column; }
+.receipt__sums .rate { font-size: 11px; color: var(--text-muted); }
 .receipt__foot { text-align: center; padding-top: var(--space-3); margin-top: var(--space-2); border-top: 1px dashed var(--border-strong); white-space: pre-line; }
 @media print { .receipt { border: 0; max-width: 80mm; color: #000; background: #fff; } }
 </style>

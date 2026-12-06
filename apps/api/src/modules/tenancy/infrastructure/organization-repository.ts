@@ -64,7 +64,7 @@ export class OrganizationRepository extends TenantRepository {
     const n = async (q: Promise<{ value: number }[]>) => (await q)[0]?.value ?? 0;
     const p = tables.products, fs = tables.financeSettings, cu = tables.customers;
     const [products, limits, customers, openingLines, openingStock] = await Promise.all([
-      n(this.db.select({ value: count() }).from(p).where(and(eq(p.organizationId, this.org), sql`(${p.sellingPrice} <> 0 OR coalesce(${p.lastPurchaseCost}, 0) <> 0)`))),
+      n(this.db.select({ value: count() }).from(p).where(and(eq(p.organizationId, this.org), sql`((${p.sellingPrice} <> 0 AND ${p.currency} = (SELECT base_currency FROM organizations WHERE id = ${this.org})) OR coalesce(${p.lastPurchaseCost}, 0) <> 0)`))),
       n(this.db.select({ value: count() }).from(fs).where(and(eq(fs.organizationId, this.org), sql`(${fs.cashVarianceApprovalThreshold} <> 0 OR ${fs.expenseSelfApprovalLimit} <> 0 OR coalesce(${fs.expenseSecondApprovalThreshold}, 0) <> 0)`))),
       n(this.db.select({ value: count() }).from(cu).where(and(eq(cu.organizationId, this.org), sql`coalesce(${cu.creditLimit}, 0) <> 0`))),
       n(this.db.select({ value: count() }).from(tables.openingBalanceLines).where(eq(tables.openingBalanceLines.organizationId, this.org))),
@@ -80,7 +80,9 @@ export class OrganizationRepository extends TenantRepository {
   async rebaseAmounts(from: string, to: string, num: string, den: string, decimals: number) {
     const conv = (col: AnyColumn, places = decimals) => sql`round(${col} * ${num}::numeric / ${den}::numeric, ${places})`;
     const p = tables.products, fs = tables.financeSettings, cu = tables.customers, ol = tables.openingBalanceLines, oi = tables.openingBalanceInventory;
-    await this.db.update(p).set({ sellingPrice: conv(p.sellingPrice), lastPurchaseCost: conv(p.lastPurchaseCost), currency: to }).where(eq(p.organizationId, this.org));
+    // Prices listed in the old base currency are converted; prices deliberately in another currency (B4) keep it.
+    await this.db.update(p).set({ sellingPrice: conv(p.sellingPrice), currency: to }).where(and(eq(p.organizationId, this.org), eq(p.currency, from)));
+    await this.db.update(p).set({ lastPurchaseCost: conv(p.lastPurchaseCost) }).where(eq(p.organizationId, this.org));
     await this.db.update(fs).set({ cashVarianceApprovalThreshold: conv(fs.cashVarianceApprovalThreshold), expenseSelfApprovalLimit: conv(fs.expenseSelfApprovalLimit), expenseSecondApprovalThreshold: conv(fs.expenseSecondApprovalThreshold) }).where(eq(fs.organizationId, this.org));
     await this.db.update(cu).set({ creditLimit: conv(cu.creditLimit) }).where(eq(cu.organizationId, this.org));
     await this.db.update(ol).set({ debit: conv(ol.debit), credit: conv(ol.credit) }).where(eq(ol.organizationId, this.org));

@@ -1,7 +1,59 @@
 # Plan B — Dual-currency operation (USD + KHR)
 
-Status: **proposal for review** (2026-12-06). Nothing here is built yet.
+Status: **B1–B4 built** (2026-12-06); B5–B6 not started. Tax-adviser decisions 1–4 are still open.
 Prerequisite: Plan A (change base currency before trading) — shipped in `b13b38d`.
+
+### What B1–B3 delivered
+
+* **Rates both ways.** One saved rate ("1 USD = 4,100 KHR") answers either direction (1 ÷ rate, 10 decimals);
+  when both directions are saved, the more recent wins. Conversions that need precision use the saved
+  direction (e.g. dollars → riel multiplies by 4,100 rather than dividing by 0.0002439024).
+* **Today's rate at the till.** `GET /exchange-rates/today` returns the pair (dollar first), the rate, its date
+  and whether this user may set it. The POS shows it; when it is not from today it turns amber, and a manager
+  sets it in place. Setting a rate now needs `settings.manage` **or** `sales.discount` (managers).
+* **Rate override (decision 6 → managers only).** A tender at a rate other than the saved one needs
+  `sales.discount`; cashiers cannot choose a rate, and cannot take foreign cash when no rate exists.
+* **Mixed tender and change (decision 5 → riel by default, cashier can switch).** Cash in both currencies on
+  one sale; change in riel, dollars, or whole dollars + riel (`changeIn: 'KHR' | 'USD' | 'split'`). Riel
+  moves in 100 ៛ steps (dong in 1,000 ₫): the change handed back is rounded to the nearest step and the
+  difference (`sales.change_rounding`) is posted to Cash over / short (6900). Change is stored per currency
+  in `sale_change`; the sale keeps the second currency and its rate for the receipt.
+* **Receipts** show the total in both currencies with the rate, each tender in its currency, and the change
+  per currency ("$4 + 1,800 ៛").
+* **A drawer per currency.** `cash_session_currencies` holds float, expected, counted, variance and the
+  closing rate per currency. Opening a register creates the second drawer and, the first time, a
+  "Cash on hand (KHR/USD)" cash account with its own ledger account. Pay-ins/outs name a drawer. Closing
+  needs a count for every drawer that expects cash; each variance is valued at today's rate and posted to
+  that drawer's account against Cash over / short. Session totals are the drawers valued in base currency.
+* **Ledger.** Cash tendered posts gross to the drawer of its currency (foreign amount kept); change leaves
+  the drawer it came from; lines net per drawer. Sales before this release keep their original form, and
+  the migration backfills their change rows and one base-currency drawer per existing session.
+* **Tests.** `apps/api/test/dual-currency.test.ts` (rates, permissions, mixed tender, split change,
+  void, per-currency close and ledger agreement), `sales/domain/change.test.ts`, and the browser test
+  `e2e/dual-currency.spec.ts` (dollar shop: set rate at the till → open with $ and ៛ floats → sell for
+  $10 + 20,500 ៛ → change 8,200 ៛ → count both drawers).
+
+### What B4 delivered
+
+* **Price currency per product.** A product is priced in the base currency or the business's other cash
+  currency (`products.currency`; the product form has a "Price in" choice, CSV import/export a `currency`
+  column). Variants follow their product: switching a product's currency converts the variants' own prices
+  at today's rate, and a variant's currency cannot be changed on its own. An import without the column
+  keeps each existing product's currency.
+* **At the till** each line is converted to the sale currency at the day's rate (saved direction, so $2.50
+  at 4,100 = 10,250 ៛ exactly; 5,000 ៛ in a dollar shop = $1.22) and rounded to the sale currency's minor
+  unit. Selling it without a rate is refused with a clear message. Sale lines keep the original price and
+  currency (`sale_lines.price_currency`, `original_unit_price`) for receipts and audit; a price typed at the
+  till is in the sale currency and is a price change (needs `sales.discount`).
+* **VAT, discounts and promotions** work on the converted base amounts, unchanged.
+* **Changing the base currency** (Plan A) converts only prices in the old base currency; prices deliberately
+  in the other currency keep it.
+* Receipts and the sale page show "2 × 10,250 ៛ ($2.50)"; the POS tile shows "$2.50 ≈ 10,250 ៛"; inventory
+  reports carry the price currency.
+* **Tests:** six B4 cases in `apps/api/test/dual-currency.test.ts`; browser test `e2e/price-currency.spec.ts`.
+
+**Known limits (B1–B3):** cash refunds are paid from the base-currency drawer; the second currency is fixed
+per base (KHR ↔ USD, VND → USD); cash steps are fixed (100 ៛, 1,000 ₫) rather than configurable.
 
 ## Goal
 
@@ -109,9 +161,10 @@ For the **tax adviser** (added to blocker B5's review):
 4. Is **riel rounding** of cash change (to 100៛) acceptable, and how should it be booked?
 
 For **you (product)**:
-5. Default change currency at the POS: always riel, or the cashier's choice?
-6. Should cashiers be allowed to **override** the day's rate at the POS, or only managers?
-7. Which phases first? Recommendation: **B1 → B2 → B3**, then B4.
+5. ~~Default change currency at the POS~~ — **built as: riel by default, the cashier can switch** (dollars, or
+   dollars + riel). Change if you prefer another default.
+6. ~~Who may override the day's rate~~ — **built as: managers only** (anyone with `sales.discount`).
+7. ~~Which phases first~~ — B1 → B4 done; B5 (month-end revaluation) is next, and benefits from the tax adviser's answer on the official rate (decision 2).
 
 ## Out of scope
 

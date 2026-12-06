@@ -201,10 +201,10 @@ export class FinancialReports {
       await this.scope.db.execute(sql`
         SELECT p.sku, p.name, c.name AS category, sum(b.quantity)::text AS quantity,
                CASE WHEN sum(b.quantity) <> 0 THEN (sum(b.total_value) / sum(b.quantity))::numeric(24,4)::text ELSE '0' END AS average_cost,
-               sum(b.total_value)::text AS value, p.selling_price::text AS selling_price
+               sum(b.total_value)::text AS value, p.selling_price::text AS selling_price, p.currency AS price_currency
         FROM inventory_balances b JOIN products p ON p.id = b.product_id LEFT JOIN categories c ON c.id = p.category_id
         WHERE b.organization_id = ${this.orgId} ${locationId ? sql`AND b.location_id = ${locationId}` : sql``}
-        GROUP BY p.id, c.name HAVING sum(b.quantity) <> 0 OR sum(b.total_value) <> 0 ORDER BY p.name`),
+        GROUP BY p.id, c.name, p.currency HAVING sum(b.quantity) <> 0 OR sum(b.total_value) <> 0 ORDER BY p.name`),
     );
   }
 

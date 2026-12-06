@@ -76,7 +76,7 @@ export const closingRoutes = new Hono<AppEnv>()
     const q = c.req.valid('query');
     return table(c, 'inventory-valuation', q.format, await reports(c).inventoryValuation(q.locationId), {
       title: 'Inventory Valuation', subtitle: `As of ${fmtDate(today(c))} · moving weighted average`, landscape: true, totals: ['value'],
-      columns: [{ key: 'sku', label: 'SKU', width: 1.4 }, { key: 'name', label: 'Product', width: 3.2 }, { key: 'category', label: 'Category', width: 1.8 }, { key: 'quantity', label: 'Quantity', kind: 'qty' }, { key: 'average_cost', label: 'Average cost', kind: 'money' }, { key: 'value', label: 'Value', kind: 'money' }, { key: 'selling_price', label: 'Selling price', kind: 'money' }],
+      columns: [{ key: 'sku', label: 'SKU', width: 1.4 }, { key: 'name', label: 'Product', width: 3.2 }, { key: 'category', label: 'Category', width: 1.8 }, { key: 'quantity', label: 'Quantity', kind: 'qty' }, { key: 'average_cost', label: 'Average cost', kind: 'money' }, { key: 'value', label: 'Value', kind: 'money' }, { key: 'selling_price', label: 'Selling price', kind: 'money' }, { key: 'price_currency', label: 'Price in', width: 0.8 }],
     });
   })
   .get('/finance/reports/expenses', requires('finance_reports.view'), validate('query', periodRangeQuery), async (c) => {

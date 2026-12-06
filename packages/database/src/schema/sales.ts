@@ -26,6 +26,11 @@ export const sales = pgTable(
     total: money().notNull(),
     amountPaid: money().notNull(),
     changeDue: money().notNull().default('0'),
+    /** The other cash currency and its rate at the time of sale (units of sale currency per 1 unit), for receipts. */
+    secondCurrency: text(),
+    secondRate: fxRate(),
+    /** Change due less the cash actually handed back (cash rounding, e.g. to 100 ៛); positive = kept by the business. */
+    changeRounding: money().notNull().default('0'),
     /** Unpaid amount on credit sales (Finance: receivables). */
     balanceDue: money().notNull().default('0'),
     refundedTotal: money().notNull().default('0'),
@@ -88,6 +93,9 @@ export const saleLines = pgTable(
     promotionDiscount: money().notNull().default('0'),
     /** Units sold at the promotion price — counted against its limits, returned on void. */
     promotionQuantity: quantity().notNull().default('0'),
+    /** Price as listed on the product when it is in another currency (e.g. $2.50); unitPrice is that converted to the sale currency. */
+    priceCurrency: text(),
+    originalUnitPrice: money(),
   },
   (t) => [index().on(t.saleId), index().on(t.organizationId, t.productId), index().on(t.promotionId)],
 );
@@ -159,6 +167,29 @@ export const salePayments = pgTable(
     /** Amount applied to the sale, in sale currency (after change). */
     amountApplied: money().notNull(),
     reference: text(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.saleId)],
+);
+
+/** Change handed back at the till, per currency (e.g. $7 + 1,300 ៛). */
+export const saleChange = pgTable(
+  'sale_change',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
+    currency: text().notNull(),
+    /** Amount handed back in `currency`. */
+    amount: money().notNull(),
+    /** Units of sale currency per 1 unit of `currency`. */
+    exchangeRate: fxRate().notNull().default('1'),
+    /** The same amount in sale currency. */
+    amountBase: money().notNull(),
     createdAt: createdAt(),
   },
   (t) => [index().on(t.saleId)],

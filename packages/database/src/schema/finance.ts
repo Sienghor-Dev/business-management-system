@@ -337,6 +337,34 @@ export const cashSessions = pgTable(
   ],
 );
 
+/** One drawer per currency in a register session: float, expected, counted and variance in that currency. */
+export const cashSessionCurrencies = pgTable(
+  'cash_session_currencies',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: uuid()
+      .notNull()
+      .references(() => cashSessions.id, { onDelete: 'cascade' }),
+    currency: text().notNull(),
+    /** Cash account (and so ledger account) holding this currency's cash. */
+    cashAccountId: uuid()
+      .notNull()
+      .references(() => cashAccounts.id),
+    openingFloat: money().notNull().default('0'),
+    expectedCash: money(),
+    countedCash: money(),
+    variance: money(),
+    /** Rate used to value the variance at closing (units of base per 1 unit); 1 for the base currency. */
+    closingRate: fxRate(),
+    varianceBase: money(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex().on(t.sessionId, t.currency), index().on(t.organizationId)],
+);
+
 export const cashSessionMovements = pgTable(
   'cash_session_movements',
   {
@@ -349,6 +377,8 @@ export const cashSessionMovements = pgTable(
       .references(() => organizations.id, { onDelete: 'cascade' }),
     movementType: text().$type<'pay_in' | 'pay_out'>().notNull(),
     amount: money().notNull(),
+    /** Drawer currency; NULL = the base currency (movements before dual-currency drawers). */
+    currency: text(),
     counterAccountId: uuid()
       .notNull()
       .references(() => accounts.id),

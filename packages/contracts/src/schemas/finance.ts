@@ -172,9 +172,13 @@ export const reconciliationSchema = z.object({ cashAccountId: uuid, statementDat
 export const reconcileLinesSchema = z.object({ journalLineIds: z.array(uuid).max(2000), cleared: z.boolean() });
 
 // Cash register
-export const openSessionSchema = z.object({ cashAccountId: uuid.optional(), locationId: uuid.optional(), openingFloat: nonNegativeMoney });
-export const sessionMovementSchema = z.object({ movementType: z.enum(['pay_in', 'pay_out']), amount: positiveMoney, counterAccountId: uuid.optional(), reason: requiredText(300) });
-export const closeSessionSchema = z.object({ countedCash: nonNegativeMoney, denominations: z.record(z.string(), z.number().int().min(0)).optional(), note: optionalText(500) });
+/** Cash per currency in a drawer, e.g. [{ currency: 'USD', amount: '50' }]. */
+const drawerAmounts = z.array(z.object({ currency: currencyCode, amount: nonNegativeMoney })).max(5);
+/** `openingFloat` is the base-currency float; `floats` adds the float in other currencies (e.g. US dollars). */
+export const openSessionSchema = z.object({ cashAccountId: uuid.optional(), locationId: uuid.optional(), openingFloat: nonNegativeMoney, floats: drawerAmounts.optional() });
+export const sessionMovementSchema = z.object({ movementType: z.enum(['pay_in', 'pay_out']), amount: positiveMoney, currency: currencyCode.optional(), counterAccountId: uuid.optional(), reason: requiredText(300) });
+/** `countedCash` is the base-currency count; `counts` gives the count of each other currency in the drawer. */
+export const closeSessionSchema = z.object({ countedCash: nonNegativeMoney, counts: drawerAmounts.optional(), denominations: z.record(z.string(), z.number().int().min(0)).optional(), note: optionalText(500) });
 export const approveSessionSchema = z.object({ note: optionalText(500) });
 
 // Customers & receivables

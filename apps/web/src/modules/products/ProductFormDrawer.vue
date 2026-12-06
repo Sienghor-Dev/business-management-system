@@ -2,7 +2,8 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { UiButton, UiCurrencyInput, UiDrawer, UiFormField, UiNumberInput, UiSelect, UiSwitch, UiTextInput, UiTextarea } from '@bms/ui';
 import { createProductSchema } from '@bms/contracts';
-import { api } from '@/app/api';
+import { CURRENCIES, secondCurrencyFor } from '@bms/shared';
+import { api, firstPerField } from '@/app/api';
 import { fieldErrors, useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { Category, Product, Unit } from '@/app/types';
@@ -13,7 +14,7 @@ const emit = defineEmits<{ saved: [Product] }>();
 const session = useSession();
 const editing = computed(() => !!props.product);
 
-const blank = () => ({ name: '', sku: '', barcode: '', description: '', categoryId: null as string | null, unitId: null as string | null, productType: 'stock' as 'stock' | 'service', sellingPrice: '', trackInventory: true, minStock: '0', initialStock: '' });
+const blank = () => ({ name: '', sku: '', barcode: '', description: '', categoryId: null as string | null, unitId: null as string | null, productType: 'stock' as 'stock' | 'service', sellingPrice: '', currency: '', trackInventory: true, minStock: '0', initialStock: '' });
 const form = reactive(blank());
 const errors = ref<Record<string, string>>({});
 watch(open, (v) => {
@@ -21,6 +22,11 @@ watch(open, (v) => {
   errors.value = {};
   Object.assign(form, blank(), props.product ? { ...props.product, barcode: props.product.barcode ?? '', description: props.product.description ?? '', sellingPrice: String(Number(props.product.sellingPrice)), minStock: String(Number(props.product.minStock)), initialStock: '' } : {});
 });
+
+/** B4: a price can be in the base currency or the business's other cash currency (e.g. dollars in a riel shop). */
+const second = computed(() => secondCurrencyFor(session.currency));
+const priceCurrency = computed(() => form.currency || session.currency);
+const currencyOptions = computed(() => [session.currency, second.value].filter((c): c is string => !!c).map((c) => ({ value: c, label: `${c} — ${CURRENCIES[c]?.name ?? c}` })));
 
 const categories = useApiQuery(['categories'], () => api.get<{ data: Category[] }>('/categories').then((r) => r.data));
 const units = useApiQuery(['units'], () => api.get<{ data: Unit[] }>('/units').then((r) => r.data));
@@ -38,12 +44,13 @@ const save = useApiMutation(
       barcode: form.barcode || null,
       description: form.description || null,
       sellingPrice: form.sellingPrice || '0',
+      currency: priceCurrency.value,
       minStock: form.minStock || '0',
       initialStock: !editing.value && form.initialStock ? form.initialStock : undefined,
     };
     const parsed = createProductSchema.safeParse(body);
     if (!parsed.success) {
-      errors.value = Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0]), i.message]));
+      errors.value = firstPerField(parsed.error.issues.map((i) => [String(i.path[0]), i.message]));
       throw new Error('Please fix the highlighted fields');
     }
     errors.value = {};
@@ -74,10 +81,15 @@ watch(save.error, (e) => {
         <UiFormField label="Barcode" :error="errors.barcode"><template #default="{ id, invalid }"><UiTextInput :id="id" v-model="form.barcode" :invalid="invalid" inputmode="numeric" /></template></UiFormField>
       </div>
       <div class="form-grid">
-        <UiFormField label="Selling price" :error="errors.sellingPrice" required><template #default="{ id, invalid }"><UiCurrencyInput :id="id" v-model="form.sellingPrice" :currency="session.currency" :invalid="invalid" /></template></UiFormField>
-        <UiFormField label="Type"><template #default="{ id }"><UiSelect :id="id" v-model="form.productType" :options="[{ value: 'stock', label: 'Stock item' }, { value: 'service', label: 'Service (no stock)' }]" /></template></UiFormField>
+        <UiFormField label="Selling price" :error="errors.sellingPrice" required><template #default="{ id, invalid }"><UiCurrencyInput :id="id" v-model="form.sellingPrice" :currency="priceCurrency" :invalid="invalid" /></template></UiFormField>
+        <UiFormField v-if="second" label="Price in" :error="errors.currency" :hint="product?.parentId ? 'Set on the main product' : priceCurrency !== session.currency ? 'Converted at the day\'s rate at the till' : undefined">
+          <template #default="{ id }"><UiSelect :id="id" :model-value="priceCurrency" :options="currencyOptions" :disabled="!!product?.parentId" @update:model-value="(v) => (form.currency = String(v))" /></template>
+        </UiFormField>
+        <UiFormField v-else label="Type"><template #default="{ id }"><UiSelect :id="id" v-model="form.productType" :options="[{ value: 'stock', label: 'Stock item' }, { value: 'service', label: 'Service (no stock)' }]" /></template></UiFormField>
       </div>
+      <p v-if="product?.hasVariants && product.currency !== priceCurrency" class="muted">Variant prices are converted to {{ priceCurrency }} at today's rate when you save.</p>
       <div class="form-grid">
+        <UiFormField v-if="second" label="Type"><template #default="{ id }"><UiSelect :id="id" v-model="form.productType" :options="[{ value: 'stock', label: 'Stock item' }, { value: 'service', label: 'Service (no stock)' }]" /></template></UiFormField>
         <UiFormField label="Category"><template #default="{ id }"><UiSelect :id="id" v-model="form.categoryId" :options="categoryOptions" placeholder="No category" /></template></UiFormField>
         <UiFormField label="Unit"><template #default="{ id }"><UiSelect :id="id" v-model="form.unitId" :options="(units.data.value ?? []).map((u) => ({ value: u.id, label: `${u.name} (${u.code})` }))" placeholder="None" /></template></UiFormField>
       </div>

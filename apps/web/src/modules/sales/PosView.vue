@@ -2,9 +2,9 @@
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { BadgePercent, Banknote, Clock, CreditCard, Landmark, Minus, PackageSearch, Plus, QrCode, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
+import { ArrowLeftRight, BadgePercent, Banknote, Clock, CreditCard, Landmark, Minus, PackageSearch, Plus, QrCode, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
 import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSelect, UiSkeleton, UiTextInput, formatMoney, formatQuantity, useToast } from '@bms/ui';
-import { CURRENCIES, add, gt, mul, sub, toMoney, dec } from '@bms/shared';
+import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
 import { api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
@@ -16,7 +16,8 @@ import ReceiptPanel from './ReceiptPanel.vue';
 type DiscountMode = 'amount' | 'percent';
 interface CartLine { product: Product; quantity: string; discountAmount: string; discountMode: DiscountMode }
 interface QuoteLine { productId: string; gross: string; taxAmount: string; lineTotal: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; manualDiscount?: string }
-interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[] }
+interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[]; secondCurrency?: string | null; secondRate?: string | null; totalInSecond?: string | null }
+interface TodayRate { base: string; second: string | null; from: string | null; to: string | null; rate: string | null; rateDate: string | null; isToday: boolean; today: string; canSet: boolean }
 
 const session = useSession();
 const router = useRouter();
@@ -64,6 +65,10 @@ function addProduct(p: Product) {
   if (line) line.quantity = String(nextQty);
   else cart.value.push({ product: p, quantity: '1', discountAmount: '', discountMode: 'amount' });
 }
+/** Take the whole product out of the cart (customer changed their mind), whatever the quantity. */
+function removeLine(line: CartLine) {
+  cart.value = cart.value.filter((l) => l !== line);
+}
 function setQty(line: CartLine, qty: number) {
   if (qty <= 0) return void (cart.value = cart.value.filter((l) => l !== line));
   if (qty > available(line.product) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${formatQuantity(line.product.onHand)} available`);
@@ -81,10 +86,23 @@ async function onScan() {
   }
 }
 
+/**
+ * Unit price in the sale currency (B4: a $2.50 item in a riel shop costs 10,250 ៛ at 4,100), converted with
+ * the saved rate in its own direction like the server. Null while no rate is known.
+ */
+function unitOf(p: Product): string | null {
+  if (p.currency === currency.value) return p.sellingPrice;
+  const f = fx.value;
+  if (!f?.rate || !f.from) return null;
+  const v = f.from === p.currency ? mul(p.sellingPrice, f.rate) : dec(p.sellingPrice).div(f.rate);
+  return toMoney(round(v, currencyDecimals(currency.value)));
+}
+const unitOrList = (p: Product) => unitOf(p) ?? p.sellingPrice;
+
 /** Local estimate while the server quote (the source of truth, incl. promotions and tax) is on its way. */
-const manualOf = (l: CartLine) => (l.discountMode === 'percent' ? mul(mul(l.quantity, l.product.sellingPrice), dec(l.discountAmount || 0).div(100)) : dec(l.discountAmount || 0));
+const manualOf = (l: CartLine) => (l.discountMode === 'percent' ? mul(mul(l.quantity, unitOrList(l.product)), dec(l.discountAmount || 0).div(100)) : dec(l.discountAmount || 0));
 const estimate = computed(() => {
-  const gross = cart.value.reduce((s, l) => add(s, mul(l.quantity, l.product.sellingPrice)), dec(0));
+  const gross = cart.value.reduce((s, l) => add(s, mul(l.quantity, unitOrList(l.product))), dec(0));
   const afterLines = cart.value.reduce((s, l) => s.minus(manualOf(l)), gross);
   const order = orderDiscountMode.value === 'percent' ? afterLines.times(dec(orderDiscount.value || 0).div(100)) : dec(orderDiscount.value || 0);
   const disc = gross.minus(afterLines).plus(order);
@@ -108,7 +126,7 @@ const totals = computed<Quote>(() => (quoteFresh.value ? quote.data.value! : est
 function lineAmount(l: CartLine, i: number) {
   const q = quoteFresh.value ? totals.value.lines[i] : undefined;
   if (q) return sub(q.gross, add(q.promotionDiscount ?? 0, q.manualDiscount ?? 0)).toString();
-  return sub(mul(l.quantity, l.product.sellingPrice), manualOf(l)).toString();
+  return sub(mul(l.quantity, unitOrList(l.product)), manualOf(l)).toString();
 }
 const promoOf = (i: number) => (quoteFresh.value ? totals.value.lines[i] : undefined);
 const itemCount = computed(() => cart.value.reduce((s, l) => s + Number(l.quantity), 0));
@@ -123,16 +141,87 @@ const reference = ref('');
 const idempotencyKey = ref('');
 const submitting = ref(false);
 const completed = ref<SaleDetail | null>(null);
-const usdRate = useApiQuery(['exchange-rates', 'USD'], () => api.get<{ data: { rate: string | null } }>('/exchange-rates/current', { from: 'USD' }).then((r) => r.data.rate), { enabled: () => currency.value !== 'USD' });
-const rate = computed(() => usdRate.data.value ?? null);
-const tendered = computed(() => (method.value === 'cash' ? add(cashBase.value || 0, rate.value ? mul(cashUsd.value || 0, rate.value) : 0) : dec(totals.value.total)));
+
+// Two cash currencies (Plan B): the day's rate, quoted dollar first ("1 USD = 4,100 ៛").
+const todayRate = useApiQuery(['exchange-rates', 'today'], () => api.get<{ data: TodayRate }>('/exchange-rates/today').then((r) => r.data));
+const fx = computed(() => todayRate.data.value);
+const second = computed(() => (fx.value?.rate ? fx.value.second : null));
+/** Units of the other currency per 1 base unit, and the reverse, from the saved rate. */
+const perBase = computed(() => (fx.value?.rate ? (fx.value.from === currency.value ? dec(fx.value.rate) : dec(1).div(fx.value.rate)) : null));
+const toBaseRate = computed(() => (fx.value?.rate ? (fx.value.from === currency.value ? dec(1).div(fx.value.rate) : dec(fx.value.rate)) : null));
+const rateLabel = computed(() => (fx.value?.rate && fx.value.from && fx.value.to ? `1 ${fx.value.from} = ${formatMoney(fx.value.rate, fx.value.to)}` : ''));
+const totalInSecond = computed(() => {
+  if (quoteFresh.value && totals.value.totalInSecond) return totals.value.totalInSecond;
+  return second.value && perBase.value ? roundCashUp(round(mul(totals.value.total, perBase.value), currencyDecimals(second.value)), second.value) : null;
+});
+const rateOpen = ref(false);
+const rateInput = ref('');
+const savingRate = ref(false);
+function openRate() {
+  rateInput.value = fx.value?.rate ? String(Number(fx.value.rate)) : '';
+  rateOpen.value = true;
+}
+async function saveRate() {
+  if (!fx.value?.from || !fx.value.to) return;
+  savingRate.value = true;
+  try {
+    await api.post('/exchange-rates', { fromCurrency: fx.value.from, toCurrency: fx.value.to, rate: rateInput.value, rateDate: fx.value.today });
+    await qc.invalidateQueries({ queryKey: [session.organizationId, 'exchange-rates'] });
+    qc.invalidateQueries({ queryKey: [session.organizationId, 'sales', 'quote'] });
+    rateOpen.value = false;
+    toast.success("Today's rate saved", `1 ${fx.value.from} = ${formatMoney(rateInput.value, fx.value.to)}`);
+  } catch (e) {
+    toast.error('Rate not saved', errorMessage(e));
+  } finally {
+    savingRate.value = false;
+  }
+}
+
+const cashSecond = computed({ get: () => cashUsd.value, set: (v: string) => (cashUsd.value = v) });
+const baseDecimals = computed(() => currencyDecimals(currency.value));
+const tendered = computed(() =>
+  method.value === 'cash' ? add(cashBase.value || 0, toBaseRate.value && second.value ? round(mul(cashSecond.value || 0, toBaseRate.value), baseDecimals.value) : 0) : dec(totals.value.total),
+);
 const change = computed(() => (gt(tendered.value, totals.value.total) ? sub(tendered.value, totals.value.total) : dec(0)));
 const short = computed(() => sub(totals.value.total, tendered.value).gt(0));
-const quickCash = computed(() => {
-  const t = Number(totals.value.total);
-  const notes = currency.value === 'KHR' ? [1000, 5000, 10000, 20000, 50000, 100000] : [1, 5, 10, 20, 50, 100];
-  const rounded = notes.map((n) => Math.ceil(t / n) * n).filter((v, i, a) => v >= t && a.indexOf(v) === i);
+const notesOf = (c: string) => (c === 'KHR' ? [1000, 5000, 10000, 20000, 50000, 100000] : c === 'VND' ? [10000, 50000, 100000, 200000, 500000] : [1, 5, 10, 20, 50, 100]);
+function quickFor(total: string, c: string) {
+  const t = Number(total);
+  const rounded = notesOf(c).map((n) => Math.ceil(t / n) * n).filter((v, i, a) => v >= t && a.indexOf(v) === i);
   return [t, ...rounded.filter((v) => v !== t)].slice(0, 4);
+}
+const quickCash = computed(() => quickFor(totals.value.total, currency.value));
+const quickSecond = computed(() => (second.value && totalInSecond.value ? quickFor(totalInSecond.value, second.value).slice(0, 3) : []));
+
+/** How change is handed back: riel by default where riel is used; the cashier can switch. */
+type ChangeIn = string;
+const changeIn = ref<ChangeIn>('');
+const nameOf: Record<string, string> = { KHR: 'Riel', USD: 'Dollars', VND: 'Dong' };
+const changeOptions = computed(() => {
+  if (!second.value) return [];
+  const pair = [currency.value, second.value];
+  const major = pair.find((c) => currencyDecimals(c) > 0);
+  const minor = pair.find((c) => c !== major);
+  const opts = [minor, major].filter((c): c is string => !!c).map((c) => ({ value: c, label: `${CURRENCIES[c]?.symbol ?? c} ${nameOf[c] ?? c}` }));
+  if (major && minor) opts.splice(1, 0, { value: 'split', label: `${CURRENCIES[major]?.symbol} + ${CURRENCIES[minor]?.symbol}` });
+  return opts;
+});
+const defaultChangeIn = computed(() => (currency.value === 'KHR' || second.value === 'KHR' ? 'KHR' : currency.value));
+/** Preview of the change to hand back (the server decides; this mirrors its rule). */
+const changePreview = computed(() => {
+  const due = change.value;
+  if (!due.gt(0)) return [] as { currency: string; amount: string }[];
+  const target = changeIn.value || defaultChangeIn.value;
+  const conv = (amountBase: ReturnType<typeof dec>, c: string) => (c === currency.value ? amountBase : perBase.value ? amountBase.times(perBase.value) : amountBase);
+  const back = (amount: ReturnType<typeof dec>, c: string) => (c === currency.value ? amount : toBaseRate.value ? round(amount.times(toBaseRate.value), baseDecimals.value) : amount);
+  if (target === 'split' && second.value) {
+    const major = [currency.value, second.value].find((c) => currencyDecimals(c) > 0)!;
+    const minor = major === currency.value ? second.value : currency.value;
+    const whole = round(conv(due, major), currencyDecimals(major) + 2).round(0, 0);
+    const rest = due.minus(back(whole, major));
+    return [{ currency: major, amount: whole.toString() }, { currency: minor, amount: roundCash(conv(rest.lt(0) ? dec(0) : rest, minor), minor) }].filter((x) => gt(x.amount, 0));
+  }
+  return [{ currency: target, amount: roundCash(round(conv(due, target), currencyDecimals(target) + 2), target) }].filter((x) => gt(x.amount, 0));
 });
 const methods = computed<{ key: Method; label: string; icon: typeof Banknote }[]>(() => [
   { key: 'cash', label: 'Cash', icon: Banknote },
@@ -146,6 +235,7 @@ function openCheckout() {
   method.value = 'cash';
   cashBase.value = '';
   cashUsd.value = '';
+  changeIn.value = '';
   reference.value = '';
   idempotencyKey.value = crypto.randomUUID();
   checkoutOpen.value = true;
@@ -159,13 +249,13 @@ async function complete() {
     const payments =
       method.value === 'cash'
         ? [
-            ...(Number(cashBase.value) > 0 || !Number(cashUsd.value) ? [{ method: 'cash', amount: cashBase.value || totals.value.total, currency: currency.value }] : []),
-            ...(Number(cashUsd.value) > 0 && rate.value ? [{ method: 'cash', amount: cashUsd.value, currency: 'USD', exchangeRate: rate.value }] : []),
+            ...(Number(cashBase.value) > 0 || !Number(cashSecond.value) ? [{ method: 'cash', amount: cashBase.value || totals.value.total, currency: currency.value }] : []),
+            ...(Number(cashSecond.value) > 0 && second.value ? [{ method: 'cash', amount: cashSecond.value, currency: second.value }] : []),
           ]
         : method.value === 'credit'
           ? [{ method: 'credit', amount: totals.value.total, currency: currency.value }]
           : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
-    const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, note: note.value || null, payments }, { 'Idempotency-Key': idempotencyKey.value });
+    const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, note: note.value || null, payments, ...(method.value === 'cash' && second.value ? { changeIn: changeIn.value || defaultChangeIn.value } : {}) }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
     checkoutOpen.value = false;
     cart.value = [];
@@ -214,6 +304,7 @@ async function complete() {
         >
           <span class="tile__name">{{ p.name }}</span>
           <span class="tile__sku mono">{{ p.sku }}</span>
+          <span v-if="p.currency !== currency && unitOf(p)" class="tile__alt tabular">≈ {{ formatMoney(unitOf(p)!, currency) }}</span>
           <span class="tile__foot">
             <strong class="tabular">{{ formatMoney(p.sellingPrice, p.currency) }}</strong>
             <span v-if="p.trackInventory && p.productType === 'stock'" class="tile__stock" :class="{ low: Number(p.minStock) > 0 && Number(p.onHand) <= Number(p.minStock), none: Number(p.onHand) <= 0 }">{{ formatQuantity(p.onHand) }}</span>
@@ -228,12 +319,18 @@ async function complete() {
         <h2><ShoppingCart /> Current sale</h2>
         <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''; orderDiscountMode = 'amount'">Clear</UiButton>
       </header>
+      <div v-if="fx?.second" class="fx" :class="{ stale: !fx.isToday }">
+        <ArrowLeftRight />
+        <span v-if="fx.rate" class="tabular">{{ rateLabel }}<template v-if="!fx.isToday"> · from {{ fx.rateDate }}</template></span>
+        <span v-else>No {{ fx.from }} rate yet{{ fx.canSet ? '' : ' — ask a manager' }}</span>
+        <button v-if="fx.canSet" type="button" class="fx__set" @click="openRate">{{ fx.isToday ? 'Change' : "Set today's rate" }}</button>
+      </div>
       <div class="cart__lines">
         <AnimatePresence>
           <motion.div v-for="(l, i) in cart" :key="l.product.id" layout class="line" :initial="{ opacity: 0, x: 12 }" :animate="{ opacity: 1, x: 0 }" :exit="{ opacity: 0, x: -12, transition: { duration: 0.12 } }" :transition="{ duration: 0.18 }">
             <div class="line__info">
               <span class="cell-title">{{ l.product.name }}</span>
-              <span class="cell-sub tabular">{{ formatMoney(l.product.sellingPrice, currency) }} each</span>
+              <span class="cell-sub tabular">{{ formatMoney(unitOrList(l.product), currency) }} each<template v-if="l.product.currency !== currency"> · {{ formatMoney(l.product.sellingPrice, l.product.currency) }}</template></span>
               <span v-if="promoOf(i)?.promotionId" class="promo"><BadgePercent /> {{ promoOf(i)!.promotionName }} <span class="tabular">−{{ formatMoney(promoOf(i)!.promotionDiscount!, currency) }}</span></span>
               <div v-if="canDiscount" class="line__disc">
                 <button type="button" class="unit" :aria-label="`Discount in ${l.discountMode === 'percent' ? 'percent' : currency}; switch`" @click="toggleMode(l)">{{ l.discountMode === 'percent' ? '%' : symbol }}</button>
@@ -246,7 +343,10 @@ async function complete() {
               <input class="qty-input tabular" :value="formatQuantity(l.quantity)" inputmode="decimal" :aria-label="`Quantity of ${l.product.name}`" @change="setQty(l, Number(($event.target as HTMLInputElement).value) || 0)" />
               <button type="button" class="qty-btn" :aria-label="`Increase ${l.product.name}`" @click="setQty(l, Number(l.quantity) + 1)"><Plus /></button>
             </div>
-            <strong class="line__total tabular">{{ formatMoney(lineAmount(l, i), currency) }}</strong>
+            <div class="line__end">
+              <strong class="line__total tabular">{{ formatMoney(lineAmount(l, i), currency) }}</strong>
+              <button type="button" class="line__remove" :aria-label="`Remove ${l.product.name}`" @click="removeLine(l)"><Trash2 /></button>
+            </div>
           </motion.div>
         </AnimatePresence>
         <UiEmptyState v-if="!cart.length" :icon="ShoppingCart" title="Cart is empty" description="Tap a product or scan a barcode to add it." compact />
@@ -265,7 +365,7 @@ async function complete() {
           <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd class="tabular num-neg">−{{ formatMoney(totals.discountTotal, currency) }}</dd></div>
           <div v-if="Number(totals.taxTotal)"><dt>VAT</dt><dd class="tabular">{{ formatMoney(totals.taxTotal, currency) }}</dd></div>
           <div class="sums__total"><dt>Total</dt><dd class="tabular">{{ formatMoney(totals.total, currency) }}</dd></div>
-          <div v-if="rate && currency === 'KHR' && cart.length" class="sums__alt"><dt>In USD @ {{ formatQuantity(rate) }}</dt><dd class="tabular">{{ formatMoney((Number(totals.total) / Number(rate)).toFixed(2), 'USD') }}</dd></div>
+          <div v-if="totalInSecond && second && cart.length" class="sums__alt"><dt>In {{ nameOf[second]?.toLowerCase() ?? second }}</dt><dd class="tabular">{{ formatMoney(totalInSecond, second) }}</dd></div>
         </dl>
         <UiButton variant="primary" size="lg" block :disabled="!cart.length || quote.isError.value" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
         <p v-if="quote.isError.value" class="err">{{ errorMessage(quote.error.value) }}</p>
@@ -278,7 +378,7 @@ async function complete() {
       <UiButton variant="primary" :disabled="quote.isError.value" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
     </div>
 
-    <UiModal v-model:open="checkoutOpen" title="Take payment" :description="`Amount due ${formatMoney(totals.total, currency)}`" size="md">
+    <UiModal v-model:open="checkoutOpen" title="Take payment" :description="`Amount due ${formatMoney(totals.total, currency)}${totalInSecond && second ? ` · ${formatMoney(totalInSecond, second)}` : ''}`" size="md">
       <div class="ui-stack">
         <div class="methods" role="radiogroup" aria-label="Payment method">
           <button v-for="m in methods" :key="m.key" type="button" role="radio" :aria-checked="method === m.key" class="method" :class="{ active: method === m.key }" @click="method = m.key"><component :is="m.icon" />{{ m.label }}</button>
@@ -286,14 +386,25 @@ async function complete() {
         <template v-if="method === 'cash'">
           <div class="form-grid">
             <UiFormField :label="`Cash received (${currency})`"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="cashBase" :currency="currency" autofocus /></template></UiFormField>
-            <UiFormField v-if="rate && currency !== 'USD'" :label="`Cash received (USD @ ${formatQuantity(rate)})`"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="cashUsd" currency="USD" /></template></UiFormField>
+            <UiFormField v-if="second" :label="`Cash received (${second})`" :hint="rateLabel"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="cashSecond" :currency="second" /></template></UiFormField>
           </div>
           <div class="quick">
-            <button v-for="v in quickCash" :key="v" type="button" class="ui-btn ui-btn--sm" @click="cashBase = String(v); cashUsd = ''">{{ formatMoney(v, currency) }}</button>
+            <button v-for="v in quickCash" :key="v" type="button" class="ui-btn ui-btn--sm" @click="cashBase = String(v); cashSecond = ''">{{ formatMoney(v, currency) }}</button>
+            <button v-for="v in quickSecond" :key="`s${v}`" type="button" class="ui-btn ui-btn--sm" @click="cashSecond = String(v); cashBase = ''">{{ formatMoney(v, second!) }}</button>
+          </div>
+          <div v-if="changeOptions.length && change.gt(0)" class="change-in">
+            <span class="muted">Give change in</span>
+            <div class="seg" role="radiogroup" aria-label="Change currency">
+              <button v-for="o in changeOptions" :key="o.value" type="button" role="radio" :aria-checked="(changeIn || defaultChangeIn) === o.value" :class="{ active: (changeIn || defaultChangeIn) === o.value }" @click="changeIn = o.value">{{ o.label }}</button>
+            </div>
           </div>
           <div class="change" :class="{ short }">
             <span>{{ short ? 'Still due' : 'Change' }}</span>
-            <strong class="tabular">{{ formatMoney(short ? sub(totals.total, tendered).toString() : change.toString(), currency) }}</strong>
+            <strong class="tabular">
+              <template v-if="short">{{ formatMoney(sub(totals.total, tendered).toString(), currency) }}</template>
+              <template v-else-if="changePreview.length">{{ changePreview.map((c) => formatMoney(c.amount, c.currency)).join(' + ') }}</template>
+              <template v-else>{{ formatMoney(0, currency) }}</template>
+            </strong>
           </div>
         </template>
         <p v-else-if="method === 'credit'" class="muted">The full amount is added to {{ customerOptions.find((c) => c.value === customerId)?.label }}'s balance and shows in Customers.</p>
@@ -303,6 +414,14 @@ async function complete() {
       <template #footer>
         <UiButton @click="checkoutOpen = false">Back</UiButton>
         <UiButton variant="primary" :loading="submitting" :disabled="method === 'cash' && short && !!(cashBase || cashUsd)" @click="complete">Complete sale</UiButton>
+      </template>
+    </UiModal>
+
+    <UiModal v-model:open="rateOpen" title="Today's exchange rate" :description="`Used at the till for ${fx?.today ?? 'today'}: cash taken and change given in both currencies.`" size="sm">
+      <UiFormField :label="`1 ${fx?.from ?? ''} =`" :hint="fx?.to ? `${fx.to}` : ''"><template #default="{ id }"><UiDecimalInput :id="id" v-model="rateInput" :suffix="fx?.to ?? ''" autofocus aria-label="Exchange rate" /></template></UiFormField>
+      <template #footer>
+        <UiButton @click="rateOpen = false">Cancel</UiButton>
+        <UiButton variant="primary" :loading="savingRate" :disabled="!Number(rateInput)" @click="saveRate">Save rate</UiButton>
       </template>
     </UiModal>
 
@@ -332,6 +451,7 @@ async function complete() {
 .tile.out { opacity: 0.5; }
 .tile__name { font-weight: var(--weight-semibold); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tile__sku { font-size: 11px; color: var(--text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile__alt { font-size: 11px; color: var(--text-muted); }
 .tile__foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; padding-top: var(--space-2); }
 .tile__stock { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--success-soft); color: var(--success-text); }
 .tile__stock.low { background: var(--warning-soft); color: var(--warning-text); }
@@ -341,7 +461,7 @@ async function complete() {
 .cart__head h2 { font-size: var(--text-md); display: flex; align-items: center; gap: var(--space-2); }
 .cart__head h2 svg { width: 18px; height: 18px; color: var(--primary-text); }
 .cart__lines { flex: 1; overflow-y: auto; padding: var(--space-2) var(--space-3); }
-.line { display: grid; grid-template-columns: 1fr auto auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border); }
+.line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border); }
 .line__info { display: flex; flex-direction: column; min-width: 0; }
 .line__disc { display: flex; align-items: center; gap: 4px; margin-top: 6px; max-width: 180px; }
 /* Amount ↔ percent switch for a manual discount. */
@@ -361,7 +481,11 @@ async function complete() {
 .qty-btn:hover { color: var(--text); background: var(--surface-hover); }
 .qty-btn svg { width: 14px; height: 14px; }
 .qty-input { width: 44px; height: 30px; border: 0; text-align: center; background: var(--surface); outline: none; }
+.line__end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .line__total { min-width: 84px; text-align: right; }
+.line__remove { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-subtle); cursor: pointer; }
+.line__remove:hover, .line__remove:focus-visible { background: var(--danger-soft); color: var(--danger-text); }
+.line__remove svg { width: 16px; height: 16px; }
 .cart__foot { padding: var(--space-4) var(--space-5) var(--space-5); border-top: 1px solid var(--border); background: var(--surface-sunken); display: flex; flex-direction: column; gap: var(--space-3); }
 .order-disc { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .order-disc :deep(.ui-control) { max-width: 160px; height: var(--control-h-sm); }
@@ -373,19 +497,30 @@ async function complete() {
 .sums__total dt { color: var(--text); }
 .sums__alt { font-size: var(--text-sm); }
 .err { color: var(--danger-text); font-size: var(--text-sm); }
-.methods { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-2); }
+.methods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
 .method { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; font-weight: var(--weight-medium); transition: all var(--duration-fast); }
 .method svg { width: 20px; height: 20px; color: var(--text-muted); }
 .method.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-text); box-shadow: 0 0 0 3px var(--focus-ring); }
 .method.active svg { color: var(--primary-text); }
 .quick { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.fx { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-5); border-bottom: 1px solid var(--border); font-size: var(--text-sm); color: var(--text-muted); background: var(--surface-sunken); }
+.fx svg { width: 14px; height: 14px; flex-shrink: 0; }
+.fx.stale { background: var(--warning-soft); color: var(--warning-text); }
+.fx__set { margin-left: auto; border: 0; background: none; padding: 2px 0; color: var(--primary-text); font-weight: var(--weight-medium); cursor: pointer; white-space: nowrap; }
+.fx__set:hover { text-decoration: underline; }
+.change-in { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.seg button { min-height: 36px; padding: 0 var(--space-3); border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; white-space: nowrap; }
+.seg button:first-child { border-left: 0; }
+.seg button.active { background: var(--primary-soft); color: var(--primary-text); }
+.change strong { text-align: right; }
 .change { display: flex; justify-content: space-between; align-items: center; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--success-soft); color: var(--success-text); }
 .change strong { font-size: var(--text-xl); }
 .change.short { background: var(--warning-soft); color: var(--warning-text); }
 @media (max-width: 1100px) { .pos { grid-template-columns: minmax(0, 1fr) 340px; } }
 .mobile-bar { display: none; }
 @media (max-width: 820px) {
-  .pos { grid-template-columns: 1fr; height: auto; padding-bottom: 76px; }
+  .pos { grid-template-columns: minmax(0, 1fr); height: auto; padding-bottom: 76px; }
   .mobile-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-sticky); align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(12px); border-top: 1px solid var(--border); box-shadow: 0 -8px 24px -12px rgb(15 23 42 / 0.2); }
   .mobile-bar__cart { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; }
   .mobile-bar__cart svg { width: 18px; height: 18px; }

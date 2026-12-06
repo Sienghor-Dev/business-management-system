@@ -16,7 +16,9 @@ export const currencyRoutes = new Hono<AppEnv>()
     const q = c.req.valid('query');
     return ok(c, await svc(c).current(q.from, q.to));
   })
-  .post('/exchange-rates', requires('settings.manage'), validate('json', rateInput), async (c) => created(c, await svc(c).set(c.req.valid('json'))))
+  .get('/exchange-rates/today', async (c) => ok(c, await svc(c).today()))
+  // Managers (who may give discounts) confirm the day's rate at the till; settings managers can set any rate.
+  .post('/exchange-rates', requires('settings.manage', 'sales.discount'), validate('json', rateInput), async (c) => created(c, await svc(c).set(c.req.valid('json'))))
   .delete('/exchange-rates/:id', requires('settings.manage'), validate('param', z.object({ id: z.uuid() })), async (c) => {
     await svc(c).remove(c.req.valid('param').id);
     return ok(c, { deleted: true });

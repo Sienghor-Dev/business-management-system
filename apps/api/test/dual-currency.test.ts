@@ -1,0 +1,210 @@
+/**
+ * Plan B (B1–B3): one saved rate serves both directions; only managers set or override the day's rate;
+ * a till takes dollars and riel together and hands change back in riel, dollars, or dollars + riel;
+ * each currency has its own drawer, counted and posted separately.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createStaff, setupTestApp, type Client, type TestContext } from './helpers';
+
+let ctx: TestContext;
+beforeAll(async () => {
+  ctx = await setupTestApp();
+});
+afterAll(async () => ctx.close());
+
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date());
+const usdKhr = (rate: string) => ({ fromCurrency: 'USD', toCurrency: 'KHR', rate, rateDate: today() });
+const n = (v: string | null | undefined) => Number(v);
+const ok = (r: { status: number; body: unknown }, status = 200) => {
+  expect(r.status, JSON.stringify(r.body)).toBe(status);
+  return (r.body as { data: any }).data;
+};
+
+describe('B1 — exchange rates', () => {
+  it('serves the inverse of a saved rate and reports today’s rate dollar first', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    expect(ok(await owner.get('/exchange-rates/current?from=KHR&to=USD')).rate).toBe('0.0002439024');
+    expect(ok(await owner.get('/exchange-rates/current?from=USD&to=KHR')).rate).toBe('4100.0000000000');
+    expect(ok(await owner.get('/exchange-rates/today'))).toMatchObject({ base: 'KHR', second: 'USD', from: 'USD', to: 'KHR', rate: '4100.0000000000', isToday: true, canSet: true });
+  });
+
+  it('only managers set the day’s rate or take cash at another rate', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    const p = ok(await owner.post('/products', { name: 'Noodles', sku: 'NDL', sellingPrice: '41000', initialStock: '20' }), 201);
+    const { client: cashier } = await createStaff(ctx, owner, ['cashier']);
+    const { client: manager } = await createStaff(ctx, owner, ['manager']);
+    expect(ok(await cashier.get('/exchange-rates/today')).canSet).toBe(false);
+    expect((await cashier.post('/exchange-rates', usdKhr('4000'))).status).toBe(403);
+    ok(await manager.post('/exchange-rates', usdKhr('4100')), 201);
+
+    const line = [{ productId: p.id, quantity: '1' }];
+    // A cashier takes $10 at the saved rate, but cannot choose a rate of their own.
+    expect((await cashier.post('/sales', { lines: line, payments: [{ method: 'cash', amount: '10', currency: 'USD', exchangeRate: '4200' }] })).status).toBe(403);
+    const s = ok(await cashier.post('/sales', { lines: line, payments: [{ method: 'cash', amount: '10', currency: 'USD' }] }), 201);
+    expect({ secondCurrency: s.secondCurrency, rate: n(s.secondRate), change: s.change }).toEqual({ secondCurrency: 'USD', rate: 4100, change: [] });
+    // A manager may (it is a discount): $10 at 4,200 covers 42,000 ៛, change 1,000 ៛.
+    const m = ok(await manager.post('/sales', { lines: line, payments: [{ method: 'cash', amount: '10', currency: 'USD', exchangeRate: '4200' }] }), 201);
+    expect(m.change).toMatchObject([{ currency: 'KHR', amount: '1000.0000' }]);
+  });
+});
+
+describe('B2/B3 — a dollar shop taking dollars and riel, with a drawer per currency', () => {
+  let owner: Client;
+  let cashier: Client;
+  let product: { id: string };
+  let session: any;
+  beforeAll(async () => {
+    owner = await ctx.registerBusiness({ businessName: 'Dollar Mart' });
+    ok(await owner.post('/organization/base-currency', { currency: 'USD', rate: usdKhr('4100') }));
+    ok(await owner.post('/subscription/trials', { planCode: 'finance' }), 201);
+    ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    product = ok(await owner.post('/products', { name: 'Iced coffee', sku: 'ICF', sellingPrice: '13', initialStock: '100' }), 201);
+    cashier = (await createStaff(ctx, owner, ['cashier'])).client;
+  });
+
+  const sell = (payments: object[], extra: object = {}, quantity = '1') => cashier.post('/sales', { lines: [{ productId: product.id, quantity }], payments, ...extra });
+  const drawer = (s: any, c: string) => s.currencies.find((d: any) => d.currency === c);
+
+  it('opens a register with a dollar float and a riel float, creating the riel cash account', async () => {
+    session = ok(await cashier.post('/finance/cash-sessions', { openingFloat: '20', floats: [{ currency: 'KHR', amount: '40000' }] }), 201);
+    expect(session.currencies.map((d: any) => [d.currency, n(d.openingFloat), d.accountName])).toEqual([
+      ['USD', 20, 'Cash on hand'],
+      ['KHR', 40000, 'Cash on hand (KHR)'],
+    ]);
+    expect((await cashier.post('/finance/cash-sessions', { openingFloat: '0', floats: [{ currency: 'VND', amount: '1' }] })).status).toBe(422);
+  });
+
+  it('quotes the total in riel, rounded up to a payable 100 ៛', async () => {
+    const q = ok(await cashier.post('/sales/quote', { lines: [{ productId: product.id, quantity: '1' }] }));
+    expect({ total: n(q.total), second: q.secondCurrency, inRiel: n(q.totalInSecond) }).toEqual({ total: 13, second: 'KHR', inRiel: 53300 });
+  });
+
+  it('takes $10 + 20,500 ៛ for a $13 sale and gives change in riel by default', async () => {
+    const s = ok(await sell([{ method: 'cash', amount: '10', currency: 'USD' }, { method: 'cash', amount: '20500', currency: 'KHR' }]), 201);
+    expect({ change: n(s.changeDue), rounding: n(s.changeRounding), lines: s.change.map((c: any) => [c.currency, n(c.amount)]) }).toEqual({ change: 2, rounding: 0, lines: [['KHR', 8200]] });
+  });
+
+  it('splits change into whole dollars and riel when asked', async () => {
+    // $15 + 10,000 ៛ ($2.44) = $17.44 → change $4.44 = $4 + 1,800 ៛.
+    const s = ok(await sell([{ method: 'cash', amount: '15', currency: 'USD' }, { method: 'cash', amount: '10000', currency: 'KHR' }], { changeIn: 'split' }), 201);
+    expect(s.change.map((c: any) => [c.currency, n(c.amount)])).toEqual([['USD', 4], ['KHR', 1800]]);
+    expect(n(s.changeRounding)).toBe(0);
+    // A void takes that sale's cash back out of both drawers.
+    const v = ok(await sell([{ method: 'cash', amount: '13', currency: 'USD' }]), 201);
+    ok(await owner.post(`/sales/${v.id}/void`, { reason: 'Rang up twice' }));
+  });
+
+  it('expects cash per currency, posts a riel pay-out to the riel drawer, and posts each variance to its own account', async () => {
+    ok(await cashier.post(`/finance/cash-sessions/${session.id}/movements`, { movementType: 'pay_out', amount: '5000', currency: 'KHR', reason: 'Ice delivery' }));
+    const live = ok(await cashier.get(`/finance/cash-sessions/${session.id}`));
+    // USD: 20 + 10 + 15 − 4 = 41.  KHR: 40,000 + 20,500 + 10,000 − 8,200 − 1,800 − 5,000 = 55,500.
+    expect([n(drawer(live, 'USD').expectedCash), n(drawer(live, 'KHR').expectedCash)]).toEqual([41, 55500]);
+
+    // Riel must be counted too.
+    expect((await cashier.post(`/finance/cash-sessions/${session.id}/close`, { countedCash: '41' })).status).toBe(422);
+    const closed = ok(await cashier.post(`/finance/cash-sessions/${session.id}/close`, { countedCash: '41', counts: [{ currency: 'KHR', amount: '55000' }] }));
+    expect([n(drawer(closed, 'USD').variance), n(drawer(closed, 'KHR').variance), n(drawer(closed, 'KHR').varianceBase), n(closed.variance)]).toEqual([0, -500, -0.12, -0.12]);
+    expect(closed.status).toBe('closed'); // any shortage needs approval with the default threshold of 0
+    expect(ok(await owner.post(`/finance/cash-sessions/${session.id}/approve`, { note: 'Short 500 ៛' })).status).toBe('approved');
+
+    // The ledger agrees with the drawers: each cash account moved by what was counted less its float.
+    const accounts = ok(await owner.get('/finance/cash-accounts'));
+    const usd = accounts.find((a: any) => a.name === 'Cash on hand');
+    const khr = accounts.find((a: any) => a.name === 'Cash on hand (KHR)');
+    expect({ usd: n(usd.balanceBase), khrNative: n(khr.balance) }).toEqual({ usd: 21, khrNative: 15000 });
+    const tb = ok(await owner.get('/finance/trial-balance'));
+    const totals = tb.rows.reduce((t: any, r: any) => ({ d: t.d + n(r.closingDebit), c: t.c + n(r.closingCredit) }), { d: 0, c: 0 });
+    expect(totals.d.toFixed(2)).toBe(totals.c.toFixed(2));
+  });
+
+  it('refuses riel change without a rate and other currencies', async () => {
+    expect((await sell([{ method: 'cash', amount: '20', currency: 'USD' }], { changeIn: 'VND' })).status).toBe(422);
+  });
+});
+
+describe('B2 — a riel shop giving change in dollars', () => {
+  it('hands back $10 for a 41,000 ៛ overpayment when asked, and riel by default', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    const p = ok(await owner.post('/products', { name: 'Soap', sku: 'SP', sellingPrice: '9000', initialStock: '10' }), 201);
+    const line = [{ productId: p.id, quantity: '1' }];
+    const usd = ok(await owner.post('/sales', { lines: line, changeIn: 'USD', payments: [{ method: 'cash', amount: '50000' }] }), 201);
+    expect(usd.change.map((c: any) => [c.currency, n(c.amount)])).toEqual([['USD', 10]]);
+    const riel = ok(await owner.post('/sales', { lines: line, payments: [{ method: 'cash', amount: '9999' }] }), 201);
+    // 999 ៛ → 1,000 ៛ handed back (no coins below 100 ៛); the 1 ៛ given away is cash short.
+    expect({ change: riel.change.map((c: any) => n(c.amount)), rounding: n(riel.changeRounding) }).toEqual({ change: [1000], rounding: -1 });
+  });
+});
+
+describe('B4 — prices in either currency', () => {
+  it('a riel shop lists an imported item in dollars and sells it at the day’s rate, keeping the dollar price', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    const p = ok(await owner.post('/products', { name: 'Imported chocolate', sku: 'CHOC', sellingPrice: '2.50', currency: 'USD', initialStock: '20' }), 201);
+    expect({ price: n(p.sellingPrice), currency: p.currency }).toEqual({ price: 2.5, currency: 'USD' });
+    expect((await owner.post('/products', { name: 'Pho', sku: 'PHO', sellingPrice: '1', currency: 'VND' })).status).toBe(422);
+
+    const lines = [{ productId: p.id, quantity: '3' }];
+    const q = ok(await owner.post('/sales/quote', { lines }));
+    expect({ unit: n(q.lines[0].unitPrice), total: n(q.total), cur: q.lines[0].priceCurrency, orig: n(q.lines[0].originalUnitPrice) }).toEqual({ unit: 10250, total: 30750, cur: 'USD', orig: 2.5 });
+    const s = ok(await owner.post('/sales', { lines, payments: [{ method: 'cash', amount: '30750' }] }), 201);
+    expect({ cur: s.lines[0].priceCurrency, orig: n(s.lines[0].originalUnitPrice), unit: n(s.lines[0].unitPrice) }).toEqual({ cur: 'USD', orig: 2.5, unit: 10250 });
+    // A price typed at the till is in riel and is a price change (needs the discount permission).
+    const { client: cashier } = await createStaff(ctx, owner, ['cashier']);
+    expect((await cashier.post('/sales/quote', { lines: [{ productId: p.id, quantity: '1', unitPrice: '9000' }] })).status).toBe(403);
+    expect(n(ok(await cashier.post('/sales/quote', { lines: [{ productId: p.id, quantity: '1' }] })).total)).toBe(10250);
+  });
+
+  it('refuses to sell a dollar-priced item while no rate is set', async () => {
+    const owner = await ctx.registerBusiness();
+    const p = ok(await owner.post('/products', { name: 'Imported tea', sku: 'TEA-US', sellingPrice: '3', currency: 'USD' }), 201);
+    const r = await owner.post('/sales/quote', { lines: [{ productId: p.id, quantity: '1' }] });
+    expect(r.status).toBe(422);
+    expect(JSON.stringify(r.body)).toMatch(/priced in USD.*rate/);
+  });
+
+  it('a dollar shop sells a riel-priced item, converting exactly (5,000 ៛ = $1.22)', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/organization/base-currency', { currency: 'USD', rate: usdKhr('4100') }));
+    ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    const p = ok(await owner.post('/products', { name: 'Num pang', sku: 'NP', sellingPrice: '5000', currency: 'KHR', initialStock: '50' }), 201);
+    const q = ok(await owner.post('/sales/quote', { lines: [{ productId: p.id, quantity: '10' }] }));
+    expect({ unit: n(q.lines[0].unitPrice), total: n(q.total), inRiel: n(q.totalInSecond) }).toEqual({ unit: 1.22, total: 12.2, inRiel: 50100 });
+  });
+
+  it('changing the base currency converts only base-currency prices', async () => {
+    const owner = await ctx.registerBusiness();
+    const riel = ok(await owner.post('/products', { name: 'Rice', sku: 'R1', sellingPrice: '41000' }), 201);
+    const dollar = ok(await owner.post('/products', { name: 'Wine', sku: 'W1', sellingPrice: '12.50', currency: 'USD' }), 201);
+    ok(await owner.post('/organization/base-currency', { currency: 'USD', rate: usdKhr('4100') }));
+    const r = ok(await owner.get(`/products/${riel.id}`));
+    const d = ok(await owner.get(`/products/${dollar.id}`));
+    expect([n(r.sellingPrice), r.currency, n(d.sellingPrice), d.currency]).toEqual([10, 'USD', 12.5, 'USD']);
+  });
+
+  it('switching a product to dollars converts its variants at today’s rate; variants follow the product', async () => {
+    const owner = await ctx.registerBusiness();
+    ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
+    const shirt = ok(await owner.post('/products', { name: 'Shirt', sku: 'SH', sellingPrice: '41000' }), 201);
+    const vs = ok(await owner.post(`/products/${shirt.id}/variants`, { variants: [{ sku: 'SH-M', attributes: { size: 'M' } }, { sku: 'SH-L', attributes: { size: 'L' }, sellingPrice: '45100' }] }), 201);
+    expect((await owner.patch(`/products/${vs[0].id}`, { currency: 'USD' })).status).toBe(422);
+    ok(await owner.patch(`/products/${shirt.id}`, { currency: 'USD', sellingPrice: '10' }));
+    const variants = ok(await owner.get(`/products/${shirt.id}`)).variants;
+    expect(variants.map((v: any) => [v.sku, n(v.sellingPrice), v.currency]).sort()).toEqual([['SH-L', 11, 'USD'], ['SH-M', 10, 'USD']]);
+  });
+
+  it('imports and exports the price currency', async () => {
+    const owner = await ctx.registerBusiness();
+    const csv = 'name,sku,selling_price,currency\nWhisky,WH-1,35,USD\nWater,WA-1,1500,\nBad,BD-1,1,EUR\n';
+    const dry = ok(await owner.post('/products/import', { csv, dryRun: true }));
+    expect(dry.errors).toEqual([{ line: 4, message: expect.stringMatching(/not EUR/) }]);
+    ok(await owner.post('/products/import', { csv: csv.split('\n').slice(0, 3).join('\n') }));
+    const list = ok(await owner.get('/products?sort=name'));
+    expect(list.map((x: any) => [x.sku, x.currency]).sort()).toEqual([['WA-1', 'KHR'], ['WH-1', 'USD']]);
+    // Re-importing without the column keeps the dollar price in dollars.
+    ok(await owner.post('/products/import', { csv: 'name,sku,selling_price\nWhisky,WH-1,40\n', updateExisting: true }));
+    expect(ok(await owner.get('/products?search=WH-1'))[0]).toMatchObject({ currency: 'USD', sellingPrice: '40.0000' });
+  });
+});

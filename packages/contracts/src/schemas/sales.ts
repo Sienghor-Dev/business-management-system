@@ -26,6 +26,11 @@ export const completeSaleSchema = z.object({
   customerId: uuid.optional().nullable(),
   customerName: optionalText(160),
   note: optionalText(500),
+  /**
+   * Currency the change is handed back in: a currency code, or "split" for whole dollars plus the rest in
+   * riel ($7 + 1,300 ៛). Defaults to riel when the business handles riel, otherwise the sale currency.
+   */
+  changeIn: z.union([currencyCode, z.literal('split')]).optional(),
   payments: z
     .array(
       z.object({

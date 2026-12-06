@@ -68,7 +68,7 @@ function print() {
             <UiDataTable :columns="[{ key: 'productName', label: 'Item' }, { key: 'quantity', label: 'Qty', align: 'right' }, { key: 'unitPrice', label: 'Price', align: 'right', hideBelow: 'sm' }, { key: 'discountAmount', label: 'Discount', align: 'right', hideBelow: 'md' }, { key: 'lineTotal', label: 'Total', align: 'right' }]" :rows="sale.lines">
               <template #cell-productName="{ row }"><div class="cell-title">{{ row.productName }}</div><div class="cell-sub mono">{{ row.sku }}<template v-if="Number(row.refundedQuantity)"> · {{ formatQuantity(row.refundedQuantity) }} refunded</template></div></template>
               <template #cell-quantity="{ row }">{{ formatQuantity(row.quantity) }}</template>
-              <template #cell-unitPrice="{ row }">{{ formatMoney(row.unitPrice, sale.currency) }}</template>
+              <template #cell-unitPrice="{ row }">{{ formatMoney(row.unitPrice, sale.currency) }}<div v-if="row.priceCurrency && row.originalUnitPrice" class="cell-sub">{{ formatMoney(row.originalUnitPrice, row.priceCurrency) }}</div></template>
               <template #cell-discountAmount="{ row }"><span class="muted">{{ Number(row.discountAmount) ? formatMoney(row.discountAmount, sale.currency) : '—' }}</span></template>
               <template #cell-lineTotal="{ row }">{{ formatMoney(row.lineTotal, sale.currency) }}</template>
             </UiDataTable>

@@ -64,6 +64,20 @@
       "when": 1796548772116,
       "tag": "0008_promotions",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796558854811,
+      "tag": "0009_dual_currency_cash",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796559970187,
+      "tag": "0010_product_price_currency",
+      "breakpoints": true
     }
   ]
 }

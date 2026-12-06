@@ -71,7 +71,7 @@ export const reportRoutes = new Hono<AppEnv>()
       const r = await new ProductService(scopeOf(c)).list({ status: 'active', stock: q.stock, locationId: q.locationId, categoryId: q.categoryId, includeVariantParents: false, order: 'asc', sort: 'name', limit: 100000, offset: 0 });
       const rows = r.rows.map((p) => ({
         sku: p.sku, name: p.name, category: p.categoryName, unit: p.unitCode, on_hand: p.onHand, min_stock: p.minStock,
-        selling_price: p.sellingPrice, ...(p.stockValue !== undefined ? { stock_value: p.stockValue } : {}),
+        selling_price: p.sellingPrice, price_currency: p.currency, ...(p.stockValue !== undefined ? { stock_value: p.stockValue } : {}),
         status: !p.trackInventory ? 'not tracked' : Number(p.onHand) <= 0 ? 'out of stock' : Number(p.minStock) > 0 && Number(p.onHand) <= Number(p.minStock) ? 'low' : 'ok',
       }));
       return respond(c, q.stock === 'low' ? 'low-stock' : 'current-inventory', q.format, rows);
