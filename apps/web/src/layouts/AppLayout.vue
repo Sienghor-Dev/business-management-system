@@ -72,11 +72,11 @@ const trialDays = computed(() => (trial.value?.trialEndsAt ? Math.max(0, Math.ce
     </UiSidebar>
 
     <div class="shell__main">
-      <UiTopNavigation @menu="mobileOpen = true">
+      <UiTopNavigation :title="(route.meta.title as string | undefined)" @menu="mobileOpen = true">
         <template #start>
           <UiDropdown v-if="session.memberships.length > 1" align="left" width="280px">
             <template #trigger="{ toggle }">
-              <button type="button" class="ui-btn ui-btn--ghost switcher" @click="toggle"><Building2 /> {{ session.organization?.name }} <ChevronsUpDown /></button>
+              <button type="button" class="ui-btn ui-btn--ghost switcher" :aria-label="`Switch business (current: ${session.organization?.name})`" @click="toggle"><Building2 /> <span class="switcher__name">{{ session.organization?.name }}</span> <ChevronsUpDown /></button>
             </template>
             <template #default>
               <p class="dd-label">Switch business</p>
@@ -111,7 +111,7 @@ const trialDays = computed(() => (trial.value?.trialEndsAt ? Math.max(0, Math.ce
             ]"
             width="160px"
           >
-            <template #trigger="{ toggle }"><button type="button" class="ui-btn ui-btn--ghost ui-btn--icon" aria-label="Color mode" @click="toggle"><component :is="modeIcon" /></button></template>
+            <template #trigger="{ toggle }"><button type="button" class="ui-btn ui-btn--ghost ui-btn--icon mode-btn" aria-label="Color mode" @click="toggle"><Transition name="mode-icon" mode="out-in"><component :is="modeIcon" :key="colorMode" /></Transition></button></template>
           </UiDropdown>
           <UiDropdown width="240px">
             <template #trigger="{ toggle }">
@@ -138,9 +138,14 @@ const trialDays = computed(() => (trial.value?.trialEndsAt ? Math.max(0, Math.ce
 </template>
 
 <style scoped>
-.shell__main { margin-left: var(--sidebar-w); min-height: 100vh; transition: margin-left var(--duration-slow) var(--ease-out); }
+.shell { position: relative; isolation: isolate; }
+/* A faint wash of the brand color behind the top of every page: depth without decoration. */
+.shell::before { content: ''; position: fixed; z-index: -1; inset: 0 0 auto 0; height: 420px; pointer-events: none; background: radial-gradient(60% 100% at 70% 0%, color-mix(in srgb, var(--primary) 9%, transparent), transparent 70%), radial-gradient(40% 80% at 15% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 70%); }
+.shell__main { margin-left: var(--sidebar-w); min-height: 100vh; min-height: 100dvh; padding-right: env(safe-area-inset-right); transition: margin-left var(--duration-slow) var(--ease-out); }
 .collapsed .shell__main { margin-left: var(--sidebar-w-collapsed); }
-@media (max-width: 1024px) { .shell__main, .collapsed .shell__main { margin-left: 0; } }
+/* Tablets keep the icon rail; phones use the drawer. */
+@media (max-width: 1024px) { .shell__main, .collapsed .shell__main { margin-left: var(--sidebar-w-collapsed); } }
+@media (max-width: 720px) { .shell__main, .collapsed .shell__main { margin-left: 0; padding-left: env(safe-area-inset-left); } }
 .brand { display: flex; align-items: center; gap: var(--space-3); color: var(--text); text-decoration: none !important; min-width: 0; }
 .brand__mark { width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; display: grid; place-items: center; font-weight: var(--weight-bold); color: var(--on-primary); background: linear-gradient(135deg, var(--primary), var(--accent)); box-shadow: 0 6px 16px -6px var(--primary); }
 .brand__text { display: flex; flex-direction: column; min-width: 0; }
@@ -149,21 +154,28 @@ const trialDays = computed(() => (trial.value?.trialEndsAt ? Math.max(0, Math.ce
 .upsell { flex: 1; display: flex; flex-direction: column; padding: var(--space-3); border-radius: var(--radius-md); background: linear-gradient(135deg, var(--primary-soft), var(--accent-soft)); border: 1px solid var(--primary-soft-border); color: var(--text); text-decoration: none !important; font-size: var(--text-sm); }
 .upsell span { color: var(--text-muted); font-size: var(--text-xs); }
 .switcher svg { width: 15px; height: 15px; }
+.switcher__name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1024px) { .switcher__name { display: none; } .switcher { padding: 0 var(--space-2); } }
+.mode-icon-enter-active, .mode-icon-leave-active { transition: opacity 140ms ease, transform 220ms var(--ease-out); }
+.mode-icon-enter-from { opacity: 0; transform: rotate(-90deg) scale(0.6); }
+.mode-icon-leave-to { opacity: 0; transform: rotate(90deg) scale(0.6); }
 .dd-label { padding: 6px 10px; font-size: var(--text-xs); color: var(--text-subtle); text-transform: uppercase; letter-spacing: 0.05em; }
 .trial-pill { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: var(--text-xs); padding: 4px 10px; border-radius: 99px; background: var(--info-soft); color: var(--info-text); font-weight: var(--weight-medium); white-space: nowrap; }
 .bell { position: relative; }
-.bell__dot { position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 10px; display: grid; place-items: center; }
+.bell__dot { position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 10px; font-weight: var(--weight-semibold); display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg); animation: ui-pop 320ms var(--ease-spring) backwards; }
 .notif-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px 8px; }
 .notif-empty { padding: var(--space-4) 10px; color: var(--text-muted); }
 .notif { flex-direction: column; align-items: flex-start !important; gap: 2px !important; }
 .notif.unread { background: var(--primary-soft); }
 .notif__title { font-weight: var(--weight-medium); }
 .notif__body { font-size: var(--text-xs); color: var(--text-muted); }
-.user-btn { border: 0; background: none; padding: 2px; border-radius: 99px; cursor: pointer; }
+.user-btn { border: 0; background: none; padding: 2px; margin-left: var(--space-1); border-radius: 99px; cursor: pointer; transition: box-shadow var(--duration-fast), transform var(--duration-fast) var(--ease-out); }
+@media (hover: hover) { .user-btn:hover { box-shadow: 0 0 0 2px var(--border-strong); } }
+.user-btn:active { transform: scale(0.94); }
 .user-head { display: flex; flex-direction: column; padding: 8px 10px 10px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
 .user-head span { font-size: var(--text-xs); color: var(--text-muted); }
-.page-enter-active, .page-leave-active { transition: opacity 160ms ease, transform 200ms var(--ease-out); }
-.page-enter-from { opacity: 0; transform: translateY(6px); }
-.page-leave-to { opacity: 0; }
+.page-enter-active { transition: opacity 220ms ease; }
+.page-leave-active { transition: opacity 120ms ease; }
+.page-enter-from, .page-leave-to { opacity: 0; }
 @media (max-width: 640px) { .trial-pill { display: none; } }
 </style>

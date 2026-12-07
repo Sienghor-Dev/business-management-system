@@ -12,6 +12,8 @@ export interface DropdownItem {
 }
 const props = withDefaults(defineProps<{ items?: DropdownItem[]; align?: 'left' | 'right'; width?: string }>(), { items: () => [], align: 'right', width: '220px' });
 const open = ref(false);
+/** Horizontal nudge (px) that keeps the menu on screen when its anchor sits near an edge (phones). */
+const shift = ref(0);
 const root = ref<HTMLElement | null>(null);
 const menuRef = ref<unknown>(null);
 // motion.div refs are component instances; resolve the element for focus handling.
@@ -22,7 +24,17 @@ const onDoc = (e: MouseEvent) => {
 watch(open, async (v) => {
   if (v) {
     document.addEventListener('mousedown', onDoc);
+    shift.value = 0;
     await nextTick();
+    // Measure from the anchor and the menu's unscaled width (it starts its entrance slightly scaled down).
+    const anchor = root.value?.getBoundingClientRect();
+    const w = menu.value?.offsetWidth ?? 0;
+    if (anchor && w) {
+      const edge = 8;
+      const left = props.align === 'right' ? anchor.right - w : anchor.left;
+      if (left < edge) shift.value = edge - left;
+      else if (left + w > window.innerWidth - edge) shift.value = window.innerWidth - edge - (left + w);
+    }
     menu.value?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
   } else document.removeEventListener('mousedown', onDoc);
 });
@@ -40,7 +52,6 @@ function select(item: DropdownItem) {
   item.onSelect?.();
 }
 defineExpose({ close: () => (open.value = false) });
-void props;
 </script>
 <template>
   <div ref="root" class="dd" @keydown="onKey">
@@ -51,12 +62,12 @@ void props;
         ref="menuRef"
         class="dd__menu"
         :class="`dd__menu--${align}`"
-        :style="{ width }"
+        :style="{ width, maxWidth: 'calc(100vw - 16px)', [align === 'right' ? 'right' : 'left']: `${align === 'right' ? -shift : shift}px` }"
         role="menu"
-        :initial="{ opacity: 0, y: -4, scale: 0.98 }"
+        :initial="{ opacity: 0, y: -6, scale: 0.96 }"
         :animate="{ opacity: 1, y: 0, scale: 1 }"
-        :exit="{ opacity: 0, y: -4, scale: 0.98 }"
-        :transition="{ duration: 0.14 }"
+        :exit="{ opacity: 0, y: -4, scale: 0.98, transition: { duration: 0.1 } }"
+        :transition="{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }"
       >
         <slot :close="() => (open = false)">
           <template v-for="(item, i) in items" :key="i">
@@ -72,11 +83,13 @@ void props;
 </template>
 <style scoped>
 .dd { position: relative; display: inline-flex; }
-.dd__menu { position: absolute; top: calc(100% + 6px); z-index: var(--z-dropdown); padding: 6px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); transform-origin: top; }
-.dd__menu--right { right: 0; }
-.dd__menu--left { left: 0; }
+.dd__menu { position: absolute; top: calc(100% + 6px); z-index: var(--z-dropdown); max-height: min(70vh, 520px); overflow-y: auto; padding: 6px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+.dd__menu--right { right: 0; transform-origin: top right; }
+.dd__menu--left { left: 0; transform-origin: top left; }
 .dd__item, :deep(.dd__item) { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; cursor: pointer; color: var(--text); text-decoration: none; }
-.dd__item:hover:not(:disabled), .dd__item:focus-visible { background: var(--surface-hover); outline: none; box-shadow: none; }
+.dd__item, :deep(.dd__item) { transition: background-color var(--duration-fast); }
+.dd__item:hover:not(:disabled), .dd__item:focus-visible, :deep(.dd__item:hover), :deep(.dd__item:focus-visible) { background: var(--surface-hover); outline: none; box-shadow: none; }
+@media (pointer: coarse) { .dd__item, :deep(.dd__item) { min-height: 44px; } }
 .dd__item:disabled { opacity: 0.5; cursor: not-allowed; }
 .dd__item.danger { color: var(--danger-text); }
 .dd__item svg { width: 16px; height: 16px; color: var(--text-muted); }

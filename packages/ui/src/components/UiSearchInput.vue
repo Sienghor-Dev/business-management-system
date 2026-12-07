@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Search, X } from 'lucide-vue-next';
+import { isTouch } from '../composables/overlay';
 /** Debounced search box. Press "/" anywhere to focus it (when `hotkey` is set). */
 const model = defineModel<string>({ default: '' });
 const props = withDefaults(defineProps<{ placeholder?: string; debounce?: number; hotkey?: boolean; autofocus?: boolean }>(), { placeholder: 'Search…', debounce: 250 });
@@ -22,7 +23,8 @@ function onKey(e: KeyboardEvent) {
 }
 onMounted(() => {
   if (props.hotkey) window.addEventListener('keydown', onKey);
-  if (props.autofocus) input.value?.focus();
+  // Not on touch screens: the keyboard would cover the page before the user asked for it.
+  if (props.autofocus && !isTouch()) input.value?.focus();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
@@ -46,4 +48,5 @@ defineExpose({ focus: () => input.value?.focus() });
 .search__clear { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 99px; background: var(--surface-sunken); color: var(--text-muted); cursor: pointer; }
 .search__clear svg { width: 12px; height: 12px; }
 .search__kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-subtle); background: var(--surface-sunken); }
+@media (pointer: coarse) { .search__kbd { display: none; } }
 </style>

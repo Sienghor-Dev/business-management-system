@@ -36,10 +36,12 @@ const ui = useUiConfig();
 </template>
 <style scoped>
 .metric { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) var(--space-5); color: inherit; text-decoration: none !important; position: relative; overflow: hidden; transition: transform var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out), border-color var(--duration-normal); }
-.metric--link:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--border-strong); }
+@media (hover: hover) { .metric--link:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--border-strong); } }
+.metric--link:active { transform: scale(0.98); transition-duration: 80ms; }
+@media (hover: hover) { .metric--link:hover .metric__icon { transform: scale(1.08) rotate(-4deg); } }
 .metric__top { display: flex; align-items: center; justify-content: space-between; }
 .metric__label { color: var(--text-muted); font-size: var(--text-sm); font-weight: var(--weight-medium); }
-.metric__icon { width: 34px; height: 34px; border-radius: var(--radius-md); display: grid; place-items: center; background: var(--tone-soft); color: var(--tone-fg); }
+.metric__icon { width: 34px; height: 34px; border-radius: var(--radius-md); display: grid; place-items: center; background: var(--tone-soft); color: var(--tone-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone-fg) 14%, transparent); transition: transform var(--duration-slow) var(--ease-spring); }
 .metric__icon :deep(svg) { width: 18px; height: 18px; }
 .metric__value { font-size: var(--text-2xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; min-height: 36px; display: flex; align-items: center; }
 .metric__hint { color: var(--text-subtle); font-size: var(--text-sm); }

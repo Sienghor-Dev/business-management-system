@@ -65,6 +65,8 @@ function addProduct(p: Product) {
   if (line) line.quantity = String(nextQty);
   else cart.value.push({ product: p, quantity: '1', discountAmount: '', discountMode: 'amount' });
 }
+/** Quantity of a product already in the sale (shown on its tile). */
+const inCart = (p: Product) => Number(cart.value.find((l) => l.product.id === p.id)?.quantity ?? 0);
 /** Take the whole product out of the cart (customer changed their mind), whatever the quantity. */
 function removeLine(line: CartLine) {
   cart.value = cart.value.filter((l) => l !== line);
@@ -299,9 +301,10 @@ async function complete() {
           :key="p.id"
           type="button"
           class="tile"
-          :class="{ out: available(p) <= 0 && !session.context?.settings.allowNegativeStock }"
+          :class="{ out: available(p) <= 0 && !session.context?.settings.allowNegativeStock, picked: inCart(p) > 0 }"
           @click="addProduct(p)"
         >
+          <span v-if="inCart(p) > 0" :key="inCart(p)" class="tile__count tabular" :aria-label="`${formatQuantity(String(inCart(p)))} in cart`">{{ formatQuantity(String(inCart(p))) }}</span>
           <span class="tile__name">{{ p.name }}</span>
           <span class="tile__sku mono">{{ p.sku }}</span>
           <span v-if="p.currency !== currency && unitOf(p)" class="tile__alt tabular">≈ {{ formatMoney(unitOf(p)!, currency) }}</span>
@@ -374,7 +377,7 @@ async function complete() {
 
     <!-- Phones: the cart sits below the catalog, so keep the total and Charge always reachable. -->
     <div v-if="cart.length" class="mobile-bar">
-      <button type="button" class="mobile-bar__cart" @click="cartEl?.scrollIntoView({ behavior: 'smooth' })"><ShoppingCart /> {{ formatQuantity(itemCount) }} item{{ itemCount === 1 ? '' : 's' }}</button>
+      <button type="button" class="mobile-bar__cart" @click="cartEl?.scrollIntoView({ behavior: 'smooth' })"><ShoppingCart /> <span :key="itemCount" class="mobile-bar__count tabular">{{ formatQuantity(itemCount) }}</span> item{{ itemCount === 1 ? '' : 's' }}</button>
       <UiButton variant="primary" :disabled="quote.isError.value" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
     </div>
 
@@ -437,17 +440,22 @@ async function complete() {
 </template>
 
 <style scoped>
-.pos { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: calc(100vh - var(--topbar-h)); }
+.pos { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: calc(100vh - var(--topbar-h)); height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top)); }
 .pos__catalog { display: flex; flex-direction: column; min-width: 0; padding: var(--space-5) var(--space-6); overflow: hidden; }
 .pos__search { max-width: 560px; }
 .chips { display: flex; gap: var(--space-2); overflow-x: auto; padding: var(--space-4) 0; scrollbar-width: none; flex-shrink: 0; }
-.chip { height: 32px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; white-space: nowrap; transition: all var(--duration-fast); }
-.chip:hover { border-color: var(--border-strong); color: var(--text); }
-.chip.active { background: var(--text); color: var(--surface); border-color: var(--text); }
+.chip { height: 34px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; white-space: nowrap; transition: background-color var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast), transform var(--duration-fast) var(--ease-out); }
+@media (hover: hover) { .chip:hover { border-color: var(--border-strong); color: var(--text); } }
+.chip:active { transform: scale(0.95); }
+.chip.active { background: var(--primary); color: var(--on-primary); border-color: transparent; box-shadow: 0 4px 12px -6px var(--primary); }
 .grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--space-3); align-content: start; padding-bottom: var(--space-6); }
-.tile { display: flex; flex-direction: column; gap: 2px; min-height: 112px; padding: var(--space-3) var(--space-4); text-align: left; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; box-shadow: var(--shadow-sm); transition: transform var(--duration-fast) var(--ease-out), border-color var(--duration-fast), box-shadow var(--duration-fast); }
-.tile:hover { border-color: var(--primary); box-shadow: var(--shadow-md); transform: translateY(-1px); }
-.tile:active { transform: scale(0.98); }
+.tile { position: relative; display: flex; flex-direction: column; gap: 2px; min-height: 112px; padding: var(--space-3) var(--space-4); text-align: left; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; box-shadow: var(--shadow-sm); transition: transform 180ms var(--ease-out), border-color var(--duration-fast), box-shadow var(--duration-normal); }
+.grid > .tile { animation: ui-pop 320ms var(--ease-out) backwards; }
+@media (hover: hover) { .tile:hover { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); box-shadow: var(--shadow-md); transform: translateY(-2px); } }
+.tile:active { transform: scale(0.97); transition-duration: 60ms; }
+.tile.picked { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 25%, transparent), var(--shadow-sm); }
+.tile__count { position: absolute; top: 8px; right: 8px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 99px; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); font-size: 12px; font-weight: var(--weight-bold); box-shadow: 0 4px 10px -4px var(--primary); animation: ui-pop 360ms var(--ease-spring) backwards; }
+.tile.picked .tile__name, .tile.picked .tile__sku { padding-right: 28px; }
 .tile.out { opacity: 0.5; }
 .tile__name { font-weight: var(--weight-semibold); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tile__sku { font-size: 11px; color: var(--text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -477,8 +485,11 @@ async function complete() {
 .line__disc svg { width: 13px; height: 13px; color: var(--text-subtle); }
 .line__disc :deep(.ui-control) { height: 28px; font-size: var(--text-sm); }
 .line__qty { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
-.qty-btn { width: 30px; height: 30px; border: 0; background: var(--surface-sunken); display: grid; place-items: center; cursor: pointer; color: var(--text-muted); }
-.qty-btn:hover { color: var(--text); background: var(--surface-hover); }
+.qty-btn { width: 30px; height: 30px; border: 0; background: var(--surface-sunken); display: grid; place-items: center; cursor: pointer; color: var(--text-muted); transition: background-color var(--duration-fast), color var(--duration-fast); }
+@media (hover: hover) { .qty-btn:hover { color: var(--text); background: var(--surface-hover); } }
+.qty-btn:active { background: var(--primary-soft); color: var(--primary-text); }
+/* Fingers need bigger targets than a mouse. */
+@media (pointer: coarse) { .qty-btn { width: 38px; height: 38px; } .qty-input { height: 38px; } .line__remove { width: 38px; height: 38px; } }
 .qty-btn svg { width: 14px; height: 14px; }
 .qty-input { width: 44px; height: 30px; border: 0; text-align: center; background: var(--surface); outline: none; }
 .line__end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
@@ -493,12 +504,14 @@ async function complete() {
 .sums div { display: flex; justify-content: space-between; }
 .sums dt { color: var(--text-muted); }
 .sums dd { margin: 0; }
+.sums__total dd { transition: color var(--duration-normal); }
 .sums__total { padding-top: var(--space-2); border-top: 1px dashed var(--border-strong); font-size: var(--text-xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; }
 .sums__total dt { color: var(--text); }
 .sums__alt { font-size: var(--text-sm); }
 .err { color: var(--danger-text); font-size: var(--text-sm); }
 .methods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
-.method { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; font-weight: var(--weight-medium); transition: all var(--duration-fast); }
+.method { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; font-weight: var(--weight-medium); transition: background-color var(--duration-fast), border-color var(--duration-fast), box-shadow var(--duration-fast), transform var(--duration-fast) var(--ease-out); }
+.method:active { transform: scale(0.97); }
 .method svg { width: 20px; height: 20px; color: var(--text-muted); }
 .method.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-text); box-shadow: 0 0 0 3px var(--focus-ring); }
 .method.active svg { color: var(--primary-text); }
@@ -518,16 +531,33 @@ async function complete() {
 .change strong { font-size: var(--text-xl); }
 .change.short { background: var(--warning-soft); color: var(--warning-text); }
 @media (max-width: 1100px) { .pos { grid-template-columns: minmax(0, 1fr) 340px; } }
-.mobile-bar { display: none; }
-@media (max-width: 820px) {
-  .pos { grid-template-columns: minmax(0, 1fr); height: auto; padding-bottom: 76px; }
-  .mobile-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-sticky); align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(12px); border-top: 1px solid var(--border); box-shadow: 0 -8px 24px -12px rgb(15 23 42 / 0.2); }
-  .mobile-bar__cart { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; }
-  .mobile-bar__cart svg { width: 18px; height: 18px; }
+/* Tablets in portrait (iPad mini to Pro 11"): keep catalog and cart side by side. */
+@media (max-width: 900px) {
+  .pos { grid-template-columns: minmax(0, 1fr) 316px; }
   .pos__catalog { padding: var(--space-4); }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
+  .cart__head, .fx { padding-left: var(--space-4); padding-right: var(--space-4); }
+  .cart__foot { padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom)); }
+  .line__disc { max-width: 150px; }
+  /* Narrow cart: the name gets the whole row; stepper and amount sit underneath. */
+  .line { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'info info' 'qty end'; row-gap: var(--space-2); }
+  .line__info { grid-area: info; }
+  .line__qty { grid-area: qty; }
+  .line__end { grid-area: end; flex-direction: row; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+  .line__total { min-width: 0; }
+}
+.mobile-bar { display: none; }
+@media (max-width: 720px) {
+  .pos { grid-template-columns: minmax(0, 1fr); height: auto; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .mobile-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-sticky); align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) calc(var(--space-4) + env(safe-area-inset-right)) calc(var(--space-3) + env(safe-area-inset-bottom)) calc(var(--space-4) + env(safe-area-inset-left)); background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: saturate(1.6) blur(14px); -webkit-backdrop-filter: saturate(1.6) blur(14px); border-top: 1px solid var(--border); box-shadow: 0 -10px 30px -14px rgb(0 0 0 / 0.3); animation: mobile-bar-in 360ms var(--ease-out) backwards; }
+  .mobile-bar__cart { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; }
+  .mobile-bar__count { display: inline-block; color: var(--text); font-weight: var(--weight-bold); animation: ui-pop 320ms var(--ease-spring) backwards; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .mobile-bar__cart svg { width: 18px; height: 18px; }
   /* One page scroll on phones (the sticky bar handles checkout): no nested scroll box clipping tiles. */
   .pos__catalog { overflow: visible; }
   .grid { flex: none; overflow: visible; }
   .pos__cart { border-left: 0; border-top: 1px solid var(--border); }
 }
+@keyframes mobile-bar-in { from { transform: translateY(100%); } to { transform: none; } }
 </style>

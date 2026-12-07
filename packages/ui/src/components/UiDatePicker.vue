@@ -9,5 +9,4 @@ defineProps<{ invalid?: boolean; min?: string; max?: string }>();
 <style scoped>
 .date { font-variant-numeric: tabular-nums; }
 .date::-webkit-calendar-picker-indicator { opacity: 0.55; cursor: pointer; }
-:global([data-theme='dark']) .date::-webkit-calendar-picker-indicator { filter: invert(1); }
 </style>

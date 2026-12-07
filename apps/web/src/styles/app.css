@@ -1,5 +1,20 @@
 /* App-level layout helpers (component styles live in @bms/ui). */
-.page { padding: var(--space-8) var(--space-8) var(--space-12); max-width: 1440px; margin: 0 auto; }
+.page { padding: var(--space-8) var(--space-8) calc(var(--space-12) + env(safe-area-inset-bottom)); max-width: 1440px; margin: 0 auto; }
+/*
+ * Pages arrive in a short cascade: header, then each block a beat later. `backwards` (not `both`)
+ * drops the transform once done, so nothing inside keeps a containing block for fixed elements.
+ */
+.page > *, .metrics > * { animation: ui-rise 420ms var(--ease-out) backwards; }
+.page > :nth-child(2) { animation-delay: calc(var(--stagger) * 1); }
+.page > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
+.page > :nth-child(4) { animation-delay: calc(var(--stagger) * 3); }
+.page > :nth-child(n + 5) { animation-delay: calc(var(--stagger) * 4); }
+.metrics > :nth-child(1) { animation-delay: calc(var(--stagger) * 1); }
+.metrics > :nth-child(2) { animation-delay: calc(var(--stagger) * 2); }
+.metrics > :nth-child(3) { animation-delay: calc(var(--stagger) * 3); }
+.metrics > :nth-child(4) { animation-delay: calc(var(--stagger) * 4); }
+.metrics > :nth-child(5) { animation-delay: calc(var(--stagger) * 5); }
+.metrics > :nth-child(n + 6) { animation-delay: calc(var(--stagger) * 6); }
 .page--narrow { max-width: 960px; }
 .page--wide { max-width: none; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--density-gap); margin-bottom: var(--space-6); }
@@ -19,7 +34,7 @@
 @media (max-width: 1024px) { .split { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) {
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-  .page { padding: var(--space-5) var(--space-4) var(--space-10); }
+  .page { padding: var(--space-5) var(--space-4) calc(var(--space-10) + env(safe-area-inset-bottom)); }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .form-grid .span-2 { grid-column: auto; }
 }
@@ -29,3 +44,6 @@
 }
 /* Controls inside toolbars size to content instead of filling the row. */
 .toolbar > .ui-control, .toolbar > select.ui-control, .toolbar > input.ui-control { width: auto; min-width: 150px; height: var(--control-h-sm); }
+/* Light/dark switch: the new theme is revealed by a growing circle (see app/theme.ts). */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { z-index: 1; }

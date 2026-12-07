@@ -49,6 +49,7 @@ const showLabel = (i: number) => i === props.data.length - 1 || (i % step.value 
             v-if="d.value > 0"
             class="chart__bar"
             :class="{ active: hover === i, dim: hover !== null && hover !== i }"
+            :style="{ animationDelay: `${i * 28}ms` }"
             :d="`M${x(i)},${height - 28} V${height - 28 - h(d.value) + 1.5} q0,-1.5 ${Math.min(1.5, barW / 2)},-1.5 H${x(i) + barW - Math.min(1.5, barW / 2)} q${Math.min(1.5, barW / 2)},0 ${Math.min(1.5, barW / 2)},1.5 V${height - 28} Z`"
           />
           <rect v-else class="chart__zero" :x="x(i)" :y="height - 29" :width="barW" height="1" />
@@ -76,7 +77,8 @@ const showLabel = (i: number) => i === props.data.length - 1 || (i % step.value 
 .chart__grid { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--border); }
 .chart__tick { position: absolute; right: calc(100% + 8px); top: -8px; font-size: 11px; color: var(--text-subtle); white-space: nowrap; }
 .chart__base { stroke: var(--border-strong); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart__bar { fill: var(--primary); transition: opacity var(--duration-fast), fill var(--duration-fast); }
+.chart__bar { fill: var(--primary); transition: opacity var(--duration-fast), fill var(--duration-fast); transform-box: fill-box; transform-origin: bottom; animation: bar-grow 640ms var(--ease-out) backwards; }
+@keyframes bar-grow { from { transform: scaleY(0); } to { transform: none; } }
 .chart__bar.active { fill: var(--primary-hover); }
 .chart__bar.dim { opacity: 0.55; }
 .chart__zero { fill: var(--border-strong); }
@@ -84,6 +86,6 @@ const showLabel = (i: number) => i === props.data.length - 1 || (i % step.value 
 .chart__labels { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; }
 .chart__labels span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--text-subtle); white-space: nowrap; visibility: hidden; }
 .chart__labels span.show { visibility: visible; }
-.chart__tip { position: absolute; transform: translateX(-50%); pointer-events: none; padding: 6px 10px; border-radius: var(--radius-md); background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-md); display: flex; flex-direction: column; white-space: nowrap; font-size: var(--text-sm); z-index: 2; }
+.chart__tip { animation: ui-fade 120ms ease-out; position: absolute; transform: translateX(-50%); pointer-events: none; padding: 6px 10px; border-radius: var(--radius-md); background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-md); display: flex; flex-direction: column; white-space: nowrap; font-size: var(--text-sm); z-index: 2; }
 .chart__tip span { color: var(--text-muted); font-size: var(--text-xs); }
 </style>

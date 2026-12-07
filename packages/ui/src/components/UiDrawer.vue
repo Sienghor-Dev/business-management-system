@@ -26,7 +26,7 @@ useOverlay(toRef(open), panel, () => (open.value = false));
           :initial="{ x: side === 'right' ? '100%' : '-100%' }"
           :animate="{ x: 0 }"
           :exit="{ x: side === 'right' ? '100%' : '-100%' }"
-          :transition="{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }"
+          :transition="{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }"
         >
           <header class="drawer__head">
             <div>
@@ -46,10 +46,17 @@ useOverlay(toRef(open), panel, () => (open.value = false));
 .drawer-root { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; justify-content: flex-end; }
 .drawer-root--left { justify-content: flex-start; }
 .drawer-overlay { position: absolute; inset: 0; background: var(--overlay); backdrop-filter: blur(2px); }
-.drawer { position: relative; max-width: 100vw; height: 100%; display: flex; flex-direction: column; background: var(--surface-raised); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); outline: none; }
-.drawer__head { display: flex; justify-content: space-between; gap: var(--space-4); padding: var(--space-5) var(--space-6); border-bottom: 1px solid var(--border); }
+.drawer { position: relative; max-width: 100vw; height: 100%; padding-right: env(safe-area-inset-right); display: flex; flex-direction: column; background: var(--surface-raised); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); outline: none; }
+.drawer__head { display: flex; justify-content: space-between; gap: var(--space-4); padding: calc(var(--space-5) + env(safe-area-inset-top)) var(--space-6) var(--space-5); border-bottom: 1px solid var(--border); }
 .drawer__title { font-size: var(--text-lg); }
 .drawer__desc { margin-top: 4px; color: var(--text-muted); }
-.drawer__body { flex: 1; overflow-y: auto; padding: var(--space-5) var(--space-6); }
-.drawer__foot { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-6); border-top: 1px solid var(--border); background: var(--surface-sunken); }
+.drawer__body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-5) var(--space-6) calc(var(--space-5) + env(safe-area-inset-bottom)); }
+.drawer__body:has(+ .drawer__foot) { padding-bottom: var(--space-5); }
+.drawer__foot { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface-sunken); }
+@media (max-width: 720px) {
+  .drawer { width: 100vw !important; border-left: 0; }
+  .drawer__head, .drawer__body { padding-left: var(--space-4); padding-right: var(--space-4); }
+  .drawer__foot { padding-left: var(--space-4); padding-right: var(--space-4); }
+  .drawer__foot > :deep(*) { flex: 1 1 0; min-width: max-content; }
+}
 </style>
