@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Bell, Building2, Check, ChevronsUpDown, LogOut, Monitor, Moon, Shield, Sun, User } from 'lucide-vue-next';
+import { Bell, Building2, Check, ChevronsUpDown, CloudOff, LogOut, Monitor, Moon, Shield, Sun, User } from 'lucide-vue-next';
 import { useQueryClient } from '@tanstack/vue-query';
-import { UiAvatar, UiDropdown, UiSidebar, UiTopNavigation, formatRelative } from '@bms/ui';
+import { UiAvatar, UiDropdown, UiSidebar, UiTopNavigation, formatRelative, useConfirm } from '@bms/ui';
+import { online } from '@/app/connectivity';
+import { useOfflineSelling } from '@/modules/sales/offline/sync';
+import { pendingOnDevice } from '@/modules/sales/offline/queue';
 import { useSession } from '@/app/session';
 import { buildNavigation } from '@/app/navigation';
 import { colorMode } from '@/app/theme';
@@ -11,6 +14,9 @@ import { api } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
 
 const session = useSession();
+const confirm = useConfirm();
+// Offline selling (Advanced POS): keep the till's catalogue fresh and send sales made offline.
+useOfflineSelling();
 const route = useRoute();
 const router = useRouter();
 const qc = useQueryClient();
@@ -22,7 +28,7 @@ const setCollapsed = (v: boolean) => {
   localStorage.setItem('bms.sidebar', v ? 'collapsed' : 'expanded');
 };
 
-interface Notification { id: string; title: string; body: string | null; readAt: string | null; createdAt: string; type: string; data: { productId?: string } | null }
+interface Notification { id: string; title: string; body: string | null; readAt: string | null; createdAt: string; type: string; data: { productId?: string; path?: string } | null }
 const notifications = useApiQuery(['notifications'], () => api.get<{ data: Notification[]; meta: { unread: number } }>('/notifications'), { refetchInterval: 60_000 });
 const markAll = useApiMutation(() => api.post('/notifications/read-all'), { invalidate: [['notifications']] });
 const openNotification = async (n: Notification) => {
@@ -30,6 +36,7 @@ const openNotification = async (n: Notification) => {
   if (!n.readAt) await api.post(`/notifications/${n.id}/read`).catch(() => undefined);
   qc.invalidateQueries({ queryKey: [session.organizationId, 'notifications'] });
   if (n.data?.productId) router.push(`/products/${n.data.productId}`);
+  else if (n.data?.path?.startsWith('/')) router.push(n.data.path);
 };
 
 async function switchBusiness(id: string) {
@@ -39,6 +46,16 @@ async function switchBusiness(id: string) {
   router.push('/');
 }
 async function signOut() {
+  // Sales made offline stay on this device after sign-out, but only their cashier can send them.
+  if (pendingOnDevice.value) {
+    const ok = await confirm({
+      title: 'Sales are waiting to be sent',
+      message: `${pendingOnDevice.value} sale${pendingOnDevice.value === 1 ? ' made' : 's made'} offline on this device ${pendingOnDevice.value === 1 ? 'has' : 'have'} not reached the server yet. They stay on this device and are sent when their cashier signs in again online.`,
+      confirmLabel: 'Sign out anyway',
+      tone: 'danger',
+    });
+    if (!ok) return;
+  }
   await session.signOut();
   qc.clear();
   router.push('/login');
@@ -85,6 +102,7 @@ const trialDays = computed(() => (trial.value?.trialEndsAt ? Math.max(0, Math.ce
               </button>
             </template>
           </UiDropdown>
+          <span v-if="!online" class="offline-pill" role="status"><CloudOff aria-hidden="true" /> Offline</span>
           <span v-if="trial" class="trial-pill">{{ trial.planName }} trial · {{ trialDays }} day{{ trialDays === 1 ? '' : 's' }} left</span>
         </template>
         <template #end>
@@ -161,6 +179,8 @@ const trialDays = computed(() => (trial.value?.trialEndsAt ? Math.max(0, Math.ce
 .mode-icon-leave-to { opacity: 0; transform: rotate(90deg) scale(0.6); }
 .dd-label { padding: 6px 10px; font-size: var(--text-xs); color: var(--text-subtle); text-transform: uppercase; letter-spacing: 0.05em; }
 .trial-pill { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: var(--text-xs); padding: 4px 10px; border-radius: 99px; background: var(--info-soft); color: var(--info-text); font-weight: var(--weight-medium); white-space: nowrap; }
+.offline-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; background: var(--warning-soft); color: var(--warning-text); font-size: var(--text-sm); font-weight: var(--weight-semibold); animation: ui-pop var(--duration-normal) var(--ease-spring) backwards; }
+.offline-pill svg { width: 14px; height: 14px; }
 .bell { position: relative; }
 .bell__dot { position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 10px; font-weight: var(--weight-semibold); display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg); animation: ui-pop 320ms var(--ease-spring) backwards; }
 .notif-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px 8px; }

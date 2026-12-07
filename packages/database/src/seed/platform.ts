@@ -85,6 +85,16 @@ export const INITIAL_PLANS: PlanSeed[] = [
     features: ['crm.loyalty'],
     prices: [{ currency: 'USD', amount: '9.0000', interval: 'month' }],
   },
+  {
+    code: 'pos_advanced',
+    name: 'Advanced POS',
+    description: 'Keep selling when the internet drops; sales sync when it returns.',
+    isAddon: true,
+    trialDays: 14,
+    sortOrder: 50,
+    features: ['pos_advanced.offline'],
+    prices: [{ currency: 'USD', amount: '12.0000', interval: 'month' }],
+  },
 ];
 
 /** Idempotent: safe to run on every deploy. */

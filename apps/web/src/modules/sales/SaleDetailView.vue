@@ -49,6 +49,12 @@ const methodLabel: Record<string, string> = { cash: 'Cash', card: 'Card', bank_t
 function print() {
   window.open(`/sales/${id.value}/receipt?print=1`, '_blank', 'noopener');
 }
+const OFFLINE_FLAG: Record<string, string> = {
+  stock_below_zero: 'stock went below zero',
+  price_changed: 'a price changed while offline',
+  total_differs: 'the total differs from what the till charged',
+  register_closed: 'the register was closed before it synced',
+};
 </script>
 <template>
   <div class="page">
@@ -67,6 +73,14 @@ function print() {
         <template v-if="sale.loyaltyPointsRedeemed"> · used {{ sale.loyaltyPointsRedeemed.toLocaleString() }} points</template>
         <template v-if="sale.loyaltyPointsEarned"> · earned {{ sale.loyaltyPointsEarned.toLocaleString() }} points</template>
       </p>
+      <UiAlert v-if="sale.soldOffline" :tone="sale.offlineFlags?.length && !sale.offlineReviewedAt ? 'warning' : 'info'" :title="`Made offline as ${sale.offlineRef}`" class="mb">
+        Sold {{ formatDateTime(sale.completedAt, session.timezone) }}, reached the server {{ formatDateTime(sale.syncedAt, session.timezone) }}.
+        <template v-if="sale.offlineFlags?.length">
+          To check: {{ sale.offlineFlags.map((f) => OFFLINE_FLAG[f] ?? f).join('; ') }}<template v-if="sale.offlineChargedTotal && Number(sale.offlineChargedTotal) !== Number(sale.total)"> (the till charged {{ formatMoney(sale.offlineChargedTotal, sale.currency) }})</template>.
+          <template v-if="sale.offlineReviewedAt"> Checked {{ formatDateTime(sale.offlineReviewedAt, session.timezone) }}<template v-if="sale.offlineReviewNote">: {{ sale.offlineReviewNote }}</template>.</template>
+          <RouterLink v-else-if="session.can('sales.offline_review')" to="/sales/offline-review">Review</RouterLink>
+        </template>
+      </UiAlert>
       <UiAlert v-if="sale.status === 'voided'" tone="danger" title="This sale was voided" class="mb">{{ sale.voidReason }} · {{ formatDateTime(sale.voidedAt, session.timezone) }}</UiAlert>
       <div class="split">
         <div class="ui-stack">

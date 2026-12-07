@@ -17,6 +17,17 @@ export const saleLineInput = z.object({
   discountPercent: percentString.optional(),
 });
 
+/**
+ * Offline selling (Advanced POS): the till made this sale without internet and sends it now. The sale is
+ * recorded at `soldAt`; `chargedTotal` is what the till charged, so a difference can be flagged.
+ */
+export const offlineSaleInfo = z.object({
+  ref: z.string().regex(/^OFF-[A-Z0-9]{2,12}-\d{1,8}$/, 'Offline receipt number such as OFF-K3F9-12'),
+  soldAt: z.iso.datetime({ offset: true }),
+  chargedTotal: nonNegativeMoney,
+});
+export type OfflineSaleInfo = z.infer<typeof offlineSaleInfo>;
+
 export const completeSaleSchema = z.object({
   locationId: uuid.optional(),
   lines: z.array(saleLineInput).min(1).max(300),
@@ -33,6 +44,7 @@ export const completeSaleSchema = z.object({
    * riel ($7 + 1,300 ៛). Defaults to riel when the business handles riel, otherwise the sale currency.
    */
   changeIn: z.union([currencyCode, z.literal('split')]).optional(),
+  offline: offlineSaleInfo.optional(),
   payments: z
     .array(
       z.object({
@@ -48,7 +60,12 @@ export const completeSaleSchema = z.object({
 });
 export type CompleteSaleInput = z.infer<typeof completeSaleSchema>;
 
-export const quoteSaleSchema = completeSaleSchema.omit({ payments: true }).extend({ payments: completeSaleSchema.shape.payments.optional() });
+export const quoteSaleSchema = completeSaleSchema.omit({ payments: true, offline: true }).extend({ payments: completeSaleSchema.shape.payments.optional() });
+
+/** A manager has checked a flagged offline sale. */
+export const offlineReviewSchema = z.object({ note: optionalText(500) });
+/** A manager has dealt with a refused offline sale by hand (re-entered it, refunded the customer, …). */
+export const offlineIssueResolveSchema = z.object({ note: requiredText(500) });
 
 /** Automatic promotion: "10% off these products from Dec 1 to 31, first 100 units, max 2 per sale". */
 export const promotionSchema = z

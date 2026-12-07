@@ -1,4 +1,5 @@
-import { BusinessRuleError, add, allocate, dec, div, gt, lt, mul, round, sub, sum, type DecimalInput } from '@bms/shared';
+import { add, allocate, dec, div, gt, lt, mul, round, sub, sum, type DecimalInput } from './decimal';
+import { BusinessRuleError } from './errors';
 
 export interface PricedLine {
   productId: string;

@@ -10,8 +10,8 @@ export class NotificationService {
   async list() {
     const t = this.scope.tenant;
     const rows = await this.repo.recentFor(t.userId);
-    // Low-stock alerts are only relevant to people who can see stock.
-    const visible = rows.filter((r) => r.type !== 'low_stock' || can(t, 'stock.view'));
+    // Low-stock alerts are only relevant to people who can see stock; offline reviews to those who review them.
+    const visible = rows.filter((r) => (r.type !== 'low_stock' || can(t, 'stock.view')) && (r.type !== 'offline_review' || can(t, 'sales.offline_review')));
     return { rows: visible, unread: visible.filter((r) => !r.readAt).length };
   }
 

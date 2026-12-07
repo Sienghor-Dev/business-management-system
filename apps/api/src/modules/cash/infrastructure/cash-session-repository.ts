@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, lte, or, sql } from 'drizzle-orm';
 import { tables } from '@bms/database';
 import { rowsOf } from '../../../shared/sequences';
 import { TenantRepository } from '../../../shared/repository';
@@ -18,6 +18,24 @@ export class CashSessionRepository extends TenantRepository {
       .from(tables.cashSessions)
       .where(and(eq(tables.cashSessions.organizationId, this.organizationId), eq(tables.cashSessions.cashierId, cashierId), eq(tables.cashSessions.status, 'open')));
     return s?.id ?? null;
+  }
+
+  /** The cashier's register session that was open at `at` (offline sales arrive after the fact). */
+  async sessionCovering(cashierId: string, at: Date) {
+    const [s] = await this.db
+      .select({ id: tables.cashSessions.id, status: tables.cashSessions.status })
+      .from(tables.cashSessions)
+      .where(
+        and(
+          eq(tables.cashSessions.organizationId, this.organizationId),
+          eq(tables.cashSessions.cashierId, cashierId),
+          lte(tables.cashSessions.openedAt, at),
+          or(isNull(tables.cashSessions.closedAt), gte(tables.cashSessions.closedAt, at)),
+        ),
+      )
+      .orderBy(desc(tables.cashSessions.openedAt))
+      .limit(1);
+    return s ?? null;
   }
 
   private session(id: string) {

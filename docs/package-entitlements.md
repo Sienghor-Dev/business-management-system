@@ -44,23 +44,26 @@ pending ─▶ trial ─▶ active ─▶ past_due ─▶ grace_period ─▶ ex
 
 ## Initial matrix (seed)
 
-| Feature | Free | Finance & Accounting (add-on, 14-day trial) | Payroll (hidden add-on) | Multi-warehouse (add-on) | CRM & Loyalty (add-on, 14-day trial) |
-|---|:-:|:-:|:-:|:-:|:-:|
-| core.users / core.settings / core.audit | ✓ | (core) | (core) | (core) | (core) |
-| inventory.products / stock / counts / transfers | ✓ | | | | |
-| sales.pos / sales.refunds | ✓ | | | | |
-| reports.basic | ✓ | | | | |
-| crm.customers (profiles, purchase history, CSV import/export, customer at the till) | ✓ | | | | |
-| crm.loyalty (points earned and spent at the till) | | | | | ✓ |
-| finance.purchasing / costing / expenses / ledger / cash_bank / cash_closing / closing / receivables / reports | | ✓ | | | |
-| tax.engine / tax.reports | | ✓ | | | |
-| payroll.core | | ✓ (bundled) | ✓ | | |
-| multi_location.locations | | | | ✓ | |
-| Limits | 5 users · 2,000 products · 1 location | 15 users | — | unlimited locations | — |
+| Feature | Free | Finance & Accounting (add-on, 14-day trial) | Payroll (hidden add-on) | Multi-warehouse (add-on) | CRM & Loyalty (add-on, 14-day trial) | Advanced POS (add-on, 14-day trial) |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| core.users / core.settings / core.audit | ✓ | (core) | (core) | (core) | (core) | (core) |
+| inventory.products / stock / counts / transfers | ✓ | | | | | |
+| sales.pos / sales.refunds | ✓ | | | | | |
+| reports.basic | ✓ | | | | | |
+| crm.customers (profiles, purchase history, CSV import/export, customer at the till) | ✓ | | | | | |
+| crm.loyalty (points earned and spent at the till) | | | | | ✓ | |
+| finance.purchasing / costing / expenses / ledger / cash_bank / cash_closing / closing / receivables / reports | | ✓ | | | | |
+| tax.engine / tax.reports | | ✓ | | | | |
+| payroll.core | | ✓ (bundled) | ✓ | | | |
+| multi_location.locations | | | | ✓ | | |
+| pos_advanced.offline (sell without internet; sales sync later) | | | | | | ✓ |
+| Limits | 5 users · 2,000 products · 1 location | 15 users | — | unlimited locations | — | — |
 
-Prices in the seed (USD 29/month Finance, USD 15/month Multi-warehouse, USD 12/month Payroll, USD 9/month CRM & Loyalty) are placeholders for platform admins to change.
+Prices in the seed (USD 29/month Finance, USD 15/month Multi-warehouse, USD 12/month Payroll, USD 9/month CRM & Loyalty, USD 12/month Advanced POS) are placeholders for platform admins to change.
 
 Customers are split between two packages: profiles are **CRM** (`crm.customers`, Free), selling on credit and receiving payments stay in **Finance** (`finance.receivables`: the Pay later method, `/finance/customers*`, `/finance/customer-payments`, aging). Migration `0012` moved `customers.view`/`customers.manage` to `crm.customers`, added `customers.create` (cashiers add customers at the till) and `loyalty.manage`, and granted them to existing roles. Rules and open questions: `docs/plans/crm-customers.md`.
+
+Offline selling is the first piece of **Advanced POS** (`pos_advanced.offline`). Migration `0013` makes the module available, adds the feature and `sales.offline_review` (granted to Admin and Manager roles). Rules: `docs/plans/offline-selling.md`.
 
 ## Activation at registration and on plan changes (Phase 8)
 

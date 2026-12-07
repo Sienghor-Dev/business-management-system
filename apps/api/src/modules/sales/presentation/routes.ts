@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { completeSaleSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
+import { completeSaleSchema, offlineIssueResolveSchema, offlineReviewSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
 import type { AppEnv } from '../../../config/env';
-import { requires, scopeOf } from '../../../middleware/tenant';
+import { requires, requiresFeature, scopeOf } from '../../../middleware/tenant';
 import { created, ok, pageMeta, paginated } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
 import { SaleQueries } from '../infrastructure/sale-queries';
@@ -38,6 +38,15 @@ export const salesRoutes = new Hono<AppEnv>()
     const sale = await sales(c).complete(c.req.valid('json'), key);
     return sale.replayed ? ok(c, sale) : created(c, sale);
   })
+  /** Offline selling (Advanced POS): what the till keeps on the device, and the manager's review of synced sales. */
+  .get('/sales/offline-snapshot', requires('sales.create'), requiresFeature('pos_advanced.offline'), async (c) => ok(c, await sales(c).offlineSnapshot()))
+  .get('/sales/offline-review', requires('sales.offline_review'), async (c) => ok(c, await sales(c).offlineReview()))
+  .post('/sales/offline-issues/:id/resolve', requires('sales.offline_review'), validate('param', idParam), validate('json', offlineIssueResolveSchema), async (c) =>
+    ok(c, await sales(c).resolveOfflineIssue(c.req.valid('param').id, c.req.valid('json').note)),
+  )
+  .post('/sales/:id/offline-review', requires('sales.offline_review'), validate('param', idParam), validate('json', offlineReviewSchema), async (c) =>
+    ok(c, await sales(c).markOfflineReviewed(c.req.valid('param').id, c.req.valid('json').note ?? null)),
+  )
   .get('/sales/:id', requires('sales.view', 'sales.view_all'), validate('param', idParam), async (c) => ok(c, await sales(c).get(c.req.valid('param').id)))
   .get('/sales/:id/receipt', requires('sales.view', 'sales.view_all'), validate('param', idParam), async (c) => ok(c, await sales(c).receipt(c.req.valid('param').id)))
   .post('/sales/:id/void', requires('sales.void'), validate('param', idParam), validate('json', voidSaleSchema), async (c) =>

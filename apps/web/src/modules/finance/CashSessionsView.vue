@@ -7,6 +7,7 @@ import { api } from '@/app/api';
 import { useAccounts } from '@/app/finance';
 import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
+import { pending as offlinePending, syncPending, syncing as offlineSyncing } from '@/modules/sales/offline/queue';
 
 /** One drawer per currency: float, cash in, change out, refunds, pay-ins/outs and the count. */
 interface Drawer { currency: string; accountName: string; openingFloat: string; cashIn: string; changeOut: string; refunds: string; payIns: string; payOuts: string; expectedCash: string | null; countedCash: string | null; variance: string | null; rate: string | null; varianceBase: string | null }
@@ -118,10 +119,14 @@ const net = (d: Drawer) => sub(d.payIns, d.payOuts).toFixed(4);
           <UiFormField :label="`${d.currency} counted`" :hint="`Expected ${formatMoney(d.expectedCash, d.currency)}`"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="counts[d.currency]" :currency="d.currency" :autofocus="d.currency === cur" /></template></UiFormField>
           <p v-if="varianceOf(d)" class="count__var" :class="varianceOf(d)!.eq(0) ? 'ok' : 'off'">{{ varianceOf(d)!.eq(0) ? 'Balances' : `${varianceOf(d)!.gt(0) ? 'Over' : 'Short'} by ${formatMoney(varianceOf(d)!.abs().toFixed(4), d.currency)}` }}</p>
         </div>
+        <UiAlert v-if="offlinePending.length" tone="danger" title="Offline sales are still on this device">
+          {{ offlinePending.length }} sale{{ offlinePending.length === 1 ? '' : 's' }} made offline {{ offlinePending.length === 1 ? 'has' : 'have' }} not reached the server, so the expected cash is not complete yet.
+          <button type="button" class="ui-link-button" :disabled="offlineSyncing" @click="syncPending()">{{ offlineSyncing ? 'Sending…' : 'Send them now' }}</button>
+        </UiAlert>
         <UiAlert v-if="drawers.some((d) => varianceOf(d) && !varianceOf(d)!.eq(0))" tone="warning">A manager reviews variances above the threshold.</UiAlert>
         <UiFormField label="Note"><template #default="{ id }"><UiTextarea :id="id" v-model="note" :rows="2" /></template></UiFormField>
       </div>
-      <template #footer><UiButton @click="closeOpen = false">Cancel</UiButton><UiButton variant="primary" :disabled="!allCounted" :loading="close.isPending.value" @click="close.mutate(undefined)">Close register</UiButton></template>
+      <template #footer><UiButton @click="closeOpen = false">Cancel</UiButton><UiButton variant="primary" :disabled="!allCounted || offlinePending.length > 0" :loading="close.isPending.value" @click="close.mutate(undefined)">Close register</UiButton></template>
     </UiModal>
   </div>
 </template>
