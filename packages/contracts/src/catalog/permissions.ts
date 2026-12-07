@@ -79,12 +79,15 @@ export const PERMISSIONS = [
   p('cash.reconcile', 'finance.cash_bank', 'Cash & bank', 'Reconcile bank accounts'),
   p('cash_sessions.operate', 'finance.cash_closing', 'Cash & bank', 'Open and close own cash register session'),
   p('cash_sessions.approve', 'finance.cash_closing', 'Cash & bank', 'Approve cash closings and variances'),
-  p('customers.view', 'finance.receivables', 'Receivables', 'View customers and balances'),
-  p('customers.manage', 'finance.receivables', 'Receivables', 'Manage customers, credit sales and payments'),
   p('opening_balances.manage', 'finance.closing', 'Accounting', 'Enter and post opening balances'),
   p('periods.close', 'finance.closing', 'Accounting', 'Close accounting periods'),
   p('periods.reopen', 'finance.closing', 'Accounting', 'Reopen closed accounting periods'),
   p('finance_reports.view', 'finance.reports', 'Reports', 'View financial statements and reports'),
+  // Customers (CRM). Credit sales and customer payments additionally need Finance (finance.receivables).
+  p('customers.view', 'crm.customers', 'Customers', 'View customers and their purchase history'),
+  p('customers.create', 'crm.customers', 'Customers', 'Add a customer at the till'),
+  p('customers.manage', 'crm.customers', 'Customers', 'Add, edit and import customers; receive customer payments (with Finance)'),
+  p('loyalty.manage', 'crm.loyalty', 'Customers', 'Set loyalty rules and adjust customer points'),
   // Tax
   p('tax.view', 'tax.engine', 'Tax', 'View tax configuration'),
   p('tax.manage', 'tax.engine', 'Tax', 'Change tax codes, rates and profiles'),
@@ -140,7 +143,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'sales.view', 'sales.view_all', 'sales.create', 'sales.discount', 'sales.void', 'sales.refund', 'promotions.view', 'promotions.manage',
       'reports.inventory', 'reports.sales',
       'suppliers.view', 'purchases.view', 'expenses.view', 'expenses.approve', 'cash.view',
-      'cash_sessions.operate', 'cash_sessions.approve', 'customers.view', 'finance_reports.view',
+      'cash_sessions.operate', 'cash_sessions.approve', 'customers.view', 'customers.create', 'customers.manage', 'loyalty.manage', 'finance_reports.view',
     ],
   },
   {
@@ -153,7 +156,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
     key: 'cashier',
     name: 'Cashier',
     description: 'Completes sales and operates the cash register.',
-    permissions: ['dashboard.view', 'products.view', 'stock.view', 'sales.view', 'sales.create', 'cash_sessions.operate', 'customers.view'],
+    permissions: ['dashboard.view', 'products.view', 'stock.view', 'sales.view', 'sales.create', 'cash_sessions.operate', 'customers.view', 'customers.create'],
   },
   {
     key: 'viewer',

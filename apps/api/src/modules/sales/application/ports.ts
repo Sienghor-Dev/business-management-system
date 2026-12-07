@@ -26,3 +26,15 @@ export const registerCashSessionLocator = (l: CashSessionLocator) => {
   sessionLocator = l;
 };
 export const getCashSessionLocator = () => sessionLocator;
+
+/** Loyalty points — implemented by CRM. `rules` is null when the business has no active programme. */
+export interface LoyaltyProgram {
+  rules(tx: DbExecutor, scope: ServiceScope): Promise<{ spendPerPoint: string; pointValue: string; minRedeemPoints: number } | null>;
+  /** The customer's points; `lock` holds the customer row until the sale's transaction ends. */
+  balance(tx: DbExecutor, scope: ServiceScope, customerId: string, opts: { lock: boolean }): Promise<number | null>;
+}
+let loyalty: LoyaltyProgram | null = null;
+export const registerLoyaltyProgram = (p: LoyaltyProgram) => {
+  loyalty = p;
+};
+export const getLoyaltyProgram = () => loyalty;

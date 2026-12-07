@@ -188,6 +188,9 @@ export const approveSessionSchema = z.object({ note: optionalText(500) });
 export const customerSchema = z.object({
   code: optionalText(40), name: requiredText(200), phone: optionalText(40), email: z.email().optional().nullable().or(z.literal('').transform(() => null)),
   taxId: optionalText(40), address: optionalText(500), creditLimit: nonNegativeMoney.optional().nullable(), paymentTermsDays: z.coerce.number().int().min(0).max(365).default(0), active: z.boolean().default(true),
+  birthday: isoDate.optional().nullable().or(z.literal('').transform(() => null)),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  notes: optionalText(2000),
 });
 export const customerPaymentSchema = z.object({ saleId: uuid, paymentDate: isoDate, cashAccountId: uuid, amount: positiveMoney, reference: optionalText(80) });
 

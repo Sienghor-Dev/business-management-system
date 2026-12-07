@@ -25,6 +25,8 @@ export const completeSaleSchema = z.object({
   orderDiscountPercent: percentString.optional(),
   customerId: uuid.optional().nullable(),
   customerName: optionalText(160),
+  /** Loyalty points the customer uses on this sale (CRM & Loyalty); needs `customerId`. */
+  redeemPoints: z.coerce.number().int().min(0).max(100_000_000).default(0),
   note: optionalText(500),
   /**
    * Currency the change is handed back in: a currency code, or "split" for whole dollars plus the rest in
@@ -90,4 +92,5 @@ export const saleListQuery = paginationQuery.extend({
   locationId: uuid.optional(),
   /** Sales that include this product (or, for a product with variants, any of its variants). */
   productId: uuid.optional(),
+  customerId: uuid.optional(),
 });

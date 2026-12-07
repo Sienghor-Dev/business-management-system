@@ -406,10 +406,16 @@ export const customers = pgTable(
     creditLimit: money(),
     paymentTermsDays: integer().notNull().default(0),
     active: boolean().notNull().default(true),
+    /** CRM profile (Free plan). */
+    birthday: date(),
+    tags: text().array().notNull().default(sql`'{}'::text[]`),
+    notes: text(),
+    /** Loyalty points balance; the ledger is `loyalty_transactions`. May go below zero after a refund. */
+    loyaltyPoints: integer().notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index().on(t.organizationId, t.name)],
+  (t) => [index().on(t.organizationId, t.name), index().on(t.organizationId, t.phone)],
 );
 
 export const customerPayments = pgTable(

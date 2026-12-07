@@ -29,6 +29,8 @@ const routes: RouteRecordRaw[] = [
   { path: '/sales/:id', component: () => import('@/modules/sales/SaleDetailView.vue'), meta: { permission: ['sales.view', 'sales.view_all'], feature: 'sales.pos', title: 'Sale' } },
   { path: '/sales/:id/receipt', component: () => import('@/modules/sales/ReceiptView.vue'), meta: { permission: ['sales.view', 'sales.view_all'], layout: 'bare', title: 'Receipt' } },
 
+  { path: '/customers', component: () => import('@/modules/crm/CustomersView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customers' } },
+  { path: '/customers/:id', component: () => import('@/modules/crm/CustomerDetailView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customer' } },
   { path: '/products', component: () => import('@/modules/products/ProductsView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Products' } },
   { path: '/products/:id', component: () => import('@/modules/products/ProductDetailView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Product' } },
   { path: '/categories', component: () => import('@/modules/products/CategoriesView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Categories' } },
@@ -52,7 +54,8 @@ const routes: RouteRecordRaw[] = [
   { path: '/finance/journals', component: () => import('@/modules/finance/JournalsView.vue'), meta: { permission: ['accounts.view'], feature: 'finance.ledger', title: 'Journal & ledger' } },
   { path: '/finance/closing', component: () => import('@/modules/finance/ClosingView.vue'), meta: { permission: ['opening_balances.manage', 'periods.close'], feature: 'finance.closing', title: 'Opening & closing' } },
   { path: '/finance/tax', component: () => import('@/modules/finance/TaxView.vue'), meta: { permission: ['tax.view', 'tax.manage'], feature: 'tax.engine', title: 'Tax' } },
-  { path: '/finance/customers', component: () => import('@/modules/finance/CustomersView.vue'), meta: { permission: ['customers.view'], feature: 'finance.receivables', title: 'Customers' } },
+  // Customers moved to CRM (Free plan); the old Finance address still works.
+  { path: '/finance/customers', redirect: '/customers' },
   { path: '/finance/reports', component: () => import('@/modules/finance/FinancialReportsView.vue'), meta: { permission: ['finance_reports.view', 'tax_reports.view'], feature: 'finance.reports', title: 'Financial reports' } },
   { path: '/payroll', component: () => import('@/modules/payroll/PayrollView.vue'), meta: { permission: ['payroll.view', 'employees.view'], feature: 'payroll.core', title: 'Payroll' } },
   { path: '/payroll/runs/:id', component: () => import('@/modules/payroll/PayrollRunView.vue'), meta: { permission: ['payroll.view'], feature: 'payroll.core', title: 'Payroll run' } },
