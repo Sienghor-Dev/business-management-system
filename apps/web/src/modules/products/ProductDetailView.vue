@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { Archive, ArchiveRestore, Layers, Pencil, Plus, Trash2, Truck } from 'lucide-vue-next';
+import { Archive, ArchiveRestore, Layers, Pencil, Plus, Receipt, Trash2, Truck } from 'lucide-vue-next';
 import { UiButton, UiCard, UiDataTable, UiFormField, UiModal, UiPageHeader, UiPermissionGate, UiSkeleton, UiStatusBadge, UiTextInput, UiCurrencyInput, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
 import { api, type Paged } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
@@ -47,6 +47,7 @@ const createVariants = useApiMutation(
       <UiPageHeader :title="p.name" :breadcrumbs="[{ label: 'Products', to: '/products' }, { label: p.sku }]">
         <template #badge><UiStatusBadge :status="p.status" /></template>
         <template #actions>
+          <UiPermissionGate :permission="['sales.view', 'sales.view_all']"><RouterLink :to="`/sales?productId=${p.id}`" class="ui-btn"><Receipt /> Sales</RouterLink></UiPermissionGate>
           <UiPermissionGate permission="stock.receive"><RouterLink v-if="p.trackInventory && !p.hasVariants" :to="`/inventory/operations/new?type=receipt&productId=${p.id}`" class="ui-btn"><Truck /> Receive</RouterLink></UiPermissionGate>
           <UiPermissionGate permission="products.create"><UiButton v-if="!p.parentId && p.productType === 'stock'" :icon="Layers" @click="openVariants">Add variants</UiButton></UiPermissionGate>
           <UiPermissionGate permission="products.deactivate">

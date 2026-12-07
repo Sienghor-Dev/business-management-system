@@ -6,7 +6,7 @@ import { rowsOf } from '../../../shared/sequences';
 export class SaleQueries {
   constructor(private readonly scope: ServiceScope) {}
 
-  async list(q: { page: number; pageSize: number; search?: string; from?: string; to?: string; status: 'completed' | 'voided' | 'all'; cashierId?: string; locationId?: string }) {
+  async list(q: { page: number; pageSize: number; search?: string; from?: string; to?: string; status: 'completed' | 'voided' | 'all'; cashierId?: string; locationId?: string; productId?: string }) {
     const t = this.scope.tenant;
     const conds: SQL[] = [sql`s.organization_id = ${t.organizationId}`];
     // Cashiers see their own sales only.
@@ -16,6 +16,11 @@ export class SaleQueries {
     if (q.locationId) conds.push(sql`s.location_id = ${q.locationId}`);
     if (q.from) conds.push(sql`s.business_date >= ${q.from}`);
     if (q.to) conds.push(sql`s.business_date <= ${q.to}`);
+    // A product with variants is sold as its variants: match those lines too.
+    const lineOfProduct = q.productId
+      ? sql`sl.product_id IN (SELECT p.id FROM products p WHERE p.organization_id = ${t.organizationId} AND (p.id = ${q.productId} OR p.parent_id = ${q.productId}))`
+      : null;
+    if (lineOfProduct) conds.push(sql`EXISTS (SELECT 1 FROM sale_lines sl WHERE sl.sale_id = s.id AND ${lineOfProduct})`);
     if (q.search) {
       const like = `%${q.search.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
       conds.push(sql`(s.sale_no ILIKE ${like} OR s.customer_name ILIKE ${like})`);
@@ -27,6 +32,7 @@ export class SaleQueries {
                u.name AS cashier_name, l.name AS location_name,
                (SELECT count(*)::int FROM sale_lines sl WHERE sl.sale_id = s.id) AS line_count,
                (SELECT string_agg(DISTINCT sp.method, ',') FROM sale_payments sp WHERE sp.sale_id = s.id) AS methods,
+               ${lineOfProduct ? sql`(SELECT sum(sl.quantity)::text FROM sale_lines sl WHERE sl.sale_id = s.id AND ${lineOfProduct})` : sql`NULL`} AS product_quantity,
                count(*) OVER()::int AS total_count
         FROM sales s JOIN "user" u ON u.id = s.cashier_id JOIN locations l ON l.id = s.location_id
         WHERE ${sql.join(conds, sql` AND `)}
@@ -40,6 +46,7 @@ export class SaleQueries {
         refundedTotal: r.refunded_total, balanceDue: r.balance_due, discountTotal: r.discount_total, taxTotal: r.tax_total,
         customerName: r.customer_name, businessDate: r.business_date, completedAt: r.completed_at, cashierId: r.cashier_id,
         cashierName: r.cashier_name, locationName: r.location_name, lineCount: r.line_count, methods: (r.methods as string | null)?.split(',') ?? [],
+        ...(q.productId ? { productQuantity: r.product_quantity as string } : {}),
       })),
     };
   }

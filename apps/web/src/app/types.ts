@@ -20,6 +20,8 @@ export interface Movement {
 export interface SaleSummary {
   id: string; saleNo: string; status: 'completed' | 'voided'; currency: string; total: string; amountPaid: string; refundedTotal: string; balanceDue: string;
   customerName: string | null; businessDate: string; completedAt: string; cashierName: string; locationName: string; lineCount: number; methods: string[];
+  /** Quantity of the filtered product in this sale (only when filtering by product). */
+  productQuantity?: string;
 }
 export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null }
 export interface SaleDetail extends Omit<SaleSummary, 'lineCount' | 'methods'> {
