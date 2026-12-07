@@ -34,47 +34,51 @@ export function themeVariables(config: ThemeConfig, mode: ColorMode): Record<str
   for (const [k, v] of Object.entries(a)) vars[`--accent-${k}`] = v;
 
   const light = mode === 'light';
-  const surface = light ? '#ffffff' : n[900];
-  const bg = light ? n[50] : n[950];
+  // Dark mode is built in layers (page → card → raised) from the business's neutral, so every
+  // neutral family gets the same depth; borders and hovers sit between them.
+  const surface = light ? '#ffffff' : mix(n[900], n[950], 0.2);
+  const bg = light ? n[50] : mix(n[950], n[900], 0.22);
   vars['--bg'] = bg;
   vars['--surface'] = surface;
-  vars['--surface-raised'] = light ? '#ffffff' : n[800];
-  vars['--surface-sunken'] = light ? n[100] : '#0b1120';
-  vars['--surface-hover'] = light ? n[100] : n[800];
-  vars['--border'] = light ? n[200] : n[800];
-  vars['--border-strong'] = light ? n[300] : n[700];
+  vars['--surface-raised'] = light ? '#ffffff' : mix(n[900], n[800], 0.5);
+  vars['--surface-sunken'] = light ? n[100] : mix(n[950], n[900], 0.55);
+  vars['--surface-hover'] = light ? n[100] : mix(n[800], n[900], 0.3);
+  vars['--border'] = light ? n[200] : mix(n[800], n[900], 0.2);
+  vars['--border-strong'] = light ? n[300] : mix(n[700], n[800], 0.25);
   vars['--text'] = light ? n[900] : n[50];
-  vars['--text-muted'] = light ? n[600] : n[400];
-  vars['--text-subtle'] = light ? n[500] : n[500];
-  vars['--overlay'] = light ? 'rgb(15 23 42 / 0.38)' : 'rgb(2 6 23 / 0.66)';
+  vars['--text-muted'] = light ? n[600] : mix(n[300], n[400], 0.55);
+  vars['--text-subtle'] = light ? n[500] : mix(n[400], n[500], 0.35);
+  vars['--overlay'] = light ? 'rgb(15 23 42 / 0.38)' : 'rgb(0 0 0 / 0.62)';
 
-  // Solid primary (buttons) — needs 4.5:1 with its label.
-  const solidOrder: Shade[] = [600, 700, 800, 900];
+  // Solid primary (buttons) — needs 4.5:1 with its label. Dark mode starts a step brighter so
+  // buttons don't sink into the page.
+  const solidOrder: Shade[] = light ? [600, 700, 800, 900] : [500, 600, 700, 800, 900];
   const solid = accessibleShade(p, '#ffffff', 4.5, solidOrder);
   const onPrimary = contrastRatio(p[solid], '#ffffff') >= 4.5 ? '#ffffff' : n[950];
   const solidIdx = solidOrder.indexOf(solid);
   vars['--primary'] = p[solid];
-  vars['--primary-hover'] = p[solidOrder[Math.min(solidIdx + 1, solidOrder.length - 1)]!];
+  vars['--primary-hover'] = light ? p[solidOrder[Math.min(solidIdx + 1, solidOrder.length - 1)]!] : p[solidOrder[Math.max(solidIdx - 1, 0)]!];
   vars['--on-primary'] = onPrimary;
   // Primary-colored text/links on surfaces.
   vars['--primary-text'] = light ? p[accessibleShade(p, surface, 4.5, [600, 700, 800, 900])] : p[accessibleShade(p, surface, 4.5, [300, 200, 100, 50])];
-  vars['--primary-soft'] = light ? p[50] : mix(p[900], surface, 0.55);
-  vars['--primary-soft-border'] = light ? p[200] : p[800];
+  vars['--primary-soft'] = light ? p[50] : mix(p[500], surface, 0.84);
+  vars['--primary-soft-border'] = light ? p[200] : mix(p[400], surface, 0.62);
   vars['--accent'] = light ? a[accessibleShade(a, surface, 3, [500, 600, 700])] : a[400];
-  vars['--accent-soft'] = light ? a[50] : mix(a[900], surface, 0.55);
+  vars['--accent-soft'] = light ? a[50] : mix(a[500], surface, 0.84);
   vars['--focus-ring'] = light ? `${p[500]}66` : `${p[400]}80`;
 
   const status = {
-    success: ['#16a34a', '#15803d', '#f0fdf4', '#4ade80', '#052e16'],
-    warning: ['#d97706', '#b45309', '#fffbeb', '#fbbf24', '#2b1704'],
-    danger: ['#dc2626', '#b91c1c', '#fef2f2', '#f87171', '#2d0a0a'],
-    info: ['#2563eb', '#1d4ed8', '#eff6ff', '#60a5fa', '#0b1a3a'],
+    success: ['#16a34a', '#15803d', '#f0fdf4', '#4ade80'],
+    warning: ['#d97706', '#b45309', '#fffbeb', '#fbbf24'],
+    danger: ['#dc2626', '#b91c1c', '#fef2f2', '#f87171'],
+    info: ['#2563eb', '#1d4ed8', '#eff6ff', '#60a5fa'],
   } as const;
-  for (const [name, [base, strong, softLight, textDark, softDark]] of Object.entries(status)) {
+  for (const [name, [base, strong, softLight, textDark]] of Object.entries(status)) {
     vars[`--${name}`] = base;
     vars[`--${name}-strong`] = strong;
     vars[`--${name}-text`] = light ? strong : textDark;
-    vars[`--${name}-soft`] = light ? softLight : softDark;
+    // Dark: a tint of the status color over the card, so alerts read as colored glass, not mud.
+    vars[`--${name}-soft`] = light ? softLight : mix(base, surface, 0.86);
   }
 
   const [r1, r2, r3, r4] = RADII[config.radius] ?? RADII.default;
@@ -87,9 +91,10 @@ export function themeVariables(config: ThemeConfig, mode: ColorMode): Record<str
   vars['--control-h-sm'] = compact ? '28px' : '32px';
   vars['--row-h'] = compact ? '40px' : '48px';
   vars['--density-gap'] = compact ? '12px' : '16px';
-  vars['--shadow-sm'] = light ? '0 1px 2px rgb(15 23 42 / 0.06)' : '0 1px 2px rgb(0 0 0 / 0.4)';
-  vars['--shadow-md'] = light ? '0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.05)' : '0 4px 16px -2px rgb(0 0 0 / 0.5)';
-  vars['--shadow-lg'] = light ? '0 20px 40px -12px rgb(15 23 42 / 0.18), 0 8px 16px -8px rgb(15 23 42 / 0.08)' : '0 24px 48px -12px rgb(0 0 0 / 0.65)';
+  // Light: soft, layered shadows. Dark: shadows barely show, so surfaces get a faint top highlight instead.
+  vars['--shadow-sm'] = light ? '0 1px 2px rgb(15 23 42 / 0.05), 0 1px 3px rgb(15 23 42 / 0.04)' : '0 1px 2px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.035)';
+  vars['--shadow-md'] = light ? '0 2px 4px -1px rgb(15 23 42 / 0.05), 0 10px 24px -6px rgb(15 23 42 / 0.1)' : '0 10px 28px -6px rgb(0 0 0 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.05)';
+  vars['--shadow-lg'] = light ? '0 24px 48px -12px rgb(15 23 42 / 0.2), 0 8px 16px -8px rgb(15 23 42 / 0.08)' : '0 28px 56px -12px rgb(0 0 0 / 0.75), inset 0 1px 0 rgb(255 255 255 / 0.06)';
   return vars;
 }
 

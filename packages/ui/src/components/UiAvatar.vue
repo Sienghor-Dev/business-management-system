@@ -9,5 +9,5 @@ const hue = computed(() => [...props.name].reduce((h, ch) => (h * 31 + ch.charCo
 </template>
 <style scoped>
 .avatar { display: inline-grid; place-items: center; border-radius: 999px; flex-shrink: 0; font-weight: var(--weight-semibold); letter-spacing: 0.02em; color: hsl(var(--h) 45% 32%); background: hsl(var(--h) 70% 92%); box-shadow: inset 0 0 0 1px hsl(var(--h) 40% 80%); }
-:global([data-theme='dark']) .avatar { color: hsl(var(--h) 70% 85%); background: hsl(var(--h) 35% 22%); box-shadow: inset 0 0 0 1px hsl(var(--h) 30% 32%); }
+[data-theme='dark'] .avatar { color: hsl(var(--h) 70% 85%); background: hsl(var(--h) 35% 22%); box-shadow: inset 0 0 0 1px hsl(var(--h) 30% 32%); }
 </style>

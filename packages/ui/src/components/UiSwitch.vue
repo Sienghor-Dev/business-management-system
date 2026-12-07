@@ -19,8 +19,10 @@ defineProps<{ label?: string; description?: string; disabled?: boolean }>();
 .switch__label { font-weight: var(--weight-medium); }
 .switch__desc { color: var(--text-muted); font-size: var(--text-sm); }
 .switch__track { width: 38px; height: 22px; border-radius: 99px; background: var(--border-strong); position: relative; flex-shrink: 0; transition: background-color var(--duration-normal) ease; }
-.switch__thumb { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 99px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); transition: transform var(--duration-normal) var(--ease-out); }
-input:checked + .switch__track { background: var(--primary); }
+.switch__thumb { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 99px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); transition: transform 260ms var(--ease-spring), width 160ms var(--ease-out); }
+.switch:not(.disabled):active .switch__thumb { width: 20px; }
 input:checked + .switch__track .switch__thumb { transform: translateX(16px); }
+.switch:not(.disabled):active input:checked + .switch__track .switch__thumb { transform: translateX(12px); }
+input:checked + .switch__track { background: var(--primary); }
 input:focus-visible + .switch__track { box-shadow: 0 0 0 3px var(--focus-ring); }
 </style>

@@ -16,7 +16,9 @@ const options = [
 </template>
 <style scoped>
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--radius-md); background: var(--surface-sunken); border: 1px solid var(--border); }
-.seg__btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: calc(var(--radius-md) - 2px); background: transparent; color: var(--text-muted); cursor: pointer; font-size: var(--text-sm); font-weight: var(--weight-medium); transition: all var(--duration-fast); }
+.seg__btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: calc(var(--radius-md) - 2px); background: transparent; color: var(--text-muted); cursor: pointer; font-size: var(--text-sm); font-weight: var(--weight-medium); transition: background-color var(--duration-normal), color var(--duration-normal), box-shadow var(--duration-normal); }
+.seg__btn:active { transform: scale(0.96); }
+@media (pointer: coarse) { .seg__btn { height: 36px; padding: 0 12px; } }
 .seg__btn svg { width: 14px; height: 14px; }
 .seg__btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
 </style>

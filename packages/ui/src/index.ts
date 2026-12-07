@@ -46,3 +46,5 @@ export { UI_CONFIG, useUiConfig, type UiConfig } from './composables/config';
 export { useToast } from './composables/toast';
 export { useConfirm, type ConfirmOptions } from './composables/confirm';
 export * from './format';
+export { useMediaQuery, PHONE_QUERY, TABLET_QUERY, TOUCH_QUERY } from './composables/media';
+export { isTouch } from './composables/overlay';

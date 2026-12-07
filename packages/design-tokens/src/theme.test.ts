@@ -29,6 +29,16 @@ describe('themeVariables', () => {
       expect(contrastRatio(v['--text-muted']!, v['--surface']!)).toBeGreaterThanOrEqual(4.5);
     }
   });
+  it.each(['slate', 'zinc', 'stone', 'gray'] as const)('keeps secondary text and status colors readable on %s', (neutral) => {
+    for (const mode of ['light', 'dark'] as const) {
+      const v = themeVariables({ ...DEFAULT_THEME, neutral }, mode);
+      expect(contrastRatio(v['--text-subtle']!, v['--surface']!)).toBeGreaterThanOrEqual(4.5);
+      for (const s of ['success', 'warning', 'danger', 'info']) expect(contrastRatio(v[`--${s}-text`]!, v[`--${s}-soft`]!)).toBeGreaterThanOrEqual(4.5);
+      // Cards stand apart from the page, and hovered rows from cards.
+      expect(v['--surface']).not.toBe(v['--bg']);
+      expect(v['--surface-hover']).not.toBe(v['--surface']);
+    }
+  });
   it('warns about light primaries', () => {
     expect(themeWarnings({ ...DEFAULT_THEME, primary: '#fde047' }).length).toBeGreaterThan(0);
     expect(themeWarnings(DEFAULT_THEME)).toEqual([]);

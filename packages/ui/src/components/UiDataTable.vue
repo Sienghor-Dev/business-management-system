@@ -109,7 +109,11 @@ td { height: var(--row-h); padding: 6px var(--space-4); border-bottom: 1px solid
 tbody tr { transition: background-color var(--duration-fast) ease; }
 tbody tr:last-child td { border-bottom: 0; }
 tr.clickable { cursor: pointer; }
-tr.clickable:hover, tr.clickable:focus-visible { background: var(--surface-hover); outline: none; }
+tr.clickable:focus-visible { background: var(--surface-hover); outline: none; }
+@media (hover: hover) { tr.clickable:hover { background: var(--surface-hover); } }
+tr.clickable:active { background: var(--surface-hover); }
+/* New rows (first load, next page, a new filter) fade in instead of snapping. */
+tbody:not(.refreshing) tr { animation: ui-fade 260ms ease-out backwards; }
 tbody.refreshing { opacity: 0.6; transition: opacity var(--duration-normal); }
 :deep(tfoot td) { height: var(--row-h); padding: 6px var(--space-4); font-weight: var(--weight-semibold); background: var(--surface-sunken); border-top: 1px solid var(--border); }
 /* Amounts keep their currency symbol on the same line. */

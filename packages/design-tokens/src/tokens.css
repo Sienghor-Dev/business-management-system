@@ -36,6 +36,8 @@
   --duration-fast: 120ms;
   --duration-normal: 200ms;
   --duration-slow: 320ms;
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --stagger: 45ms;
 
   --z-sticky: 20;
   --z-sidebar: 30;
@@ -80,13 +82,13 @@
   --control-h-sm: 32px;
   --row-h: 48px;
   --density-gap: 16px;
-  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
-  --shadow-md: 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.05);
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.05), 0 1px 3px rgb(15 23 42 / 0.04);
+  --shadow-md: 0 2px 4px -1px rgb(15 23 42 / 0.05), 0 10px 24px -6px rgb(15 23 42 / 0.1);
   --shadow-lg: 0 20px 40px -12px rgb(15 23 42 / 0.18), 0 8px 16px -8px rgb(15 23 42 / 0.08);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 body {
   margin: 0;
   font-family: var(--font-sans);
@@ -106,11 +108,31 @@ button, input, select, textarea { font: inherit; color: inherit; }
 img, svg { display: block; }
 :focus-visible { outline: 2px solid transparent; box-shadow: 0 0 0 3px var(--focus-ring); border-radius: var(--radius-sm); }
 ::selection { background: var(--primary-soft-border); }
+/* Thin scrollbars in the theme's colors (the default bright bars look broken in dark mode). */
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+/* No double-tap zoom delay on anything tappable. */
+a, button, [role='button'], label, summary, input, select, textarea { touch-action: manipulation; }
 .tabular { font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--font-mono); font-size: 0.92em; }
 .muted { color: var(--text-muted); }
 .subtle { color: var(--text-subtle); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/*
+ * Touch screens. iOS Safari zooms the whole page into any field whose text is under 16px and
+ * stays zoomed, so form controls use 16px wherever the main pointer is a finger.
+ */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: max(16px, 1em); }
+}
+
+/* Motion vocabulary shared by pages and components. */
+@keyframes ui-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ui-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ui-pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { Search } from 'lucide-vue-next';
-import { formatMoney, formatQuantity } from '@bms/ui';
+import { formatMoney, formatQuantity, isTouch } from '@bms/ui';
 import { api, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import type { Product } from '@/app/types';
@@ -53,7 +53,7 @@ defineExpose({ focus: () => input.value?.focus() });
         ref="input"
         v-model="text"
         :placeholder="placeholder"
-        :autofocus="autofocus"
+        :autofocus="autofocus && !isTouch()"
         role="combobox"
         aria-autocomplete="list"
         :aria-expanded="open"
