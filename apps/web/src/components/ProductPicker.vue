@@ -7,7 +7,7 @@ import { useApiQuery } from '@/app/query';
 import type { Product } from '@/app/types';
 
 /** Search-as-you-type product combobox. Enter on an exact barcode/SKU match adds it immediately (scanner friendly). */
-const props = withDefaults(defineProps<{ placeholder?: string; stockOnly?: boolean; autofocus?: boolean }>(), { placeholder: 'Search or scan a product…' });
+const props = withDefaults(defineProps<{ placeholder?: string; stockOnly?: boolean; autofocus?: boolean; /** Include inactive products (history filters). */ anyStatus?: boolean }>(), { placeholder: 'Search or scan a product…' });
 const emit = defineEmits<{ select: [Product] }>();
 const text = ref('');
 const debounced = ref('');
@@ -21,7 +21,7 @@ watch(text, (v) => {
   open.value = !!v.trim();
   active.value = 0;
 });
-const results = useApiQuery(computed(() => ['products', 'picker', debounced.value]), () => api.get<Paged<Product>>('/products', { search: debounced.value, pageSize: 8, includeVariantParents: false, status: 'active' }), { enabled: () => debounced.value.length > 0, keepPrevious: true });
+const results = useApiQuery(computed(() => ['products', 'picker', debounced.value, !!props.anyStatus]), () => api.get<Paged<Product>>('/products', { search: debounced.value, pageSize: 8, includeVariantParents: false, status: props.anyStatus ? 'all' : 'active' }), { enabled: () => debounced.value.length > 0, keepPrevious: true });
 const items = computed(() => (results.data.value?.data ?? []).filter((p) => !props.stockOnly || (p.productType === 'stock' && p.trackInventory)));
 function choose(p: Product | undefined) {
   if (!p) return;
@@ -37,7 +37,7 @@ async function onEnter() {
   if (exact) return choose(exact);
   if (items.value[active.value] && debounced.value === q) return choose(items.value[active.value]);
   // Scanner input can arrive faster than the debounce — look it up directly.
-  const r = await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, status: 'active' });
+  const r = await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, status: props.anyStatus ? 'all' : 'active' });
   choose(r.data.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase()) ?? (r.data.length === 1 ? r.data[0] : undefined));
 }
 function onFocusOut(e: FocusEvent) {

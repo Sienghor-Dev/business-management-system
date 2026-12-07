@@ -88,4 +88,6 @@ export const saleListQuery = paginationQuery.extend({
   status: z.enum(['completed', 'voided', 'all']).default('all'),
   cashierId: z.string().optional(),
   locationId: uuid.optional(),
+  /** Sales that include this product (or, for a product with variants, any of its variants). */
+  productId: uuid.optional(),
 });
