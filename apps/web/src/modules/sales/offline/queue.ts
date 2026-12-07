@@ -6,7 +6,7 @@ import { queueAll, queueDelete, queuePut } from '@/app/offline-db';
 /** What the receipt of an offline sale shows (the server's receipt is not available until it syncs). */
 export interface OfflineReceipt {
   ref: string; soldAt: string; cashierName: string; customerName: string | null; currency: string;
-  lines: { name: string; quantity: string; unitPrice: string; lineTotal: string; discount: string; promotionName: string | null }[];
+  lines: { name: string; quantity: string; unitPrice: string; lineTotal: string; discount: string; promotionName: string | null; options?: string | null; note?: string | null }[];
   subtotal: string; discountTotal: string; taxTotal: string; total: string; totalInSecond: string | null; secondCurrency: string | null;
   payments: { method: string; amount: string; currency: string }[];
   change: { amount: string; currency: string }[];

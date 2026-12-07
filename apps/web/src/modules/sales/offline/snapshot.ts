@@ -3,10 +3,14 @@ import { api } from '@/app/api';
 import { kvGet, kvSet } from '@/app/offline-db';
 
 /** What the till keeps on the device to sell offline (GET /sales/offline-snapshot). */
+import type { TillOptionGroup } from '@/app/types';
+
 export interface OfflineProduct {
   id: string; name: string; sku: string; barcode: string | null; productType: 'stock' | 'service'; sellingPrice: string; currency: string;
   trackInventory: boolean; minStock: string; parentId: string | null; categoryId: string | null; promoCategoryId: string | null; taxCodeId: string | null;
   onHand: string; listPrice: string; taxRate: string;
+  /** Item options offered on this product, in order (Advanced POS). */
+  optionGroupIds?: string[];
 }
 export interface OfflinePromotion {
   id: string; name: string; discountType: 'percent' | 'amount'; discountValue: string; appliesTo: 'all' | 'products' | 'categories'; endsOn: string | null;
@@ -17,6 +21,7 @@ export interface OfflineSnapshot {
   products: OfflineProduct[]; categories: { id: string; name: string; parentId: string | null; active: boolean }[];
   promotions: OfflinePromotion[]; customers: { id: string; name: string; phone: string | null; loyaltyPoints: number }[];
   second: { currency: string | null; rate: string | null; perBase: string | null; rateDate: string | null };
+  optionGroups?: TillOptionGroup[];
 }
 
 const keyFor = (orgId: string) => `snapshot:${orgId}`;

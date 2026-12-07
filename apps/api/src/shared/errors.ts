@@ -33,6 +33,7 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   cash_sessions_one_open_per_cashier: 'You already have an open cash session',
   payroll_runs_one_live_per_period: 'A payroll run already exists for this period',
   expense_categories_unique_name: 'An expense category with this name already exists',
+  option_groups_unique_name: 'An option group with this name already exists',
 };
 
 export function errorResponse(c: Context<AppEnv>, err: unknown) {

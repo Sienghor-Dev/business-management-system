@@ -30,7 +30,9 @@ test('a riel shop sells a dollar-priced item at the day’s rate', async ({ page
   await drawer.getByRole('textbox', { name: 'Selling price' }).fill('2.50');
   await drawer.getByRole('textbox', { name: 'Initial stock' }).fill('10');
   await page.getByRole('button', { name: 'Create product' }).click();
-  await expect(page.getByRole('row', { name: /Swiss chocolate/ })).toContainText('$2.50');
+  // Saving opens the new product's page.
+  await expect(page.getByRole('heading', { name: 'Swiss chocolate', level: 1 })).toBeVisible();
+  await expect(page.locator('.metrics')).toContainText('$2.50');
 
   // Sell 2 at the till: 2 × 10,250 ៛.
   await page.goto('/pos');

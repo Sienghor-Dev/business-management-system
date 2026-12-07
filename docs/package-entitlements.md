@@ -57,6 +57,7 @@ pending ─▶ trial ─▶ active ─▶ past_due ─▶ grace_period ─▶ ex
 | payroll.core | | ✓ (bundled) | ✓ | | | |
 | multi_location.locations | | | | ✓ | | |
 | pos_advanced.offline (sell without internet; sales sync later) | | | | | | ✓ |
+| pos_advanced.options (item options such as size and toppings, a note per item, options report) | | | | | | ✓ |
 | Limits | 5 users · 2,000 products · 1 location | 15 users | — | unlimited locations | — | — |
 
 Prices in the seed (USD 29/month Finance, USD 15/month Multi-warehouse, USD 12/month Payroll, USD 9/month CRM & Loyalty, USD 12/month Advanced POS) are placeholders for platform admins to change.
@@ -64,6 +65,8 @@ Prices in the seed (USD 29/month Finance, USD 15/month Multi-warehouse, USD 12/m
 Customers are split between two packages: profiles are **CRM** (`crm.customers`, Free), selling on credit and receiving payments stay in **Finance** (`finance.receivables`: the Pay later method, `/finance/customers*`, `/finance/customer-payments`, aging). Migration `0012` moved `customers.view`/`customers.manage` to `crm.customers`, added `customers.create` (cashiers add customers at the till) and `loyalty.manage`, and granted them to existing roles. Rules and open questions: `docs/plans/crm-customers.md`.
 
 Offline selling is the first piece of **Advanced POS** (`pos_advanced.offline`). Migration `0013` makes the module available, adds the feature and `sales.offline_review` (granted to Admin and Manager roles). Rules: `docs/plans/offline-selling.md`.
+
+Item options are the second piece (`pos_advanced.options`). Migration `0014` adds the feature to the existing Advanced POS plan (so businesses already on it get them) and `options.manage` (Admin and Manager roles). Without the feature, products sell at their own price and sales cannot carry options or item notes. Rules: `docs/plans/item-options.md`.
 
 ## Activation at registration and on plan changes (Phase 8)
 

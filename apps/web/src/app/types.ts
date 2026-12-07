@@ -26,7 +26,18 @@ export interface SaleSummary {
   /** Quantity of the filtered product in this sale (only when filtering by product). */
   productQuantity?: string;
 }
-export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null }
+export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null;
+  /** Item options (Advanced POS) as sold, and the customer's note for this item. */
+  options?: SaleLineOption[]; optionsTotal?: string; note?: string | null }
+export interface SaleLineOption { optionId: string | null; groupName: string; optionName: string; priceDelta: string }
+/** Item options (Advanced POS): a group of choices as managed in Products → Item options. */
+export interface OptionGroup {
+  id: string; name: string; minSelect: number; maxSelect: number; active: boolean; productCount: number;
+  options: { id: string; groupId: string; name: string; priceDelta: string; isDefault: boolean; active: boolean; sortOrder: number }[];
+}
+/** What the till offers: active groups with active options, and the groups each product offers in order. */
+export interface TillOptionGroup { id: string; name: string; minSelect: number; maxSelect: number; options: { id: string; name: string; priceDelta: string; isDefault: boolean }[] }
+export interface TillOptions { groups: TillOptionGroup[]; byProduct: Record<string, string[]> }
 export interface SaleDetail extends Omit<SaleSummary, 'lineCount' | 'methods'> {
   subtotal: string; discountTotal: string; taxTotal: string; changeDue: string; note: string | null; voidReason: string | null; voidedAt: string | null; cashierId: string; pricesIncludeTax: boolean;
   syncedAt?: string | null; offlineFlags?: string[]; offlineChargedTotal?: string | null; offlineReviewedAt?: string | null; offlineReviewNote?: string | null;

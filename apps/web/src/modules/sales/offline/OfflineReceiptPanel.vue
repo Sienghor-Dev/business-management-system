@@ -21,6 +21,8 @@ const methodLabel: Record<string, string> = { cash: 'Cash', card: 'Card', bank_t
         <tr v-for="(l, i) in receipt.lines" :key="i">
           <td>
             <div>{{ l.name }}</div>
+            <div v-if="l.options" class="muted">{{ l.options }}</div>
+            <div v-if="l.note" class="muted">“{{ l.note }}”</div>
             <div class="muted">{{ formatQuantity(l.quantity) }} × {{ formatMoney(l.unitPrice, receipt.currency) }}<template v-if="Number(l.discount)"> · −{{ formatMoney(l.discount, receipt.currency) }}</template></div>
             <div v-if="l.promotionName" class="muted">{{ l.promotionName }}</div>
           </td>

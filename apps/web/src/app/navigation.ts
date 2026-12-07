@@ -2,7 +2,7 @@ import type { Component } from 'vue';
 import {
   BarChart3, Boxes, ClipboardCheck, CreditCard, FileClock, LayoutDashboard, Package, Receipt, Settings, ShoppingCart,
   Tags, Truck, Users, Wallet, Landmark, BookOpen, Calculator, ArrowLeftRight, Building2, FileSpreadsheet, Percent,
-  BadgeDollarSign, BadgePercent, CloudOff, Lock, Scale, UserCog, ScrollText, Store,
+  BadgeDollarSign, BadgePercent, CloudOff, ListChecks, Lock, Scale, UserCog, ScrollText, Store,
 } from 'lucide-vue-next';
 import type { NavSection } from '@bms/ui';
 
@@ -37,6 +37,7 @@ export const NAVIGATION: { label?: string; items: NavDefinition[] }[] = [
     items: [
       { label: 'Products', to: '/products', icon: Package, permissions: ['products.view'], feature: 'inventory.products' },
       { label: 'Categories', to: '/categories', icon: Tags, permissions: ['products.view'], feature: 'inventory.products' },
+      { label: 'Item options', to: '/item-options', icon: ListChecks, permissions: ['options.manage'], feature: 'pos_advanced.options' },
       { label: 'Inventory', to: '/inventory', icon: Boxes, permissions: ['stock.view'], feature: 'inventory.stock' },
       { label: 'Stock counts', to: '/inventory/counts', icon: ClipboardCheck, permissions: ['stock.count', 'stock.count.approve'], feature: 'inventory.counts' },
       { label: 'Transfers', to: '/inventory/transfers', icon: ArrowLeftRight, permissions: ['stock.transfer'], feature: 'inventory.transfers' },

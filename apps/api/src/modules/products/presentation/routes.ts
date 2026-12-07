@@ -1,17 +1,20 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { categorySchema, createProductSchema, createVariantsSchema, csvImportSchema, productListQuery, unitSchema, updateProductSchema, uuid, patchSchema } from '@bms/contracts';
+import { attachOptionGroupSchema, categorySchema, createProductSchema, createVariantsSchema, csvImportSchema, optionGroupSchema, productListQuery, productOptionGroupsSchema, unitSchema, updateProductSchema, uuid, patchSchema } from '@bms/contracts';
 import type { AppEnv } from '../../../config/env';
-import { requires, scopeOf } from '../../../middleware/tenant';
+import { requires, requiresFeature, scopeOf } from '../../../middleware/tenant';
 import { created, ok, offsetOf, pageMeta, paginated } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
 import { CatalogService } from '../application/catalog-service';
+import { OptionService } from '../application/option-service';
 import { ProductService } from '../application/product-service';
 
 const idParam = z.object({ id: uuid });
 type C = Parameters<typeof scopeOf>[0];
 const products = (c: C) => new ProductService(scopeOf(c));
 const catalog = (c: C) => new CatalogService(scopeOf(c));
+const itemOptions = (c: C) => new OptionService(scopeOf(c));
+const optionsOn = requiresFeature('pos_advanced.options');
 
 export const productRoutes = new Hono<AppEnv>()
   .get('/categories', requires('products.view'), async (c) => ok(c, await catalog(c).listCategories()))
@@ -47,4 +50,19 @@ export const productRoutes = new Hono<AppEnv>()
     created(c, await products(c).createVariants(c.req.valid('param').id, c.req.valid('json').variants)),
   )
   .post('/products/:id/deactivate', requires('products.deactivate'), validate('param', idParam), async (c) => ok(c, await products(c).setStatus(c.req.valid('param').id, 'inactive')))
-  .post('/products/:id/activate', requires('products.deactivate'), validate('param', idParam), async (c) => ok(c, await products(c).setStatus(c.req.valid('param').id, 'active')));
+  .post('/products/:id/activate', requires('products.deactivate'), validate('param', idParam), async (c) => ok(c, await products(c).setStatus(c.req.valid('param').id, 'active')))
+  // Item options (Advanced POS): Size, Sugar, Toppings… offered on products at the till.
+  .get('/option-groups', requires('products.view'), optionsOn, async (c) => ok(c, await itemOptions(c).list()))
+  .get('/option-groups/till', requires('sales.create'), optionsOn, async (c) => ok(c, await itemOptions(c).forTill()))
+  .post('/option-groups', requires('options.manage'), validate('json', optionGroupSchema), async (c) => created(c, await itemOptions(c).create(c.req.valid('json'))))
+  .put('/option-groups/:id', requires('options.manage'), validate('param', idParam), validate('json', optionGroupSchema), async (c) =>
+    ok(c, await itemOptions(c).update(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .delete('/option-groups/:id', requires('options.manage'), validate('param', idParam), async (c) => ok(c, await itemOptions(c).remove(c.req.valid('param').id)))
+  .post('/option-groups/:id/attach', requires('options.manage'), validate('param', idParam), validate('json', attachOptionGroupSchema), async (c) =>
+    ok(c, await itemOptions(c).attachToCategory(c.req.valid('param').id, c.req.valid('json').categoryId)),
+  )
+  .get('/products/:id/option-groups', requires('products.view'), optionsOn, validate('param', idParam), async (c) => ok(c, await itemOptions(c).forProduct(c.req.valid('param').id)))
+  .put('/products/:id/option-groups', requires('options.manage'), validate('param', idParam), validate('json', productOptionGroupsSchema), async (c) =>
+    ok(c, await itemOptions(c).setForProduct(c.req.valid('param').id, c.req.valid('json').groupIds)),
+  );

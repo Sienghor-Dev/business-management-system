@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { createdAt, money, pk, quantity, updatedAt } from './_helpers';
 import { user } from './identity';
 import { organizations } from './tenancy';
@@ -82,5 +82,64 @@ export const products = pgTable(
     index().on(t.organizationId, t.parentId),
     index('products_search').using('gin', sql`to_tsvector('simple', ${t.name} || ' ' || ${t.sku} || ' ' || coalesce(${t.barcode}, ''))`),
   ],
+);
+
+/**
+ * Item options (Advanced POS): a group of choices offered at the till, e.g. "Size" (choose exactly 1) or
+ * "Toppings" (choose up to 3). Reused across products; each option can change the price.
+ */
+export const optionGroups = pgTable(
+  'option_groups',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    minSelect: integer().notNull().default(0),
+    maxSelect: integer().notNull().default(1),
+    active: boolean().notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('option_groups_unique_name').on(t.organizationId, sql`lower(${t.name})`), check('option_groups_select_range', sql`${t.minSelect} >= 0 AND ${t.maxSelect} >= 1 AND ${t.minSelect} <= ${t.maxSelect}`)],
+);
+
+export const options = pgTable(
+  'options',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    groupId: uuid()
+      .notNull()
+      .references(() => optionGroups.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    /** Added to the item's price (may be negative), in the business currency. */
+    priceDelta: money().notNull().default('0'),
+    isDefault: boolean().notNull().default(false),
+    active: boolean().notNull().default(true),
+    sortOrder: integer().notNull().default(0),
+  },
+  (t) => [index().on(t.groupId)],
+);
+
+/** Which option groups a product offers, in order. */
+export const productOptionGroups = pgTable(
+  'product_option_groups',
+  {
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    productId: uuid()
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    groupId: uuid()
+      .notNull()
+      .references(() => optionGroups.id, { onDelete: 'cascade' }),
+    sortOrder: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.productId, t.groupId] }), index().on(t.groupId)],
 );
 

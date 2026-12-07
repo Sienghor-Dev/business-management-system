@@ -8,7 +8,7 @@ import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCash
 import { ApiError, api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Category, CustomerProfile, Product, QuoteLoyalty, SaleDetail } from '@/app/types';
+import type { Category, CustomerProfile, Product, QuoteLoyalty, SaleDetail, TillOptionGroup, TillOptions } from '@/app/types';
 import CustomerPicker, { type PickedCustomer } from '@/components/CustomerPicker.vue';
 import { online } from '@/app/connectivity';
 import { snapshot, snapshotAge, type OfflineProduct } from './offline/snapshot';
@@ -17,10 +17,13 @@ import { enqueue, nextOfflineRef, pending, syncPending, syncing, type OfflineRec
 import OfflineReceiptPanel from './offline/OfflineReceiptPanel.vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import ReceiptPanel from './ReceiptPanel.vue';
+import OptionPicker from './OptionPicker.vue';
+import { optionLabel } from './option-label';
 
 /** A manual discount is typed as an amount or a percentage; `discountAmount` holds whichever the mode says. */
 type DiscountMode = 'amount' | 'percent';
-interface CartLine { product: Product; quantity: string; discountAmount: string; discountMode: DiscountMode }
+/** One cart line: a product with the same options and note (a different choice is another line). */
+interface CartLine { key: string; product: Product; quantity: string; discountAmount: string; discountMode: DiscountMode; options: string[]; note: string }
 interface QuoteLine { productId: string; gross: string; taxAmount: string; lineTotal: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; manualDiscount?: string }
 interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[]; secondCurrency?: string | null; secondRate?: string | null; totalInSecond?: string | null; loyalty?: QuoteLoyalty | null }
 interface TodayRate { base: string; second: string | null; from: string | null; to: string | null; rate: string | null; rateDate: string | null; isToday: boolean; today: string; canSet: boolean }
@@ -111,23 +114,65 @@ if (typeof route.query.customerId === 'string' && hasCustomers.value) {
     if (!customer.value) customer.value = { id: c.id, name: c.name, phone: c.phone, loyaltyPoints: c.loyaltyPoints };
   }, () => undefined);
 }
-const available = (p: Product) => (p.trackInventory && p.productType === 'stock' ? Number(p.onHand ?? 0) : Infinity);
-function addProduct(p: Product) {
-  const line = cart.value.find((l) => l.product.id === p.id);
-  const nextQty = Number(line?.quantity ?? 0) + 1;
-  if (nextQty > available(p) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${p.name}: ${formatQuantity(p.onHand)} available`);
-  if (line) line.quantity = String(nextQty);
-  else cart.value.push({ product: p, quantity: '1', discountAmount: '', discountMode: 'amount' });
+// Item options (Advanced POS): Size, Sugar, Toppings… chosen per item; offline from the saved catalogue.
+const optionsOn = computed(() => session.hasFeature('pos_advanced.options'));
+const tillOptionsQ = useApiQuery(['option-groups', 'till'], () => api.get<{ data: TillOptions }>('/option-groups/till').then((r) => r.data), { enabled: () => optionsOn.value && !offline.value });
+const tillOptions = computed<TillOptions | null>(() => {
+  if (!optionsOn.value) return null;
+  const s = snapshot.value;
+  if (offline.value && s) return { groups: s.optionGroups ?? [], byProduct: Object.fromEntries(s.products.filter((p) => p.optionGroupIds?.length).map((p) => [p.id, p.optionGroupIds!])) };
+  return tillOptionsQ.data.value ?? null;
+});
+const optionById = computed(() => new Map((tillOptions.value?.groups ?? []).flatMap((g) => g.options.map((o) => [o.id, { ...o, label: optionLabel(g.name, o.name) }] as const))));
+function groupsFor(productId: string): TillOptionGroup[] {
+  const t = tillOptions.value;
+  if (!t) return [];
+  const byId = new Map(t.groups.map((g) => [g.id, g]));
+  return (t.byProduct[productId] ?? []).map((id) => byId.get(id)).filter((g): g is TillOptionGroup => !!g);
 }
-/** Quantity of a product already in the sale (shown on its tile). */
-const inCart = (p: Product) => Number(cart.value.find((l) => l.product.id === p.id)?.quantity ?? 0);
+const optionsExtra = (l: CartLine) => l.options.reduce((s, id) => s.plus(optionById.value.get(id)?.priceDelta ?? 0), dec(0));
+const optionsLabel = (l: CartLine) => l.options.map((id) => optionById.value.get(id)?.label).filter(Boolean).join(' · ');
+const lineKey = (productId: string, options: string[], note: string) => `${productId}|${[...options].sort().join(',')}|${note}`;
+
+const available = (p: Product) => (p.trackInventory && p.productType === 'stock' ? Number(p.onHand ?? 0) : Infinity);
+/** Quantity of a product already in the sale, all its lines together (shown on its tile). */
+const productQty = (id: string) => cart.value.filter((l) => l.product.id === id).reduce((s, l) => s + Number(l.quantity), 0);
+const inCart = (p: Product) => productQty(p.id);
+function addLine(p: Product, options: string[], note: string) {
+  if (productQty(p.id) + 1 > available(p) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${p.name}: ${formatQuantity(p.onHand)} available`);
+  const key = lineKey(p.id, options, note);
+  const line = cart.value.find((l) => l.key === key);
+  if (line) line.quantity = String(Number(line.quantity) + 1);
+  else cart.value.push({ key, product: p, quantity: '1', discountAmount: '', discountMode: 'amount', options, note });
+}
+/** A product with options opens the picker; a scan adds it with its default choices when they suffice. */
+function addProduct(p: Product, viaScan = false) {
+  const groups = groupsFor(p.id);
+  if (!groups.length) return addLine(p, [], '');
+  const defaults = groups.flatMap((g) => g.options.filter((o) => o.isDefault).map((o) => o.id));
+  const enough = groups.every((g) => g.options.filter((o) => defaults.includes(o.id)).length >= g.minSelect);
+  if (viaScan && enough) return addLine(p, defaults, '');
+  picker.value = { product: p, line: null };
+}
+const picker = ref<{ product: Product; line: CartLine | null } | null>(null);
+const pickerGroups = computed(() => (picker.value ? groupsFor(picker.value.product.id) : []));
+function onPicked(choice: { options: string[]; note: string }) {
+  const { product, line } = picker.value!;
+  if (!line) return addLine(product, choice.options, choice.note);
+  const key = lineKey(product.id, choice.options, choice.note);
+  const same = cart.value.find((l) => l !== line && l.key === key);
+  if (same) {
+    same.quantity = String(Number(same.quantity) + Number(line.quantity));
+    cart.value = cart.value.filter((l) => l !== line);
+  } else Object.assign(line, { key, options: choice.options, note: choice.note });
+}
 /** Take the whole product out of the cart (customer changed their mind), whatever the quantity. */
 function removeLine(line: CartLine) {
   cart.value = cart.value.filter((l) => l !== line);
 }
 function setQty(line: CartLine, qty: number) {
   if (qty <= 0) return void (cart.value = cart.value.filter((l) => l !== line));
-  if (qty > available(line.product) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${formatQuantity(line.product.onHand)} available`);
+  if (productQty(line.product.id) - Number(line.quantity) + qty > available(line.product) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${formatQuantity(line.product.onHand)} available`);
   line.quantity = String(qty);
 }
 // Barcode scanners type fast and end with Enter: add on exact SKU/barcode match.
@@ -139,7 +184,7 @@ async function onScan() {
     : (await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, status: 'active' })).data;
   const exact = found.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase());
   if (exact) {
-    addProduct(exact);
+    addProduct(exact, true);
     search.value = '';
   }
 }
@@ -156,18 +201,25 @@ function unitOf(p: Product): string | null {
   return toMoney(round(v, currencyDecimals(currency.value)));
 }
 const unitOrList = (p: Product) => unitOf(p) ?? p.sellingPrice;
+/** A cart line's unit price: the product's price plus its options' (estimate until the quote answers). */
+const lineUnit = (l: CartLine) => toMoney(dec(unitOrList(l.product)).plus(optionsExtra(l)));
 
 /** Local estimate while the server quote (the source of truth, incl. promotions and tax) is on its way. */
-const manualOf = (l: CartLine) => (l.discountMode === 'percent' ? mul(mul(l.quantity, unitOrList(l.product)), dec(l.discountAmount || 0).div(100)) : dec(l.discountAmount || 0));
+const manualOf = (l: CartLine) => (l.discountMode === 'percent' ? mul(mul(l.quantity, lineUnit(l)), dec(l.discountAmount || 0).div(100)) : dec(l.discountAmount || 0));
 const estimate = computed(() => {
-  const gross = cart.value.reduce((s, l) => add(s, mul(l.quantity, unitOrList(l.product))), dec(0));
+  const gross = cart.value.reduce((s, l) => add(s, mul(l.quantity, lineUnit(l))), dec(0));
   const afterLines = cart.value.reduce((s, l) => s.minus(manualOf(l)), gross);
   const order = orderDiscountMode.value === 'percent' ? afterLines.times(dec(orderDiscount.value || 0).div(100)) : dec(orderDiscount.value || 0);
   const disc = gross.minus(afterLines).plus(order);
   return { subtotal: toMoney(gross), discountTotal: toMoney(disc), taxTotal: '0', total: toMoney(sub(gross, disc)), lines: [] as QuoteLine[] };
 });
 const quoteBody = computed(() => ({
-  lines: cart.value.map((l) => ({ productId: l.product.id, quantity: l.quantity, ...(l.discountMode === 'percent' ? (l.discountAmount ? { discountPercent: l.discountAmount } : {}) : { discountAmount: l.discountAmount || '0' }) })),
+  lines: cart.value.map((l) => ({
+    productId: l.product.id, quantity: l.quantity,
+    ...(l.discountMode === 'percent' ? (l.discountAmount ? { discountPercent: l.discountAmount } : {}) : { discountAmount: l.discountAmount || '0' }),
+    ...(l.options.length ? { options: l.options } : {}),
+    ...(l.note ? { note: l.note } : {}),
+  })),
   ...(orderDiscountMode.value === 'percent' ? (orderDiscount.value ? { orderDiscountPercent: orderDiscount.value } : {}) : { orderDiscount: orderDiscount.value || '0' }),
   ...(customerId.value ? { customerId: customerId.value } : customerName.value.trim() ? { customerName: customerName.value.trim() } : {}),
   ...(customerId.value && usePoints.value ? { redeemPoints: 100_000_000 } : {}),
@@ -182,7 +234,7 @@ const quote = useApiQuery(computed(() => ['sales', 'quote', JSON.stringify(debou
 /** Offline: the same calculation as the server, on the device, from the saved catalogue. */
 const offlineQuote = computed(() => {
   if (!offline.value || !snapshot.value || !cart.value.length) return null;
-  const b = quoteBody.value as { lines: { productId: string; quantity: string; discountAmount?: string; discountPercent?: string }[]; orderDiscount?: string; orderDiscountPercent?: string };
+  const b = quoteBody.value as { lines: { productId: string; quantity: string; discountAmount?: string; discountPercent?: string; options?: string[] }[]; orderDiscount?: string; orderDiscountPercent?: string };
   try {
     return { quote: priceOffline(snapshot.value, b.lines, { orderDiscount: b.orderDiscount ?? '0', orderDiscountPercent: b.orderDiscountPercent }), error: null };
   } catch (e) {
@@ -202,7 +254,7 @@ const totals = computed<Quote>(() => (offline.value && offlineQuote.value?.quote
 function lineAmount(l: CartLine, i: number) {
   const q = quoteFresh.value ? totals.value.lines[i] : undefined;
   if (q) return sub(q.gross, add(q.promotionDiscount ?? 0, q.manualDiscount ?? 0)).toString();
-  return sub(mul(l.quantity, unitOrList(l.product)), manualOf(l)).toString();
+  return sub(mul(l.quantity, lineUnit(l)), manualOf(l)).toString();
 }
 const promoOf = (i: number) => (quoteFresh.value ? totals.value.lines[i] : undefined);
 const itemCount = computed(() => cart.value.reduce((s, l) => s + Number(l.quantity), 0));
@@ -376,7 +428,10 @@ async function saveOffline(payments: { method: string; amount: string; currency:
   void _unused;
   const receipt: OfflineReceipt = {
     ref, soldAt, cashierName: session.user?.name ?? '', customerName: customer.value?.name ?? (customerName.value.trim() || null), currency: currency.value,
-    lines: t.lines.map((l, i) => ({ name: cart.value[i]!.product.name, quantity: cart.value[i]!.quantity, unitPrice: unitPrices[i]!, lineTotal: l.lineTotal, discount: (l as { discountAmount?: string }).discountAmount ?? '0', promotionName: l.promotionName ?? null })),
+    lines: t.lines.map((l, i) => ({
+      name: cart.value[i]!.product.name, quantity: cart.value[i]!.quantity, unitPrice: unitPrices[i]!, lineTotal: l.lineTotal, discount: (l as { discountAmount?: string }).discountAmount ?? '0',
+      promotionName: l.promotionName ?? null, options: optionsLabel(cart.value[i]!) || null, note: cart.value[i]!.note || null,
+    })),
     subtotal: t.subtotal, discountTotal: t.discountTotal, taxTotal: t.taxTotal, total: t.total, totalInSecond: totalInSecond.value, secondCurrency: second.value,
     payments: payments.map((p) => ({ method: p.method, amount: p.amount, currency: p.currency })),
     change: method.value === 'cash' ? changePreview.value : [],
@@ -481,10 +536,13 @@ async function complete() {
       </div>
       <div class="cart__lines">
         <AnimatePresence>
-          <motion.div v-for="(l, i) in cart" :key="l.product.id" layout class="line" :initial="{ opacity: 0, x: 12 }" :animate="{ opacity: 1, x: 0 }" :exit="{ opacity: 0, x: -12, transition: { duration: 0.12 } }" :transition="{ duration: 0.18 }">
+          <motion.div v-for="(l, i) in cart" :key="l.key" layout class="line" :initial="{ opacity: 0, x: 12 }" :animate="{ opacity: 1, x: 0 }" :exit="{ opacity: 0, x: -12, transition: { duration: 0.12 } }" :transition="{ duration: 0.18 }">
             <div class="line__info">
               <span class="cell-title">{{ l.product.name }}</span>
-              <span class="cell-sub tabular">{{ formatMoney(unitOrList(l.product), currency) }} each<template v-if="l.product.currency !== currency"> · {{ formatMoney(l.product.sellingPrice, l.product.currency) }}</template></span>
+              <span v-if="l.options.length" class="line__opts">{{ optionsLabel(l) }}</span>
+              <span v-if="l.note" class="line__note">“{{ l.note }}”</span>
+              <span class="cell-sub tabular">{{ formatMoney(lineUnit(l), currency) }} each<template v-if="l.product.currency !== currency"> · {{ formatMoney(l.product.sellingPrice, l.product.currency) }}</template></span>
+              <button v-if="optionsOn" type="button" class="line__edit" @click="picker = { product: l.product, line: l }">{{ groupsFor(l.product.id).length ? 'Change options' : l.note ? 'Edit note' : 'Add note' }}</button>
               <span v-if="promoOf(i)?.promotionId" class="promo"><BadgePercent /> {{ promoOf(i)!.promotionName }} <span class="tabular">−{{ formatMoney(promoOf(i)!.promotionDiscount!, currency) }}</span></span>
               <div v-if="canDiscount" class="line__disc">
                 <button type="button" class="unit" :aria-label="`Discount in ${l.discountMode === 'percent' ? 'percent' : currency}; switch`" @click="toggleMode(l)">{{ l.discountMode === 'percent' ? '%' : symbol }}</button>
@@ -587,6 +645,19 @@ async function complete() {
       </template>
     </UiModal>
 
+    <OptionPicker
+      :open="!!picker"
+      :product-name="picker?.product.name ?? ''"
+      :base-price="picker ? unitOrList(picker.product) : '0'"
+      :currency="currency"
+      :groups="pickerGroups"
+      :initial="picker?.line?.options ?? null"
+      :initial-note="picker?.line?.note ?? ''"
+      :confirm-label="picker?.line ? 'Save' : 'Add to sale'"
+      @update:open="(v) => !v && (picker = null)"
+      @confirm="onPicked"
+    />
+
     <UiModal :open="!!completedOffline" title="Sale saved offline" :description="completedOffline?.ref" size="sm" @update:open="(v) => !v && (completedOffline = null)">
       <OfflineReceiptPanel v-if="completedOffline" :receipt="completedOffline" :business-name="session.organization?.name ?? ''" />
       <template #footer>
@@ -649,6 +720,10 @@ async function complete() {
 .customer > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--text-subtle); }
 .customer > :not(svg) { flex: 1; min-width: 0; }
 .customer :deep(.ui-control) { height: var(--control-h-sm); }
+.line__opts { font-size: var(--text-sm); color: var(--text); }
+.line__note { font-size: var(--text-sm); color: var(--text-muted); font-style: italic; }
+.line__edit { align-self: flex-start; border: 0; background: none; padding: 0; font: inherit; font-size: var(--text-sm); color: var(--primary-text); cursor: pointer; }
+.line__edit:hover { text-decoration: underline; }
 .sync { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-5); font-size: var(--text-sm); background: var(--info-soft, var(--primary-soft)); color: var(--text); border-bottom: 1px solid var(--border); }
 .sync.off { background: var(--warning-soft); color: var(--warning-text); }
 .sync.locked { background: var(--danger-soft); color: var(--danger-text); }

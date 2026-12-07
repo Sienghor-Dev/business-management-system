@@ -34,6 +34,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/customers/:id', component: () => import('@/modules/crm/CustomerDetailView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customer' } },
   { path: '/products', component: () => import('@/modules/products/ProductsView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Products' } },
   { path: '/products/:id', component: () => import('@/modules/products/ProductDetailView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Product' } },
+  { path: '/item-options', component: () => import('@/modules/products/ItemOptionsView.vue'), meta: { permission: ['products.view'], feature: 'pos_advanced.options', title: 'Item options' } },
   { path: '/categories', component: () => import('@/modules/products/CategoriesView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Categories' } },
   { path: '/inventory', component: () => import('@/modules/inventory/InventoryView.vue'), meta: { permission: ['stock.view'], feature: 'inventory.stock', title: 'Inventory' } },
   { path: '/inventory/operations/new', component: () => import('@/modules/inventory/StockOperationView.vue'), meta: { permission: ['stock.receive', 'stock.issue', 'stock.adjust'], feature: 'inventory.stock', title: 'Record stock' } },

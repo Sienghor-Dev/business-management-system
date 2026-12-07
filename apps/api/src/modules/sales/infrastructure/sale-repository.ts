@@ -40,8 +40,27 @@ export class SaleRepository extends TenantRepository {
     return s;
   }
 
+  /** Returns the new line ids in the order given. */
   async insertLines(saleId: string, lines: Org<Omit<typeof tables.saleLines.$inferInsert, 'saleId'>>[]) {
-    await this.db.insert(tables.saleLines).values(lines.map((l) => ({ ...l, saleId, organizationId: this.organizationId })));
+    const rows = await this.db
+      .insert(tables.saleLines)
+      .values(lines.map((l) => ({ ...l, saleId, organizationId: this.organizationId })))
+      .returning({ id: tables.saleLines.id, lineNo: tables.saleLines.lineNo });
+    return rows.sort((a, b) => a.lineNo - b.lineNo).map((r) => r.id);
+  }
+
+  async insertLineOptions(rows: Org<typeof tables.saleLineOptions.$inferInsert>[]) {
+    if (rows.length) await this.db.insert(tables.saleLineOptions).values(rows.map((r) => ({ ...r, organizationId: this.organizationId })));
+  }
+
+  /** Options chosen on these lines, in display order. */
+  async lineOptions(lineIds: string[]) {
+    if (!lineIds.length) return [];
+    return this.db
+      .select({ saleLineId: tables.saleLineOptions.saleLineId, optionId: tables.saleLineOptions.optionId, groupName: tables.saleLineOptions.groupName, optionName: tables.saleLineOptions.optionName, priceDelta: tables.saleLineOptions.priceDelta })
+      .from(tables.saleLineOptions)
+      .where(and(eq(tables.saleLineOptions.organizationId, this.organizationId), inArray(tables.saleLineOptions.saleLineId, lineIds)))
+      .orderBy(asc(tables.saleLineOptions.saleLineId), asc(tables.saleLineOptions.sortOrder));
   }
 
   async insertPayments(saleId: string, payments: Org<Omit<typeof tables.salePayments.$inferInsert, 'saleId'>>[]) {
@@ -124,7 +143,10 @@ export class SaleRepository extends TenantRepository {
       this.db.select().from(tables.saleRefunds).where(and(eq(tables.saleRefunds.organizationId, org), eq(tables.saleRefunds.saleId, id))).orderBy(asc(tables.saleRefunds.createdAt)),
       this.db.select().from(tables.saleChange).where(and(eq(tables.saleChange.organizationId, org), eq(tables.saleChange.saleId, id))).orderBy(desc(tables.saleChange.amountBase)),
     ]);
-    return { ...row, lines, payments, refunds, change };
+    const opts = await this.lineOptions(lines.map((l) => l.id));
+    const byLine = new Map<string, Omit<(typeof opts)[number], 'saleLineId'>[]>();
+    for (const { saleLineId, ...o } of opts) byLine.set(saleLineId, [...(byLine.get(saleLineId) ?? []), o]);
+    return { ...row, lines: lines.map((l) => ({ ...l, options: byLine.get(l.id) ?? [] })), payments, refunds, change };
   }
 
   /** Business details and receipt texts for printing. */

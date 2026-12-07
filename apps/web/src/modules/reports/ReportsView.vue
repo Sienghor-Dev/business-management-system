@@ -11,7 +11,7 @@ import type { Category, Location } from '@/app/types';
 const session = useSession();
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: session.timezone }).format(new Date());
 const tabs = computed(() => [
-  ...(session.can('reports.sales') ? [{ key: 'summary', label: 'Sales summary' }, { key: 'products', label: 'Product sales' }, { key: 'cashiers', label: 'Cashiers' }, { key: 'payments', label: 'Payment methods' }] : []),
+  ...(session.can('reports.sales') ? [{ key: 'summary', label: 'Sales summary' }, { key: 'products', label: 'Product sales' }, ...(session.hasFeature('pos_advanced.options') ? [{ key: 'options', label: 'Options sold' }] : []), { key: 'cashiers', label: 'Cashiers' }, { key: 'payments', label: 'Payment methods' }] : []),
   ...(session.can('reports.inventory') ? [{ key: 'inventory', label: 'Current inventory' }, { key: 'lowstock', label: 'Low stock' }, { key: 'categories', label: 'Categories' }] : []),
 ]);
 const tab = ref(tabs.value[0]?.key ?? 'summary');
@@ -24,7 +24,7 @@ const categories = useApiQuery(['categories'], () => api.get<{ data: Category[] 
 const locations = useApiQuery(['locations'], () => api.get<{ data: Location[] }>('/locations').then((r) => r.data));
 
 const ENDPOINTS: Record<string, string> = {
-  summary: '/reports/sales/summary', products: '/reports/sales/products', cashiers: '/reports/sales/cashiers', payments: '/reports/sales/payments',
+  summary: '/reports/sales/summary', products: '/reports/sales/products', options: '/reports/sales/options', cashiers: '/reports/sales/cashiers', payments: '/reports/sales/payments',
   inventory: '/reports/inventory/current', lowstock: '/reports/inventory/current', categories: '/reports/categories',
 };
 const params = computed(() => ({ from: from.value, to: to.value, groupBy: groupBy.value, categoryId: categoryId.value, locationId: locationId.value, ...(tab.value === 'lowstock' ? { stock: 'low' } : {}) }));
@@ -36,6 +36,7 @@ const q = (v: unknown) => formatQuantity(v as string);
 const COLUMNS: Record<string, Column<Record<string, unknown>>[]> = {
   summary: [{ key: 'period', label: 'Period' }, { key: 'transactions', label: 'Sales', align: 'right' }, { key: 'gross_sales', label: 'Gross', align: 'right', hideBelow: 'md' }, { key: 'discounts', label: 'Discounts', align: 'right', hideBelow: 'md' }, { key: 'tax', label: 'Tax', align: 'right', hideBelow: 'lg' }, { key: 'refunds', label: 'Refunds', align: 'right' }, { key: 'net_sales', label: 'Net sales', align: 'right' }],
   products: [{ key: 'product_name', label: 'Product' }, { key: 'category_name', label: 'Category', hideBelow: 'md' }, { key: 'quantity_sold', label: 'Qty sold', align: 'right' }, { key: 'quantity_refunded', label: 'Refunded', align: 'right', hideBelow: 'sm' }, { key: 'discounts', label: 'Discounts', align: 'right', hideBelow: 'md' }, { key: 'total_sales', label: 'Sales', align: 'right' }],
+  options: [{ key: 'group_name', label: 'Group' }, { key: 'option_name', label: 'Option' }, { key: 'quantity_sold', label: 'Times chosen', align: 'right' }, { key: 'transactions', label: 'Sales', align: 'right', hideBelow: 'sm' }, { key: 'amount_added', label: 'Added to prices', align: 'right' }],
   cashiers: [{ key: 'cashier_name', label: 'Cashier' }, { key: 'transactions', label: 'Sales', align: 'right' }, { key: 'voided', label: 'Voided', align: 'right' }, { key: 'discounts', label: 'Discounts', align: 'right', hideBelow: 'sm' }, { key: 'refunds', label: 'Refunds', align: 'right', hideBelow: 'sm' }, { key: 'total_sales', label: 'Total', align: 'right' }],
   payments: [{ key: 'method', label: 'Method' }, { key: 'currency', label: 'Currency' }, { key: 'count', label: 'Payments', align: 'right' }, { key: 'tendered', label: 'Tendered', align: 'right' }, { key: 'applied', label: 'Applied to sales', align: 'right' }],
   inventory: [{ key: 'name', label: 'Product' }, { key: 'category', label: 'Category', hideBelow: 'md' }, { key: 'on_hand', label: 'On hand', align: 'right' }, { key: 'min_stock', label: 'Minimum', align: 'right', hideBelow: 'sm' }, { key: 'selling_price', label: 'Price', align: 'right', hideBelow: 'md' }, { key: 'status', label: 'Status' }],
@@ -46,10 +47,10 @@ const columns = computed(() => {
   if ((tab.value === 'inventory' || tab.value === 'lowstock') && rows.value[0] && 'stock_value' in rows.value[0]) return [...base.slice(0, -1), { key: 'stock_value', label: 'Value', align: 'right' as const }, base[base.length - 1]!];
   return base;
 });
-const MONEY = new Set(['gross_sales', 'discounts', 'tax', 'refunds', 'net_sales', 'total_sales', 'tendered', 'applied', 'selling_price', 'stock_value', 'total_sales']);
+const MONEY = new Set(['amount_added', 'gross_sales', 'discounts', 'tax', 'refunds', 'net_sales', 'total_sales', 'tendered', 'applied', 'selling_price', 'stock_value', 'total_sales']);
 const QTY = new Set(['quantity_sold', 'quantity_refunded', 'on_hand', 'min_stock']);
 const fmt = (key: string, v: unknown, row: Record<string, unknown>) => (v === null || v === undefined ? '—' : MONEY.has(key) ? formatMoney(v as string, key === 'tendered' ? (row.currency as string) : session.currency) : QTY.has(key) ? q(v) : key === 'active' ? (v ? 'Active' : 'Inactive') : key === 'period' && String(v).length === 10 ? formatDate(String(v)) : String(v));
-const usesDates = computed(() => ['summary', 'products', 'cashiers', 'payments'].includes(tab.value));
+const usesDates = computed(() => ['summary', 'products', 'options', 'cashiers', 'payments'].includes(tab.value));
 const totals = computed(() => {
   if (tab.value !== 'summary') return null;
   const sum = (k: string) => rows.value.reduce((s, r) => s + Number(r[k] ?? 0), 0);
@@ -79,7 +80,7 @@ const chart = computed(() => rows.value.map((r) => ({ label: groupBy.value === '
         <div><span class="muted">Discounts</span><strong>{{ m(totals.discounts) }}</strong></div>
       </div>
       <div v-if="tab === 'summary' && rows.length > 1" class="chart"><UiBarChart :data="chart" :format="(n) => formatMoney(n, session.currency, { compact: true })" label="Net sales by period" /></div>
-      <UiDataTable :columns="columns" :rows="rows" :loading="report.isFetching.value" :row-key="(r) => String(r.product_id ?? r.cashier_id ?? r.period ?? r.sku ?? r.id ?? `${r.method}-${r.currency}`)" empty-title="No data for this selection">
+      <UiDataTable :columns="columns" :rows="rows" :loading="report.isFetching.value" :row-key="(r) => String(r.product_id ?? r.cashier_id ?? r.period ?? r.sku ?? r.id ?? (r.option_name ? `${r.group_name}-${r.option_name}` : `${r.method}-${r.currency}`))" empty-title="No data for this selection">
         <template v-for="c in columns" :key="c.key" #[`cell-${c.key}`]="{ row, value }">{{ fmt(c.key, value, row) }}</template>
       </UiDataTable>
     </UiCard>

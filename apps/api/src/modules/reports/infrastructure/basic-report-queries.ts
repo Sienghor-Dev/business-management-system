@@ -76,6 +76,24 @@ export class BasicReports {
     );
   }
 
+  /**
+   * Item options (Advanced POS): how often each option was chosen and what it added before discounts,
+   * by the names they were sold under (net of refunded units).
+   */
+  async optionSales(q: SalesReportQuery) {
+    return rowsOf<Record<string, unknown>>(
+      await this.scope.db.execute(sql`
+        SELECT o.group_name, o.option_name,
+               sum(l.quantity - l.refunded_quantity)::text AS quantity_sold,
+               sum((l.quantity - l.refunded_quantity) * o.price_delta)::text AS amount_added,
+               count(DISTINCT s.id)::int AS transactions
+        FROM sale_line_options o JOIN sale_lines l ON l.id = o.sale_line_id JOIN sales s ON s.id = l.sale_id
+        WHERE ${this.saleFilters(q)} AND s.status = 'completed' ${q.productId ? sql`AND l.product_id = ${q.productId}` : sql``}
+        GROUP BY o.group_name, o.option_name
+        ORDER BY o.group_name, sum(l.quantity - l.refunded_quantity) DESC`),
+    );
+  }
+
   async cashierSales(q: SalesReportQuery) {
     return rowsOf<Record<string, unknown>>(
       await this.scope.db.execute(sql`

@@ -12,6 +12,7 @@ import { publish } from '../../../shared/events';
 import { nextDocumentNumber } from '../../../shared/sequences';
 import { resolveLocation } from '../../tenancy/application/organization-service';
 import { applyStockMovements } from '../../inventory/application/stock-ledger';
+import { OptionService, resolveLineOptions, type ChosenOption } from '../../products/application/option-service';
 import { convertWith, lookupExchangeRate, type FoundRate } from '../../currency/infrastructure/exchange-rates';
 import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
@@ -54,6 +55,8 @@ export class SaleService {
           promotionId: priced.promos[i]!.promotionId, promotionName: priced.promos[i]!.promotionName, promotionDiscount: priced.promos[i]!.discount, promotionUnits: priced.promos[i]!.units,
           manualDiscount: priced.manual[i]!,
           ...priced.originals[i]!,
+          optionsTotal: priced.options[i]!.total,
+          options: priced.options[i]!.chosen.map((o) => ({ optionId: o.optionId, groupName: o.groupName, optionName: o.optionName, priceDelta: o.priceDelta })),
         })),
       };
     });
@@ -127,7 +130,20 @@ export class SaleService {
       if (!found) throw new BusinessRuleError(`"${products.find((p) => p.currency === c)!.name}" is priced in ${c}. Set today's ${c} rate to sell it.`);
       rateFor.set(c, found);
     }
-    const listPrices = products.map((p) => (p.currency === currency ? p.sellingPrice : toMoney(round(convertWith(rateFor.get(p.currency)!, p.sellingPrice), decimals))));
+    // Item options (Advanced POS): the chosen options' price changes are part of the item's price, so
+    // promotions and discounts apply to the whole item. Without the add-on, products sell at their own price.
+    const optionsOn = hasFeature(this.t, 'pos_advanced.options');
+    if (!optionsOn && input.lines.some((l) => l.options?.length || l.note)) throw new FeatureLockedError('Item options');
+    const lineOptions: ChosenOption[][] = optionsOn
+      ? await resolveLineOptions(tx, this.t.organizationId, input.lines.map((l, i) => ({ productId: l.productId, options: l.options ?? [], productName: products[i]!.name })))
+      : input.lines.map(() => []);
+    const optionTotals = lineOptions.map((os) => os.reduce((s, o) => s.plus(o.priceDelta), dec(0)));
+    const listPrices = products.map((p, i) => {
+      const own = p.currency === currency ? dec(p.sellingPrice) : round(convertWith(rateFor.get(p.currency)!, p.sellingPrice), decimals);
+      const price = own.plus(optionTotals[i]!);
+      if (price.lt(0)) throw new BusinessRuleError(`The options chosen make "${p.name}" cost less than zero`);
+      return toMoney(price);
+    });
     // Manual discounts (not automatic promotions) need the permission.
     const priceChanged = input.lines.some((l, i) => l.unitPrice !== undefined && !dec(l.unitPrice).eq(listPrices[i]!));
     const discounted =
@@ -180,7 +196,8 @@ export class SaleService {
     );
     const second = await this.secondCurrency(tx, businessDate);
     const earn = loyalty.rules && input.customerId ? pointsEarned(totals.total, loyalty.rules) : 0;
-    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals, priceChanged, businessDate, loyalty: { ...loyalty, earn } };
+    const options = lineOptions.map((os, i) => ({ chosen: os, total: toMoney(optionTotals[i]!), note: input.lines[i]!.note ?? null }));
+    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals, options, priceChanged, businessDate, loyalty: { ...loyalty, earn } };
   }
 
   /**
@@ -316,8 +333,15 @@ export class SaleService {
       const rate = p.currency === currency ? null : rateFor.get(p.currency);
       if (p.currency !== currency && !rate) return [];
       const listPrice = rate ? toMoney(round(convertWith(rate, p.sellingPrice), decimals)) : p.sellingPrice;
-      return [{ ...p, listPrice, taxRate: taxes.get(p.id)?.rate ?? '0' }];
+      return [{ ...p, listPrice, taxRate: taxes.get(p.id)?.rate ?? '0', optionGroupIds: [] as string[] }];
     });
+    // Item options (Advanced POS): active groups with their active options, and which products offer them.
+    let optionGroups: Awaited<ReturnType<OptionService['forTill']>>['groups'] = [];
+    if (hasFeature(this.t, 'pos_advanced.options')) {
+      const till = await new OptionService(this.scope).forTill(products.map((p) => p.id));
+      optionGroups = till.groups;
+      for (const p of products) p.optionGroupIds = till.byProduct[p.id] ?? [];
+    }
     const promoRepo = new PromotionRepository(db, this.t.organizationId);
     const promoRows = await promoRepo.activeOn(businessDate);
     const targets = await promoRepo.targets(promoRows.map((r) => r.id));
@@ -332,7 +356,7 @@ export class SaleService {
     const customers = hasFeature(this.t, 'crm.customers') && can(this.t, 'customers.view') ? await snap.customers() : [];
     return {
       generatedAt: new Date().toISOString(), businessDate, currency, timezone: this.t.organization.timezone, pricesIncludeTax,
-      products, categories, promotions, customers,
+      products, categories, promotions, customers, optionGroups,
       second: { currency: second.currency, rate: second.rate, perBase: second.perBase, rateDate: second.rateDate },
     };
   }
@@ -495,7 +519,7 @@ export class SaleService {
         })),
       );
       if (offline && movements.some((m) => m.tracked && dec(m.quantityAfter).lt(0)) && !(await this.offlineRepo(tx).allowsNegativeStock())) flags.push('stock_below_zero');
-      await repo.insertLines(
+      const lineIds = await repo.insertLines(
         sale.id,
         totals.lines.map((l, i) => ({
           lineNo: i + 1,
@@ -515,7 +539,12 @@ export class SaleService {
           promotionDiscount: priced.promos[i]!.discount,
           promotionQuantity: toQuantity(priced.promos[i]!.units),
           ...priced.originals[i]!,
+          optionsTotal: priced.options[i]!.total,
+          note: priced.options[i]!.note,
         })),
+      );
+      await repo.insertLineOptions(
+        priced.options.flatMap((o, i) => o.chosen.map((c) => ({ saleLineId: lineIds[i]!, optionId: c.optionId, groupName: c.groupName, optionName: c.optionName, priceDelta: c.priceDelta, sortOrder: c.sortOrder }))),
       );
       // Count promotion units (rows were locked while pricing; the database also refuses to exceed a limit).
       const promoUnits = new Map<string, string>();
