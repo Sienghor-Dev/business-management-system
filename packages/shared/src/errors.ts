@@ -13,6 +13,7 @@ export type ErrorCode =
   | 'UNBALANCED_JOURNAL'
   | 'IDEMPOTENCY_CONFLICT'
   | 'RATE_LIMITED'
+  | 'OFFLINE_SALE_REFUSED'
   | 'INTERNAL_ERROR';
 
 export interface ErrorDetail {

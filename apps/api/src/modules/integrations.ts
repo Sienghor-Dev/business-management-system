@@ -59,6 +59,10 @@ export function registerModuleIntegrations() {
       if (id) await ensureSessionDrawers(tx, scope, id);
       return id;
     },
+    sessionAt: async (tx, scope, at) => {
+      const s = await new CashSessionRepository(tx, scope.tenant.organizationId).sessionCovering(scope.tenant.userId, at);
+      return s ? { id: s.id, open: s.status === 'open' } : null;
+    },
   });
 
   subscribe('sale.completed', (tx, scope, e) => postSaleCompleted(tx, scope, e.saleId));

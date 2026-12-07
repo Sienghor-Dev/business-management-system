@@ -26,6 +26,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/pos', component: () => import('@/modules/sales/PosView.vue'), meta: { permission: ['sales.create'], feature: 'sales.pos', title: 'Point of sale' } },
   { path: '/promotions', component: () => import('@/modules/sales/PromotionsView.vue'), meta: { permission: ['promotions.view', 'promotions.manage'], feature: 'sales.pos', title: 'Promotions' } },
   { path: '/sales', component: () => import('@/modules/sales/SalesHistoryView.vue'), meta: { permission: ['sales.view', 'sales.view_all'], feature: 'sales.pos', title: 'Sales' } },
+  { path: '/sales/offline-review', component: () => import('@/modules/sales/OfflineReviewView.vue'), meta: { permission: ['sales.offline_review'], feature: 'pos_advanced.offline', title: 'Offline review' } },
   { path: '/sales/:id', component: () => import('@/modules/sales/SaleDetailView.vue'), meta: { permission: ['sales.view', 'sales.view_all'], feature: 'sales.pos', title: 'Sale' } },
   { path: '/sales/:id/receipt', component: () => import('@/modules/sales/ReceiptView.vue'), meta: { permission: ['sales.view', 'sales.view_all'], layout: 'bare', title: 'Receipt' } },
 

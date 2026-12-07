@@ -20,6 +20,8 @@ export const getSaleTaxResolver = () => taxResolver;
 /** Open cash register session lookup — implemented by Finance cash closing. */
 export interface CashSessionLocator {
   openSessionFor(tx: DbExecutor, scope: ServiceScope): Promise<string | null>;
+  /** The cashier's session open at `at`: still open, or since closed. */
+  sessionAt(tx: DbExecutor, scope: ServiceScope, at: Date): Promise<{ id: string; open: boolean } | null>;
 }
 let sessionLocator: CashSessionLocator | null = null;
 export const registerCashSessionLocator = (l: CashSessionLocator) => {

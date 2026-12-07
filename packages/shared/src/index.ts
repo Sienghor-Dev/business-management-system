@@ -5,3 +5,7 @@ export * from './dates';
 export * from './csv';
 export * from './monitoring';
 export * from './loyalty';
+export * from './sale-calculator';
+export * from './change';
+export * from './promotions';
+export * from './pricing';

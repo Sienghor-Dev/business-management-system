@@ -103,9 +103,9 @@ export const MODULES = [
   {
     code: 'pos_advanced',
     name: 'Advanced POS',
-    description: 'Offline mode, hardware integrations, tables and modifiers.',
-    status: 'coming_soon',
-    features: [],
+    description: 'Offline selling now; tables, item options and hardware next.',
+    status: 'available',
+    features: [{ code: 'pos_advanced.offline', name: 'Offline selling', description: 'Keep selling when the internet drops; sales sync when it returns.' }],
   },
   {
     code: 'crm',

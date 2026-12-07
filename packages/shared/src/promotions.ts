@@ -1,4 +1,4 @@
-import { dec, gt, mul, round, type DecimalInput } from '@bms/shared';
+import { dec, gt, mul, round, type DecimalInput } from './decimal';
 
 /** An active promotion as the POS sees it on a given business day. */
 export interface ActivePromotion {

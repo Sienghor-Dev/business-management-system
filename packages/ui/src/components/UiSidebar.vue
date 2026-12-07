@@ -23,7 +23,10 @@ const props = defineProps<{ sections: NavSection[]; activePath: string; collapse
 const emit = defineEmits<{ 'update:collapsed': [boolean]; 'update:mobileOpen': [boolean] }>();
 const ui = useUiConfig();
 const pill = useId('sb-pill');
-const isActive = (item: NavItem) => (item.exact ? props.activePath === item.to : props.activePath === item.to || props.activePath.startsWith(`${item.to}/`));
+const matches = (item: NavItem) => (item.exact ? props.activePath === item.to : props.activePath === item.to || props.activePath.startsWith(`${item.to}/`));
+/** The most specific item wins: /sales/offline-review highlights "Offline review", not also "Sales history". */
+const isActive = (item: NavItem) =>
+  matches(item) && !props.sections.some((s) => s.items.some((o) => o !== item && o.to.length > item.to.length && matches(o)));
 
 /**
  * Phones: an off-canvas drawer. Tablets: an icon rail that expands over the page. Desktop: the

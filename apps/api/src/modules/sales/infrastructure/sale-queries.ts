@@ -30,7 +30,7 @@ export class SaleQueries {
       await this.scope.db.execute(sql`
         SELECT s.id, s.sale_no, s.status, s.currency, s.total::text, s.amount_paid::text, s.refunded_total::text, s.balance_due::text,
                s.discount_total::text, s.tax_total::text, s.customer_name, s.customer_id, s.business_date, s.completed_at, s.cashier_id,
-               s.loyalty_points_earned, s.loyalty_points_redeemed,
+               s.loyalty_points_earned, s.loyalty_points_redeemed, s.sold_offline, s.offline_ref,
                u.name AS cashier_name, l.name AS location_name,
                (SELECT count(*)::int FROM sale_lines sl WHERE sl.sale_id = s.id) AS line_count,
                (SELECT string_agg(DISTINCT sp.method, ',') FROM sale_payments sp WHERE sp.sale_id = s.id) AS methods,
@@ -47,7 +47,7 @@ export class SaleQueries {
         id: r.id, saleNo: r.sale_no, status: r.status, currency: r.currency, total: r.total, amountPaid: r.amount_paid,
         refundedTotal: r.refunded_total, balanceDue: r.balance_due, discountTotal: r.discount_total, taxTotal: r.tax_total,
         customerName: r.customer_name, businessDate: r.business_date, completedAt: r.completed_at, cashierId: r.cashier_id,
-        customerId: r.customer_id, loyaltyPointsEarned: r.loyalty_points_earned, loyaltyPointsRedeemed: r.loyalty_points_redeemed,
+        customerId: r.customer_id, loyaltyPointsEarned: r.loyalty_points_earned, loyaltyPointsRedeemed: r.loyalty_points_redeemed, soldOffline: r.sold_offline, offlineRef: r.offline_ref,
         cashierName: r.cashier_name, locationName: r.location_name, lineCount: r.line_count, methods: (r.methods as string | null)?.split(',') ?? [],
         ...(q.productId ? { productQuantity: r.product_quantity as string } : {}),
       })),

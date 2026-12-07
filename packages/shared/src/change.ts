@@ -1,4 +1,6 @@
-import { BusinessRuleError, currencyDecimals, dec, div, gt, round, roundCash, sub, sum, toMoney, type DecimalInput } from '@bms/shared';
+import { dec, div, gt, round, sub, sum, toMoney, type DecimalInput } from './decimal';
+import { currencyDecimals, roundCash } from './currency';
+import { BusinessRuleError } from './errors';
 
 export interface ChangeLine {
   currency: string;

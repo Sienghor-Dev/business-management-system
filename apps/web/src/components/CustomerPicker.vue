@@ -14,9 +14,13 @@ import type { Customer, CustomerListItem } from '@/app/types';
 export interface PickedCustomer { id: string; name: string; phone: string | null; loyaltyPoints: number }
 const model = defineModel<PickedCustomer | null>({ required: true });
 const walkInName = defineModel<string>('name', { default: '' });
-const props = defineProps<{ showPoints?: boolean }>();
+const props = defineProps<{
+  showPoints?: boolean;
+  /** Offline selling: search these saved customers on the device instead of the server (no adding). */
+  offlineCustomers?: { id: string; name: string; phone: string | null; loyaltyPoints: number }[] | null;
+}>();
 const session = useSession();
-const canAdd = computed(() => session.can(['customers.create', 'customers.manage']));
+const canAdd = computed(() => !props.offlineCustomers && session.can(['customers.create', 'customers.manage']));
 
 const text = ref('');
 const debounced = ref('');
@@ -32,15 +36,22 @@ watch(text, (v) => {
 const results = useApiQuery(
   computed(() => ['customers', 'picker', debounced.value]),
   () => api.get<Paged<CustomerListItem>>('/customers', { search: debounced.value, pageSize: 6, sort: 'recent' }).then((r) => r.data),
-  { enabled: () => debounced.value.length > 0, keepPrevious: true },
+  { enabled: () => debounced.value.length > 0 && !props.offlineCustomers, keepPrevious: true },
 );
-const items = computed(() => results.data.value ?? []);
+const digits = (v: string) => v.replace(/\D/g, '');
+type Option = { id: string; name: string; phone: string | null; email?: string | null; loyaltyPoints: number };
+const items = computed<Option[]>(() => {
+  if (!props.offlineCustomers) return results.data.value ?? [];
+  const q = debounced.value.toLowerCase();
+  const d = digits(q);
+  return q ? props.offlineCustomers.filter((c) => c.name.toLowerCase().includes(q) || (d.length >= 3 && digits(c.phone ?? '').includes(d))).slice(0, 6) : [];
+});
 /** Options: matches, "Add …" when the user may add customers, then "name only". */
 const addIndex = computed(() => (canAdd.value ? items.value.length : -1));
 const nameIndex = computed(() => items.value.length + (canAdd.value ? 1 : 0));
 const optionCount = computed(() => nameIndex.value + 1);
 
-function choose(c: CustomerListItem | Customer) {
+function choose(c: Option | CustomerListItem | Customer) {
   model.value = { id: c.id, name: c.name, phone: c.phone, loyaltyPoints: c.loyaltyPoints };
   walkInName.value = '';
   text.value = '';

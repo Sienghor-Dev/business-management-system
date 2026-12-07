@@ -2,7 +2,7 @@ import type { Component } from 'vue';
 import {
   BarChart3, Boxes, ClipboardCheck, CreditCard, FileClock, LayoutDashboard, Package, Receipt, Settings, ShoppingCart,
   Tags, Truck, Users, Wallet, Landmark, BookOpen, Calculator, ArrowLeftRight, Building2, FileSpreadsheet, Percent,
-  BadgeDollarSign, BadgePercent, Lock, Scale, UserCog, ScrollText, Store,
+  BadgeDollarSign, BadgePercent, CloudOff, Lock, Scale, UserCog, ScrollText, Store,
 } from 'lucide-vue-next';
 import type { NavSection } from '@bms/ui';
 
@@ -14,6 +14,8 @@ export interface NavDefinition {
   permissions: string[];
   /** Feature entitlement that unlocks the item; locked items link to an upgrade page. */
   feature?: string;
+  /** Hide the item instead of showing it locked (screens that mean nothing without the feature). */
+  hideWhenLocked?: boolean;
   exact?: boolean;
 }
 
@@ -27,6 +29,7 @@ export const NAVIGATION: { label?: string; items: NavDefinition[] }[] = [
       { label: 'Sales history', to: '/sales', icon: Receipt, permissions: ['sales.view', 'sales.view_all'], feature: 'sales.pos' },
       { label: 'Promotions', to: '/promotions', icon: BadgePercent, permissions: ['promotions.view', 'promotions.manage'], feature: 'sales.pos' },
       { label: 'Customers', to: '/customers', icon: Users, permissions: ['customers.view'], feature: 'crm.customers' },
+      { label: 'Offline review', to: '/sales/offline-review', icon: CloudOff, permissions: ['sales.offline_review'], feature: 'pos_advanced.offline', hideWhenLocked: true },
     ],
   },
   {
@@ -84,7 +87,7 @@ export function buildNavigation(can: (p: string[]) => boolean, feature: (f: stri
   return NAVIGATION.map((s) => ({
     label: s.label,
     items: s.items
-      .filter((i) => can(i.permissions))
+      .filter((i) => can(i.permissions) && !(i.hideWhenLocked && i.feature && feature(i.feature) === 'none'))
       .map((i) => {
         const access = i.feature ? feature(i.feature) : 'full';
         return { label: i.label, icon: i.icon, to: access === 'none' ? `/upgrade?feature=${i.feature}&from=${encodeURIComponent(i.to)}` : i.to, locked: access === 'none', exact: i.exact };

@@ -1,4 +1,4 @@
-import { date, index, integer, pgTable, text, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
+import { date, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { createdAt, fxRate, money, percent, pk, quantity, tstz, updatedAt } from './_helpers';
 import { user } from './identity';
@@ -52,11 +52,26 @@ export const sales = pgTable(
     voidedBy: text().references(() => user.id),
     voidReason: text(),
     idempotencyKey: text(),
+    /**
+     * Offline selling (Advanced POS): made on a till without internet and sent later. `completedAt` and
+     * `businessDate` are when it was sold; `syncedAt` when it arrived. `offlineFlags` lists what a manager
+     * should check (stock_below_zero, price_changed, total_differs, register_closed); `offlineChargedTotal`
+     * is the total the till showed the customer.
+     */
+    soldOffline: boolean().notNull().default(false),
+    offlineRef: text(),
+    syncedAt: tstz(),
+    offlineChargedTotal: money(),
+    offlineFlags: text().array().notNull().default(sql`'{}'::text[]`),
+    offlineReviewedAt: tstz(),
+    offlineReviewedBy: text().references(() => user.id),
+    offlineReviewNote: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex().on(t.organizationId, t.saleNo),
+    index('sales_offline_review').on(t.organizationId).where(sql`cardinality(${t.offlineFlags}) > 0 AND ${t.offlineReviewedAt} IS NULL`),
     uniqueIndex('sales_idempotency').on(t.organizationId, t.idempotencyKey).where(sql`${t.idempotencyKey} IS NOT NULL`),
     index().on(t.organizationId, t.businessDate),
     index().on(t.organizationId, t.cashierId, t.businessDate),
@@ -253,4 +268,33 @@ export const saleRefundLines = pgTable(
     costTotal: money().notNull().default('0'),
   },
   (t) => [index().on(t.refundId)],
+);
+
+/**
+ * Offline sales the server could not record (closed accounting period, too old, a product removed). The
+ * till hands them over so nothing stays stuck on a device; a manager deals with each by hand and closes it.
+ */
+export const offlineSaleIssues = pgTable(
+  'offline_sale_issues',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    idempotencyKey: text().notNull(),
+    offlineRef: text().notNull(),
+    cashierId: text()
+      .notNull()
+      .references(() => user.id),
+    soldAt: tstz().notNull(),
+    chargedTotal: money().notNull(),
+    reason: text().notNull(),
+    /** The sale as the till sent it (lines, payments, customer), for the manager to re-enter by hand. */
+    payload: jsonb().notNull(),
+    resolvedAt: tstz(),
+    resolvedBy: text().references(() => user.id),
+    resolutionNote: text(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex().on(t.organizationId, t.idempotencyKey), index().on(t.organizationId, t.resolvedAt)],
 );

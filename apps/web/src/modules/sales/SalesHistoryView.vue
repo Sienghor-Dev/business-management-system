@@ -62,7 +62,7 @@ const methodLabel: Record<string, string> = { cash: 'Cash', card: 'Card', bank_t
         clickable
         @row-click="(s) => router.push(`/sales/${s.id}`)"
       >
-        <template #cell-saleNo="{ row }"><span class="cell-title mono">{{ row.saleNo }}</span><div class="cell-sub"><template v-if="row.productQuantity">{{ formatQuantity(row.productQuantity) }} × {{ product?.name ?? 'product' }} of {{ row.lineCount }} line{{ row.lineCount === 1 ? '' : 's' }}</template><template v-else>{{ row.lineCount }} item line{{ row.lineCount === 1 ? '' : 's' }}</template>{{ row.customerName ? ` · ${row.customerName}` : '' }}</div></template>
+        <template #cell-saleNo="{ row }"><span class="cell-title mono">{{ row.saleNo }}</span><div class="cell-sub"><template v-if="row.productQuantity">{{ formatQuantity(row.productQuantity) }} × {{ product?.name ?? 'product' }} of {{ row.lineCount }} line{{ row.lineCount === 1 ? '' : 's' }}</template><template v-else>{{ row.lineCount }} item line{{ row.lineCount === 1 ? '' : 's' }}</template>{{ row.customerName ? ` · ${row.customerName}` : '' }}<template v-if="row.soldOffline"> · <span class="offline-tag" :title="`Made offline as ${row.offlineRef}`">Offline</span></template></div></template>
         <template #cell-completedAt="{ row }">{{ formatDate(row.businessDate) }}<div class="cell-sub">{{ formatTime(row.completedAt, session.timezone) }}</div></template>
         <template #cell-methods="{ row }"><span class="muted">{{ row.methods.map((m: string) => methodLabel[m] ?? m).join(', ') }}</span></template>
         <template #cell-total="{ row }">
@@ -77,6 +77,7 @@ const methodLabel: Record<string, string> = { cash: 'Cash', card: 'Card', bank_t
   </div>
 </template>
 <style scoped>
+.offline-tag { padding: 0 6px; border-radius: 99px; background: var(--warning-soft); color: var(--warning-text); font-weight: var(--weight-medium); }
 .strike { text-decoration: line-through; color: var(--text-subtle); }
 .product-filter { width: 220px; }
 .product-filter :deep(.ui-control) { width: 100%; }

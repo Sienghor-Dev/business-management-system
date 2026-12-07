@@ -2,14 +2,19 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { ArrowLeftRight, BadgePercent, Banknote, Clock, Coins, CreditCard, Landmark, Minus, PackageSearch, Plus, QrCode, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
+import { ArrowLeftRight, BadgePercent, Banknote, Clock, CloudOff, Coins, CreditCard, Landmark, Minus, PackageSearch, Plus, Printer, QrCode, RefreshCw, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
 import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, formatMoney, formatQuantity, useToast } from '@bms/ui';
 import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
-import { api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
+import { ApiError, api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { Category, CustomerProfile, Product, QuoteLoyalty, SaleDetail } from '@/app/types';
 import CustomerPicker, { type PickedCustomer } from '@/components/CustomerPicker.vue';
+import { online } from '@/app/connectivity';
+import { snapshot, snapshotAge, type OfflineProduct } from './offline/snapshot';
+import { priceOffline } from './offline/price';
+import { enqueue, nextOfflineRef, pending, syncPending, syncing, type OfflineReceipt } from './offline/queue';
+import OfflineReceiptPanel from './offline/OfflineReceiptPanel.vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import ReceiptPanel from './ReceiptPanel.vue';
 
@@ -34,8 +39,46 @@ const search = ref('');
 const categoryId = ref<string | null>(null);
 const categories = useApiQuery(['categories'], () => api.get<{ data: Category[] }>('/categories').then((r) => r.data));
 const catalogQuery = computed(() => ({ search: search.value, categoryId: categoryId.value, pageSize: 60, includeVariantParents: false, status: 'active', sort: 'name', order: 'asc' }));
-const catalog = useApiQuery(computed(() => ['products', 'pos', catalogQuery.value]), () => api.get<Paged<Product>>('/products', catalogQuery.value), { keepPrevious: true });
-const topCategories = computed(() => (categories.data.value ?? []).filter((c) => !c.parentId && c.active));
+// Offline selling (Advanced POS): without a connection the till sells from the catalogue saved on this device.
+const offlineAllowed = computed(() => session.hasFeature('pos_advanced.offline'));
+const offline = computed(() => !online.value && offlineAllowed.value && !!snapshot.value);
+const catalog = useApiQuery(computed(() => ['products', 'pos', catalogQuery.value]), () => api.get<Paged<Product>>('/products', catalogQuery.value), { keepPrevious: true, enabled: () => !offline.value });
+/** Units of each product in sales still waiting on this device (taken off the saved stock figure). */
+const waitingQty = computed(() => {
+  const m = new Map<string, number>();
+  for (const q of pending.value) for (const l of (q.body.lines as { productId: string; quantity: string }[]) ?? []) m.set(l.productId, (m.get(l.productId) ?? 0) + Number(l.quantity));
+  return m;
+});
+const asProduct = (p: OfflineProduct): Product => ({
+  id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, description: null, productType: p.productType, sellingPrice: p.sellingPrice, currency: p.currency,
+  trackInventory: p.trackInventory, minStock: p.minStock, status: 'active', parentId: p.parentId, hasVariants: false, variantAttributes: null,
+  categoryId: p.categoryId, unitId: null, taxCodeId: p.taxCodeId, onHand: String(Number(p.onHand) - (waitingQty.value.get(p.id) ?? 0)),
+});
+const offlineCatalog = computed(() => {
+  if (!offline.value || !snapshot.value) return [];
+  const cats = snapshot.value.categories;
+  const within = new Set<string>();
+  if (categoryId.value) {
+    within.add(categoryId.value);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const c of cats) {
+        if (c.parentId && within.has(c.parentId) && !within.has(c.id)) {
+          within.add(c.id);
+          grew = true;
+        }
+      }
+    }
+  }
+  const q = search.value.trim().toLowerCase();
+  return snapshot.value.products
+    .filter((p) => (!categoryId.value || (p.categoryId && within.has(p.categoryId))) && (!q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.barcode === q))
+    .slice(0, 60)
+    .map(asProduct);
+});
+const products = computed(() => (offline.value ? offlineCatalog.value : catalog.data.value?.data));
+const catalogLoading = computed(() => !offline.value && catalog.isLoading.value);
+const topCategories = computed(() => (offline.value ? (snapshot.value?.categories ?? []) : (categories.data.value ?? [])).filter((c) => !c.parentId && c.active));
 
 // Cart
 const cart = ref<CartLine[]>([]);
@@ -91,8 +134,10 @@ function setQty(line: CartLine, qty: number) {
 async function onScan() {
   const q = search.value.trim();
   if (!q) return;
-  const r = await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, status: 'active' });
-  const exact = r.data.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase());
+  const found = offline.value
+    ? (snapshot.value?.products ?? []).filter((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase()).map(asProduct)
+    : (await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, status: 'active' })).data;
+  const exact = found.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase());
   if (exact) {
     addProduct(exact);
     search.value = '';
@@ -133,13 +178,26 @@ watch(quoteBody, (b) => {
   clearTimeout(qt);
   qt = setTimeout(() => (debouncedBody.value = b), 200);
 }, { deep: true });
-const quote = useApiQuery(computed(() => ['sales', 'quote', JSON.stringify(debouncedBody.value)]), () => api.post<{ data: Quote }>('/sales/quote', debouncedBody.value).then((r) => r.data), { enabled: () => debouncedBody.value.lines.length > 0, keepPrevious: true });
+const quote = useApiQuery(computed(() => ['sales', 'quote', JSON.stringify(debouncedBody.value)]), () => api.post<{ data: Quote }>('/sales/quote', debouncedBody.value).then((r) => r.data), { enabled: () => debouncedBody.value.lines.length > 0 && !offline.value, keepPrevious: true });
+/** Offline: the same calculation as the server, on the device, from the saved catalogue. */
+const offlineQuote = computed(() => {
+  if (!offline.value || !snapshot.value || !cart.value.length) return null;
+  const b = quoteBody.value as { lines: { productId: string; quantity: string; discountAmount?: string; discountPercent?: string }[]; orderDiscount?: string; orderDiscountPercent?: string };
+  try {
+    return { quote: priceOffline(snapshot.value, b.lines, { orderDiscount: b.orderDiscount ?? '0', orderDiscountPercent: b.orderDiscountPercent }), error: null };
+  } catch (e) {
+    return { quote: null, error: (e as Error).message };
+  }
+});
+const quoteError = computed(() => (offline.value ? (offlineQuote.value?.error ?? null) : quote.isError.value ? errorMessage(quote.error.value) : null));
 /**
  * The server quote answers the cart as it is now. `keepPrevious` shows the last quote while the next one
  * loads; that placeholder belongs to the previous cart and must not be charged.
  */
-const quoteFresh = computed(() => !!cart.value.length && !!quote.data.value && !quote.isPlaceholderData.value && JSON.stringify(debouncedBody.value) === JSON.stringify(quoteBody.value));
-const totals = computed<Quote>(() => (quoteFresh.value ? quote.data.value! : estimate.value));
+const quoteFresh = computed(() =>
+  offline.value ? !!offlineQuote.value?.quote : !!cart.value.length && !!quote.data.value && !quote.isPlaceholderData.value && JSON.stringify(debouncedBody.value) === JSON.stringify(quoteBody.value),
+);
+const totals = computed<Quote>(() => (offline.value && offlineQuote.value?.quote ? offlineQuote.value.quote : quoteFresh.value ? quote.data.value! : estimate.value));
 /** Line amount after promotion and manual discount (before the order discount). */
 function lineAmount(l: CartLine, i: number) {
   const q = quoteFresh.value ? totals.value.lines[i] : undefined;
@@ -149,7 +207,7 @@ function lineAmount(l: CartLine, i: number) {
 const promoOf = (i: number) => (quoteFresh.value ? totals.value.lines[i] : undefined);
 const itemCount = computed(() => cart.value.reduce((s, l) => s + Number(l.quantity), 0));
 /** Points for the chosen customer, from the latest quote (shown while the next one loads). */
-const points = computed(() => (customerId.value && cart.value.length ? (quote.data.value?.loyalty ?? null) : null));
+const points = computed(() => (customerId.value && cart.value.length && !offline.value ? (quote.data.value?.loyalty ?? null) : null));
 watch(() => points.value?.balance, (b) => b !== undefined && customer.value && (customer.value.loyaltyPoints = b));
 const pointsDiscount = computed(() => (quoteFresh.value ? (totals.value.loyalty?.redeemDiscount ?? '0') : '0'));
 
@@ -166,7 +224,17 @@ const completed = ref<SaleDetail | null>(null);
 
 // Two cash currencies (Plan B): the day's rate, quoted dollar first ("1 USD = 4,100 ៛").
 const todayRate = useApiQuery(['exchange-rates', 'today'], () => api.get<{ data: TodayRate }>('/exchange-rates/today').then((r) => r.data));
-const fx = computed(() => todayRate.data.value);
+/** Offline after a reload, the rate comes from the saved catalogue (dollar first, as the server quotes it). */
+const fx = computed<TodayRate | undefined>(() => {
+  if (todayRate.data.value) return todayRate.data.value;
+  const s = snapshot.value;
+  if (!s?.second.currency) return undefined;
+  const usdFirst = s.second.currency === 'USD';
+  return {
+    base: s.currency, second: s.second.currency, from: usdFirst ? 'USD' : s.currency, to: usdFirst ? s.currency : s.second.currency,
+    rate: usdFirst ? s.second.rate : s.second.perBase, rateDate: s.second.rateDate, isToday: s.second.rateDate === s.businessDate, today: s.businessDate, canSet: false,
+  };
+});
 const second = computed(() => (fx.value?.rate ? fx.value.second : null));
 /** Units of the other currency per 1 base unit, and the reverse, from the saved rate. */
 const perBase = computed(() => (fx.value?.rate ? (fx.value.from === currency.value ? dec(fx.value.rate) : dec(1).div(fx.value.rate)) : null));
@@ -250,8 +318,8 @@ const methods = computed<{ key: Method; label: string; icon: typeof Banknote }[]
   { key: 'card', label: 'Card', icon: CreditCard },
   { key: 'bank_transfer', label: 'Transfer', icon: Landmark },
   { key: 'qr', label: 'KHQR', icon: QrCode },
-  // Selling on account needs a saved customer.
-  ...(customerId.value && session.hasFeature('finance.receivables') ? [{ key: 'credit' as const, label: 'Pay later', icon: Clock }] : []),
+  // Selling on account needs a saved customer and the server (credit limits, balances): not offline.
+  ...(customerId.value && session.hasFeature('finance.receivables') && !offline.value ? [{ key: 'credit' as const, label: 'Pay later', icon: Clock }] : []),
 ]);
 function openCheckout() {
   method.value = 'cash';
@@ -262,41 +330,89 @@ function openCheckout() {
   idempotencyKey.value = crypto.randomUUID();
   checkoutOpen.value = true;
 }
+/** Print the offline receipt from the dialog (the server's printable receipt needs the sale to have synced). */
+function printOffline() {
+  const el = document.querySelector('.offline-receipt');
+  const w = window.open('', '_blank', 'noopener=no,width=420,height=640');
+  if (!el || !w) return;
+  w.document.write(`<!doctype html><title>${completedOffline.value?.ref ?? 'Receipt'}</title><style>body{font:12.5px/1.5 ui-monospace,monospace;margin:16px}table{width:100%;border-collapse:collapse}td{vertical-align:top}.amt{text-align:right}dl{display:grid;grid-template-columns:1fr auto;margin:8px 0}dd{margin:0;text-align:right}.muted{color:#555}</style>${el.outerHTML}`);
+  w.document.close();
+  w.focus();
+  w.print();
+}
 function printReceipt(id: string) {
   window.open(`/sales/${id}/receipt?print=1`, '_blank', 'noopener');
 }
+function resetSale() {
+  cart.value = [];
+  orderDiscount.value = '';
+  orderDiscountMode.value = 'amount';
+  note.value = '';
+  customer.value = null;
+  customerName.value = '';
+  usePoints.value = false;
+}
+function buildPayments() {
+  return method.value === 'cash'
+    ? [
+        ...(Number(cashBase.value) > 0 || !Number(cashSecond.value) ? [{ method: 'cash', amount: cashBase.value || totals.value.total, currency: currency.value }] : []),
+        ...(Number(cashSecond.value) > 0 && second.value ? [{ method: 'cash', amount: cashSecond.value, currency: second.value }] : []),
+      ]
+    : method.value === 'credit'
+      ? [{ method: 'credit', amount: totals.value.total, currency: currency.value }]
+      : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
+}
+/** Offline receipt shown after a sale kept on this device. */
+const completedOffline = ref<OfflineReceipt | null>(null);
+/**
+ * Keep the sale on this device until the server has it, under the checkout's Idempotency-Key: if the sale
+ * did reach the server before the connection dropped, sending it again returns that sale, never a second one.
+ */
+async function saveOffline(payments: { method: string; amount: string; currency: string; reference?: string | null }[], unitPrices: string[], extra: Record<string, unknown>) {
+  const t = totals.value;
+  const ref = nextOfflineRef();
+  const soldAt = new Date().toISOString();
+  const { redeemPoints: _unused, ...body } = quoteBody.value as Record<string, unknown> & { lines: Record<string, unknown>[] };
+  void _unused;
+  const receipt: OfflineReceipt = {
+    ref, soldAt, cashierName: session.user?.name ?? '', customerName: customer.value?.name ?? (customerName.value.trim() || null), currency: currency.value,
+    lines: t.lines.map((l, i) => ({ name: cart.value[i]!.product.name, quantity: cart.value[i]!.quantity, unitPrice: unitPrices[i]!, lineTotal: l.lineTotal, discount: (l as { discountAmount?: string }).discountAmount ?? '0', promotionName: l.promotionName ?? null })),
+    subtotal: t.subtotal, discountTotal: t.discountTotal, taxTotal: t.taxTotal, total: t.total, totalInSecond: totalInSecond.value, secondCurrency: second.value,
+    payments: payments.map((p) => ({ method: p.method, amount: p.amount, currency: p.currency })),
+    change: method.value === 'cash' ? changePreview.value : [],
+  };
+  await enqueue({
+    key: idempotencyKey.value, orgId: session.organizationId!, cashierId: session.user!.id, ref, soldAt, total: t.total, currency: currency.value, receipt,
+    body: { ...body, lines: body.lines.map((l, i) => ({ ...l, unitPrice: unitPrices[i] })), note: note.value || null, payments, ...extra, offline: { ref, soldAt, chargedTotal: t.total } },
+  });
+  completedOffline.value = receipt;
+  checkoutOpen.value = false;
+  resetSale();
+}
 async function complete() {
-  // Payments are built from the total; only charge one the server has confirmed for this cart.
+  // Payments are built from the total; only charge one the server (or, offline, the device) has confirmed for this cart.
   if (!quoteFresh.value || submitting.value) return;
   submitting.value = true;
+  const payments = buildPayments();
+  const extra = method.value === 'cash' && second.value ? { changeIn: changeIn.value || defaultChangeIn.value } : {};
   try {
-    const payments =
-      method.value === 'cash'
-        ? [
-            ...(Number(cashBase.value) > 0 || !Number(cashSecond.value) ? [{ method: 'cash', amount: cashBase.value || totals.value.total, currency: currency.value }] : []),
-            ...(Number(cashSecond.value) > 0 && second.value ? [{ method: 'cash', amount: cashSecond.value, currency: second.value }] : []),
-          ]
-        : method.value === 'credit'
-          ? [{ method: 'credit', amount: totals.value.total, currency: currency.value }]
-          : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
+    if (offline.value) return await saveOffline(payments, offlineQuote.value!.quote!.unitPrices, extra);
     // Points: exactly what the confirmed quote applied (the request asks for "as many as allowed").
     const redeemPoints = totals.value.loyalty?.redeemPoints ?? 0;
-    const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, redeemPoints, note: note.value || null, payments, ...(method.value === 'cash' && second.value ? { changeIn: changeIn.value || defaultChangeIn.value } : {}) }, { 'Idempotency-Key': idempotencyKey.value });
+    const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, redeemPoints, note: note.value || null, payments, ...extra }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
     checkoutOpen.value = false;
-    cart.value = [];
-    orderDiscount.value = '';
-    orderDiscountMode.value = 'amount';
-    note.value = '';
-    customer.value = null;
-    customerName.value = '';
-    usePoints.value = false;
+    resetSale();
     qc.invalidateQueries({ queryKey: [session.organizationId, 'products'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'dashboard'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'sales'] });
   } catch (e) {
     if (isDefinitiveRejection(e)) {
       toast.error('Sale not completed', `${errorMessage(e)} — no stock was deducted.`);
+    } else if (offlineAllowed.value && e instanceof ApiError && e.status === 0 && !totals.value.loyalty?.redeemPoints && method.value !== 'credit') {
+      // The connection dropped while sending: keep the sale on this device (same key, so never twice).
+      await saveOffline(payments, totals.value.lines.map((l) => (l as { unitPrice?: string }).unitPrice ?? '0'), extra);
+      toast.warning('Connection lost', 'The sale is kept on this device and will be sent when the connection returns.');
     } else {
       // The sale may have been saved (lost response, duplicate retry). Keep the same key so pressing
       // Complete again returns the original sale instead of creating a second one.
@@ -320,9 +436,9 @@ async function complete() {
         <button v-for="c in topCategories" :key="c.id" type="button" class="chip" :class="{ active: categoryId === c.id }" @click="categoryId = c.id">{{ c.name }}</button>
       </div>
       <div class="grid">
-        <template v-if="catalog.isLoading.value"><UiSkeleton v-for="i in 12" :key="i" height="112px" /></template>
+        <template v-if="catalogLoading"><UiSkeleton v-for="i in 12" :key="i" height="112px" /></template>
         <button
-          v-for="p in catalog.data.value?.data"
+          v-for="p in products"
           :key="p.id"
           type="button"
           class="tile"
@@ -339,7 +455,7 @@ async function complete() {
           </span>
         </button>
       </div>
-      <UiEmptyState v-if="!catalog.isLoading.value && !catalog.data.value?.data.length" :icon="PackageSearch" title="No products found" :description="search ? 'Try another search.' : 'Add products to start selling.'" />
+      <UiEmptyState v-if="!catalogLoading && !products?.length" :icon="PackageSearch" title="No products found" :description="search ? 'Try another search.' : 'Add products to start selling.'" />
     </section>
 
     <aside ref="cartEl" class="pos__cart">
@@ -347,11 +463,21 @@ async function complete() {
         <h2><ShoppingCart /> Current sale</h2>
         <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''; orderDiscountMode = 'amount'">Clear</UiButton>
       </header>
+      <div v-if="!online || pending.length" class="sync" :class="{ off: !online, locked: pending.some((q) => q.locked) }" role="status">
+        <CloudOff v-if="!online" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" :class="{ spin: syncing }" />
+        <span v-if="!online && offline">Offline · selling from the catalogue saved {{ snapshotAge !== null && snapshotAge < 1 ? 'just now' : `${snapshotAge} min ago` }}</span>
+        <span v-else-if="!online && !offlineAllowed">Offline · selling needs a connection<template v-if="session.can(['subscription.view', 'subscription.manage'])">. Advanced POS keeps the till working offline.</template></span>
+        <span v-else-if="!online">Offline · the catalogue has not been saved on this device yet</span>
+        <span v-else-if="pending.some((q) => q.locked)">{{ pending.length }} offline sale{{ pending.length === 1 ? '' : 's' }} cannot be sent until Advanced POS is renewed</span>
+        <span v-else>{{ syncing ? 'Sending' : 'Waiting to send' }} {{ pending.length }} offline sale{{ pending.length === 1 ? '' : 's' }}</span>
+        <strong v-if="!online && pending.length" class="sync__count tabular">{{ pending.length }} waiting</strong>
+        <button v-if="online && pending.length && !syncing" type="button" class="fx__set" @click="syncPending()">Send now</button>
+      </div>
       <div v-if="fx?.second" class="fx" :class="{ stale: !fx.isToday }">
         <ArrowLeftRight />
         <span v-if="fx.rate" class="tabular">{{ rateLabel }}<template v-if="!fx.isToday"> · from {{ fx.rateDate }}</template></span>
-        <span v-else>No {{ fx.from }} rate yet{{ fx.canSet ? '' : ' — ask a manager' }}</span>
-        <button v-if="fx.canSet" type="button" class="fx__set" @click="openRate">{{ fx.isToday ? 'Change' : "Set today's rate" }}</button>
+        <span v-else>No {{ fx.from }} rate yet{{ fx.canSet || !online ? '' : ' — ask a manager' }}</span>
+        <button v-if="fx.canSet && online" type="button" class="fx__set" @click="openRate">{{ fx.isToday ? 'Change' : "Set today's rate" }}</button>
       </div>
       <div class="cart__lines">
         <AnimatePresence>
@@ -380,7 +506,7 @@ async function complete() {
         <UiEmptyState v-if="!cart.length" :icon="ShoppingCart" title="Cart is empty" description="Tap a product or scan a barcode to add it." compact />
       </div>
       <footer class="cart__foot">
-        <CustomerPicker v-if="hasCustomers" v-model="customer" v-model:name="customerName" :show-points="loyaltyOn" />
+        <CustomerPicker v-if="hasCustomers" v-model="customer" v-model:name="customerName" :show-points="loyaltyOn && !offline" :offline-customers="offline ? (snapshot?.customers ?? []) : null" />
         <div v-else class="customer"><User /><UiTextInput v-model="customerName" placeholder="Customer name (optional)" aria-label="Customer name" /></div>
         <div v-if="points" class="points">
           <UiSwitch
@@ -403,15 +529,15 @@ async function complete() {
           <div class="sums__total"><dt>Total</dt><dd class="tabular">{{ formatMoney(totals.total, currency) }}</dd></div>
           <div v-if="totalInSecond && second && cart.length" class="sums__alt"><dt>In {{ nameOf[second]?.toLowerCase() ?? second }}</dt><dd class="tabular">{{ formatMoney(totalInSecond, second) }}</dd></div>
         </dl>
-        <UiButton variant="primary" size="lg" block :disabled="!cart.length || quote.isError.value" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
-        <p v-if="quote.isError.value" class="err">{{ errorMessage(quote.error.value) }}</p>
+        <UiButton variant="primary" size="lg" block :disabled="!cart.length || !!quoteError" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
+        <p v-if="quoteError" class="err">{{ quoteError }}</p>
       </footer>
     </aside>
 
     <!-- Phones: the cart sits below the catalog, so keep the total and Charge always reachable. -->
     <div v-if="cart.length" class="mobile-bar">
       <button type="button" class="mobile-bar__cart" @click="cartEl?.scrollIntoView({ behavior: 'smooth' })"><ShoppingCart /> <span :key="itemCount" class="mobile-bar__count tabular">{{ formatQuantity(itemCount) }}</span> item{{ itemCount === 1 ? '' : 's' }}</button>
-      <UiButton variant="primary" :disabled="quote.isError.value" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
+      <UiButton variant="primary" :disabled="!!quoteError" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
     </div>
 
     <UiModal v-model:open="checkoutOpen" title="Take payment" :description="`Amount due ${formatMoney(totals.total, currency)}${totalInSecond && second ? ` · ${formatMoney(totalInSecond, second)}` : ''}`" size="md">
@@ -449,7 +575,7 @@ async function complete() {
       </div>
       <template #footer>
         <UiButton @click="checkoutOpen = false">Back</UiButton>
-        <UiButton variant="primary" :loading="submitting || (!quoteFresh && !quote.isError.value)" :disabled="!quoteFresh || (method === 'cash' && short && !!(cashBase || cashUsd))" @click="complete">Complete sale</UiButton>
+        <UiButton variant="primary" :loading="submitting || (!quoteFresh && !quoteError)" :disabled="!quoteFresh || (method === 'cash' && short && !!(cashBase || cashUsd))" @click="complete">Complete sale</UiButton>
       </template>
     </UiModal>
 
@@ -458,6 +584,14 @@ async function complete() {
       <template #footer>
         <UiButton @click="rateOpen = false">Cancel</UiButton>
         <UiButton variant="primary" :loading="savingRate" :disabled="!Number(rateInput)" @click="saveRate">Save rate</UiButton>
+      </template>
+    </UiModal>
+
+    <UiModal :open="!!completedOffline" title="Sale saved offline" :description="completedOffline?.ref" size="sm" @update:open="(v) => !v && (completedOffline = null)">
+      <OfflineReceiptPanel v-if="completedOffline" :receipt="completedOffline" :business-name="session.organization?.name ?? ''" />
+      <template #footer>
+        <UiButton :icon="Printer" @click="printOffline">Print receipt</UiButton>
+        <UiButton variant="primary" autofocus @click="completedOffline = null">New sale</UiButton>
       </template>
     </UiModal>
 
@@ -515,6 +649,15 @@ async function complete() {
 .customer > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--text-subtle); }
 .customer > :not(svg) { flex: 1; min-width: 0; }
 .customer :deep(.ui-control) { height: var(--control-h-sm); }
+.sync { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-5); font-size: var(--text-sm); background: var(--info-soft, var(--primary-soft)); color: var(--text); border-bottom: 1px solid var(--border); }
+.sync.off { background: var(--warning-soft); color: var(--warning-text); }
+.sync.locked { background: var(--danger-soft); color: var(--danger-text); }
+.sync > svg { width: 15px; height: 15px; flex-shrink: 0; }
+.sync > span { flex: 1; min-width: 0; }
+.sync__count { white-space: nowrap; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .points { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); animation: ui-pop var(--duration-normal) var(--ease-out) backwards; }
 .points__earn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--text-sm); color: var(--warning-text); font-weight: var(--weight-medium); }
 .points__earn svg { width: 14px; height: 14px; }

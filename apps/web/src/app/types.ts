@@ -21,12 +21,15 @@ export interface SaleSummary {
   id: string; saleNo: string; status: 'completed' | 'voided'; currency: string; total: string; amountPaid: string; refundedTotal: string; balanceDue: string;
   customerName: string | null; businessDate: string; completedAt: string; cashierName: string; locationName: string; lineCount: number; methods: string[];
   customerId?: string | null; loyaltyPointsEarned?: number; loyaltyPointsRedeemed?: number; loyaltyDiscount?: string;
+  /** Made on a till without internet and sent later (Advanced POS). */
+  soldOffline?: boolean; offlineRef?: string | null;
   /** Quantity of the filtered product in this sale (only when filtering by product). */
   productQuantity?: string;
 }
 export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null }
 export interface SaleDetail extends Omit<SaleSummary, 'lineCount' | 'methods'> {
   subtotal: string; discountTotal: string; taxTotal: string; changeDue: string; note: string | null; voidReason: string | null; voidedAt: string | null; cashierId: string; pricesIncludeTax: boolean;
+  syncedAt?: string | null; offlineFlags?: string[]; offlineChargedTotal?: string | null; offlineReviewedAt?: string | null; offlineReviewNote?: string | null;
   lines: SaleLine[];
   payments: { id: string; method: string; currency: string; amount: string; exchangeRate: string; amountApplied: string; reference: string | null }[];
   /** Change handed back per currency (e.g. $4 + 1,800 ៛); `changeRounding` = change due − handed back. */

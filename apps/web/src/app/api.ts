@@ -1,3 +1,4 @@
+import { reportNetworkError, reportReachable } from './connectivity';
 /** Typed fetch wrapper for the /api/v1 REST API. */
 export interface ApiErrorDetails {
   path?: string;
@@ -56,8 +57,12 @@ async function request<T>(method: string, path: string, body?: unknown, init: { 
   try {
     res = await fetch(`/api/v1${path}`, { method, headers, body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body), credentials: 'include' });
   } catch {
+    reportNetworkError();
     throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach the server. Check your connection and try again.');
   }
+  // Any answer (even an error, except a gateway failure) means the server is reachable again.
+  if (res.status < 502) reportReachable();
+  else if (res.status === 502 || res.status === 503 || res.status === 504) reportNetworkError();
   if (init.raw) {
     if (!res.ok) throw new ApiError(res.status, 'DOWNLOAD_FAILED', 'Download failed');
     return res as unknown as T;

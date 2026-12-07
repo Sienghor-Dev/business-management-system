@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dec, sum } from '@bms/shared';
-import { calculateSale } from './sale-calculator';
+import { calculateSale, dec, sum } from '@bms/shared';
 import { apportionRefundLine } from './refund-apportionment';
 
 /** Deterministic PRNG so a failure is reproducible from its seed. */
