@@ -20,6 +20,7 @@ export interface Movement {
 export interface SaleSummary {
   id: string; saleNo: string; status: 'completed' | 'voided'; currency: string; total: string; amountPaid: string; refundedTotal: string; balanceDue: string;
   customerName: string | null; businessDate: string; completedAt: string; cashierName: string; locationName: string; lineCount: number; methods: string[];
+  customerId?: string | null; loyaltyPointsEarned?: number; loyaltyPointsRedeemed?: number; loyaltyDiscount?: string;
   /** Quantity of the filtered product in this sale (only when filtering by product). */
   productQuantity?: string;
 }
@@ -39,3 +40,26 @@ export interface SaleDetail extends Omit<SaleSummary, 'lineCount' | 'methods'> {
 export interface Member { id: string; userId: string; name: string; email: string; status: 'active' | 'inactive'; isOwner: boolean; mustChangePassword: boolean; lastActiveAt: string | null; roles: { id: string; name: string }[] }
 export interface Role { id: string; name: string; description: string | null; templateKey: string | null; isSystem: boolean; isOwner: boolean; permissions: string[]; memberCount: number }
 export interface Permission { code: string; feature: string; group: string; description: string }
+
+/** CRM (customer profiles on the Free plan; loyalty points with the CRM & Loyalty add-on). */
+export interface Customer {
+  id: string; code: string | null; name: string; phone: string | null; email: string | null; taxId: string | null; address: string | null;
+  creditLimit: string | null; paymentTermsDays: number; active: boolean; birthday: string | null; tags: string[]; notes: string | null; loyaltyPoints: number;
+}
+export interface CustomerListItem {
+  id: string; code: string | null; name: string; phone: string | null; email: string | null; tags: string[]; active: boolean; loyaltyPoints: number;
+  visits: number; totalSpent: string; lastVisit: string | null; balanceDue: string;
+}
+export interface CustomerProfile {
+  customer: Customer;
+  stats: { visits: number; totalSpent: string; averageBasket: string; firstVisit: string | null; lastVisit: string | null; balanceDue?: string };
+  topProducts: { productId: string; name: string; quantity: string; amount: string }[];
+  loyalty: { enabled: boolean; points: number; pointValue: string } | null;
+}
+export interface LoyaltyEntry {
+  id: string; type: 'earn' | 'redeem' | 'earn_reversal' | 'redeem_reversal' | 'adjustment'; points: number; balanceAfter: number; note: string | null;
+  createdAt: string; saleId: string | null; saleNo: string | null; refundNo: string | null; createdByName: string | null;
+}
+export interface LoyaltySettings { enabled: boolean; spendPerPoint: string; pointValue: string; minRedeemPoints: number; updatedAt: string | null }
+/** What the till knows about the selected customer's points (from the sale quote). */
+export interface QuoteLoyalty { balance: number; spendPerPoint: string; pointValue: string; minRedeemPoints: number; maxRedeemPoints: number; redeemPoints: number; redeemDiscount: string; pointsToEarn: number }

@@ -26,7 +26,7 @@ export const NAVIGATION: { label?: string; items: NavDefinition[] }[] = [
       { label: 'Point of sale', to: '/pos', icon: ShoppingCart, permissions: ['sales.create'], feature: 'sales.pos' },
       { label: 'Sales history', to: '/sales', icon: Receipt, permissions: ['sales.view', 'sales.view_all'], feature: 'sales.pos' },
       { label: 'Promotions', to: '/promotions', icon: BadgePercent, permissions: ['promotions.view', 'promotions.manage'], feature: 'sales.pos' },
-      { label: 'Customers', to: '/finance/customers', icon: Users, permissions: ['customers.view'], feature: 'finance.receivables' },
+      { label: 'Customers', to: '/customers', icon: Users, permissions: ['customers.view'], feature: 'crm.customers' },
     ],
   },
   {

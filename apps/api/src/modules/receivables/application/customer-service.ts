@@ -1,11 +1,11 @@
 import type { DbExecutor } from '@bms/database';
 import { BusinessRuleError, NotFoundError, dec, gt, neg, toMoney } from '@bms/shared';
-import { audit, diff } from '../../../shared/audit';
+import { audit } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
 import { nextDocumentNumber } from '../../../shared/sequences';
 import { PostingService } from '../../finance/application/posting-service';
 import { loadCashAccount } from '../../finance/application/payables';
-import { CustomerRepository, type CustomerValues } from '../infrastructure/customer-repository';
+import { CustomerRepository } from '../infrastructure/customer-repository';
 
 export class CustomerService {
   constructor(private readonly scope: ServiceScope) {}
@@ -30,23 +30,6 @@ export class CustomerService {
     const customer = await this.get(id);
     const [sales, payments] = await Promise.all([this.repo().recentSales(id), this.repo().payments(id)]);
     return { customer, sales, payments };
-  }
-
-  async create(input: CustomerValues) {
-    return this.scope.db.transaction(async (tx) => {
-      const row = await this.repo(tx).insert(input);
-      await audit(tx, this.scope, { action: 'customer.created', entityType: 'customer', entityId: row.id, summary: `Customer "${row.name}" created` });
-      return row;
-    });
-  }
-
-  async update(id: string, input: Partial<CustomerValues>) {
-    return this.scope.db.transaction(async (tx) => {
-      const before = await this.get(id, tx);
-      const row = await this.repo(tx).update(id, input);
-      await audit(tx, this.scope, { action: 'customer.updated', entityType: 'customer', entityId: id, summary: `Customer "${row.name}" updated`, changes: diff(before, input) });
-      return row;
-    });
   }
 
   /** Receive payment against a credit sale: Dr cash/bank, Cr Accounts receivable. */

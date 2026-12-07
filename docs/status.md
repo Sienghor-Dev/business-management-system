@@ -80,3 +80,6 @@ Reports: `docs/reports/` (implementation, regression, staging, production blocke
 ## Possible next steps
 * A payment provider for subscription billing (none was specified; plan changes are recorded by platform admins).
 * Emailing payslips (the PDF and email pieces both exist).
+
+## CRM & Customers ✅ (branch `crm-customers`)
+Customer profiles on the Free plan: Customers page (search by name, phone digits or email; tags; sort by name, recent visits or top spenders), profile with visits, total spent, average basket, favourite products, purchase history, birthday and notes; all-or-nothing CSV import with line errors, and export; at the till a search-as-you-type customer picker with quick add (cashiers may add name and phone only) or a name for one receipt. Loyalty points as the paid CRM & Loyalty add-on: rules (spend per point, point value, minimum), points earned on the amount paid, spent at the till as an order discount, returned on void, taken back proportionally on refund, manager adjustments with a reason, full history, double spending blocked by a row lock. Credit sales and customer payments remain Finance features; `/finance/customers` redirects to `/customers`. Plan: `docs/plans/crm-customers.md`.

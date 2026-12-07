@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { ArrowLeftRight, BadgePercent, Banknote, Clock, CreditCard, Landmark, Minus, PackageSearch, Plus, QrCode, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
-import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSelect, UiSkeleton, UiTextInput, formatMoney, formatQuantity, useToast } from '@bms/ui';
+import { ArrowLeftRight, BadgePercent, Banknote, Clock, Coins, CreditCard, Landmark, Minus, PackageSearch, Plus, QrCode, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
+import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, formatMoney, formatQuantity, useToast } from '@bms/ui';
 import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
 import { api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Category, Product, SaleDetail } from '@/app/types';
+import type { Category, CustomerProfile, Product, QuoteLoyalty, SaleDetail } from '@/app/types';
+import CustomerPicker, { type PickedCustomer } from '@/components/CustomerPicker.vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import ReceiptPanel from './ReceiptPanel.vue';
 
@@ -16,11 +17,12 @@ import ReceiptPanel from './ReceiptPanel.vue';
 type DiscountMode = 'amount' | 'percent';
 interface CartLine { product: Product; quantity: string; discountAmount: string; discountMode: DiscountMode }
 interface QuoteLine { productId: string; gross: string; taxAmount: string; lineTotal: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; manualDiscount?: string }
-interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[]; secondCurrency?: string | null; secondRate?: string | null; totalInSecond?: string | null }
+interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[]; secondCurrency?: string | null; secondRate?: string | null; totalInSecond?: string | null; loyalty?: QuoteLoyalty | null }
 interface TodayRate { base: string; second: string | null; from: string | null; to: string | null; rate: string | null; rateDate: string | null; isToday: boolean; today: string; canSet: boolean }
 
 const session = useSession();
 const router = useRouter();
+const route = useRoute();
 const toast = useToast();
 const qc = useQueryClient();
 const currency = computed(() => session.currency);
@@ -51,12 +53,21 @@ function toggleMode(line: CartLine | null) {
   }
 }
 
-// Customer: a saved customer when Customers & receivables is available (enables "Pay later"), otherwise just a name.
-const hasCustomers = computed(() => session.hasFeature('finance.receivables') && session.can('customers.view'));
-const customers = useApiQuery(['finance', 'customers', 'pos'], () => api.get<{ data: { id: string; name: string; phone?: string | null }[] }>('/finance/customers').then((r) => r.data), { enabled: () => hasCustomers.value });
-const customerId = ref('');
+// Customer: a saved customer profile (CRM), found by name or phone; otherwise just a name on the receipt.
+const hasCustomers = computed(() => session.hasFeature('crm.customers') && session.can('customers.view'));
+const loyaltyOn = computed(() => session.hasFeature('crm.loyalty'));
+const customer = ref<PickedCustomer | null>(null);
+const customerId = computed(() => customer.value?.id ?? '');
 const customerName = ref('');
-const customerOptions = computed(() => [{ value: '', label: 'Walk-in customer' }, ...(customers.data.value ?? []).map((c) => ({ value: c.id, label: c.phone ? `${c.name} · ${c.phone}` : c.name }))]);
+/** "Use points": the quote uses as many as the sale allows; the sale then asks for exactly that many. */
+const usePoints = ref(false);
+watch(customerId, () => (usePoints.value = false));
+// "New sale" from a customer's profile opens the till with them chosen.
+if (typeof route.query.customerId === 'string' && hasCustomers.value) {
+  api.get<{ data: CustomerProfile }>(`/customers/${route.query.customerId}`).then(({ data: { customer: c } }) => {
+    if (!customer.value) customer.value = { id: c.id, name: c.name, phone: c.phone, loyaltyPoints: c.loyaltyPoints };
+  }, () => undefined);
+}
 const available = (p: Product) => (p.trackInventory && p.productType === 'stock' ? Number(p.onHand ?? 0) : Infinity);
 function addProduct(p: Product) {
   const line = cart.value.find((l) => l.product.id === p.id);
@@ -114,6 +125,7 @@ const quoteBody = computed(() => ({
   lines: cart.value.map((l) => ({ productId: l.product.id, quantity: l.quantity, ...(l.discountMode === 'percent' ? (l.discountAmount ? { discountPercent: l.discountAmount } : {}) : { discountAmount: l.discountAmount || '0' }) })),
   ...(orderDiscountMode.value === 'percent' ? (orderDiscount.value ? { orderDiscountPercent: orderDiscount.value } : {}) : { orderDiscount: orderDiscount.value || '0' }),
   ...(customerId.value ? { customerId: customerId.value } : customerName.value.trim() ? { customerName: customerName.value.trim() } : {}),
+  ...(customerId.value && usePoints.value ? { redeemPoints: 100_000_000 } : {}),
 }));
 const debouncedBody = ref(quoteBody.value);
 let qt: ReturnType<typeof setTimeout>;
@@ -136,6 +148,10 @@ function lineAmount(l: CartLine, i: number) {
 }
 const promoOf = (i: number) => (quoteFresh.value ? totals.value.lines[i] : undefined);
 const itemCount = computed(() => cart.value.reduce((s, l) => s + Number(l.quantity), 0));
+/** Points for the chosen customer, from the latest quote (shown while the next one loads). */
+const points = computed(() => (customerId.value && cart.value.length ? (quote.data.value?.loyalty ?? null) : null));
+watch(() => points.value?.balance, (b) => b !== undefined && customer.value && (customer.value.loyaltyPoints = b));
+const pointsDiscount = computed(() => (quoteFresh.value ? (totals.value.loyalty?.redeemDiscount ?? '0') : '0'));
 
 // Checkout
 type Method = 'cash' | 'card' | 'bank_transfer' | 'qr' | 'credit';
@@ -235,7 +251,7 @@ const methods = computed<{ key: Method; label: string; icon: typeof Banknote }[]
   { key: 'bank_transfer', label: 'Transfer', icon: Landmark },
   { key: 'qr', label: 'KHQR', icon: QrCode },
   // Selling on account needs a saved customer.
-  ...(customerId.value ? [{ key: 'credit' as const, label: 'Pay later', icon: Clock }] : []),
+  ...(customerId.value && session.hasFeature('finance.receivables') ? [{ key: 'credit' as const, label: 'Pay later', icon: Clock }] : []),
 ]);
 function openCheckout() {
   method.value = 'cash';
@@ -263,15 +279,18 @@ async function complete() {
         : method.value === 'credit'
           ? [{ method: 'credit', amount: totals.value.total, currency: currency.value }]
           : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
-    const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, note: note.value || null, payments, ...(method.value === 'cash' && second.value ? { changeIn: changeIn.value || defaultChangeIn.value } : {}) }, { 'Idempotency-Key': idempotencyKey.value });
+    // Points: exactly what the confirmed quote applied (the request asks for "as many as allowed").
+    const redeemPoints = totals.value.loyalty?.redeemPoints ?? 0;
+    const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, redeemPoints, note: note.value || null, payments, ...(method.value === 'cash' && second.value ? { changeIn: changeIn.value || defaultChangeIn.value } : {}) }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
     checkoutOpen.value = false;
     cart.value = [];
     orderDiscount.value = '';
     orderDiscountMode.value = 'amount';
     note.value = '';
-    customerId.value = '';
+    customer.value = null;
     customerName.value = '';
+    usePoints.value = false;
     qc.invalidateQueries({ queryKey: [session.organizationId, 'products'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'dashboard'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'sales'] });
@@ -361,9 +380,16 @@ async function complete() {
         <UiEmptyState v-if="!cart.length" :icon="ShoppingCart" title="Cart is empty" description="Tap a product or scan a barcode to add it." compact />
       </div>
       <footer class="cart__foot">
-        <div class="customer"><User />
-          <UiSelect v-if="hasCustomers" v-model="customerId" :options="customerOptions" aria-label="Customer" />
-          <UiTextInput v-else v-model="customerName" placeholder="Customer name (optional)" aria-label="Customer name" />
+        <CustomerPicker v-if="hasCustomers" v-model="customer" v-model:name="customerName" :show-points="loyaltyOn" />
+        <div v-else class="customer"><User /><UiTextInput v-model="customerName" placeholder="Customer name (optional)" aria-label="Customer name" /></div>
+        <div v-if="points" class="points">
+          <UiSwitch
+            v-if="points.balance > 0"
+            v-model="usePoints"
+            :label="usePoints && points.redeemPoints ? `Using ${points.redeemPoints.toLocaleString()} points` : `Use points (${points.balance.toLocaleString()})`"
+            :description="usePoints && !points.redeemPoints ? (points.balance < points.minRedeemPoints ? `At least ${points.minRedeemPoints.toLocaleString()} points are needed` : 'No points can be used on this sale') : undefined"
+          />
+          <span v-if="points.pointsToEarn" class="points__earn"><Coins aria-hidden="true" />Earns {{ points.pointsToEarn.toLocaleString() }} point{{ points.pointsToEarn === 1 ? '' : 's' }}</span>
         </div>
         <div v-if="canDiscount && cart.length" class="order-disc"><span class="muted">Order discount</span>
           <button type="button" class="unit" :aria-label="`Order discount in ${orderDiscountMode === 'percent' ? 'percent' : currency}; switch`" @click="toggleMode(null)">{{ orderDiscountMode === 'percent' ? '%' : symbol }}</button>
@@ -371,7 +397,8 @@ async function complete() {
           <UiCurrencyInput v-else v-model="orderDiscount" :currency="currency" aria-label="Order discount" /></div>
         <dl class="sums">
           <div><dt>Subtotal · {{ formatQuantity(itemCount) }} item{{ itemCount === 1 ? '' : 's' }}</dt><dd class="tabular">{{ formatMoney(totals.subtotal, currency) }}</dd></div>
-          <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd class="tabular num-neg">−{{ formatMoney(totals.discountTotal, currency) }}</dd></div>
+          <div v-if="Number(sub(totals.discountTotal, pointsDiscount))"><dt>Discount</dt><dd class="tabular num-neg">−{{ formatMoney(sub(totals.discountTotal, pointsDiscount).toString(), currency) }}</dd></div>
+          <div v-if="Number(pointsDiscount)"><dt>Points ({{ totals.loyalty?.redeemPoints.toLocaleString() }})</dt><dd class="tabular num-neg">−{{ formatMoney(pointsDiscount, currency) }}</dd></div>
           <div v-if="Number(totals.taxTotal)"><dt>VAT</dt><dd class="tabular">{{ formatMoney(totals.taxTotal, currency) }}</dd></div>
           <div class="sums__total"><dt>Total</dt><dd class="tabular">{{ formatMoney(totals.total, currency) }}</dd></div>
           <div v-if="totalInSecond && second && cart.length" class="sums__alt"><dt>In {{ nameOf[second]?.toLowerCase() ?? second }}</dt><dd class="tabular">{{ formatMoney(totalInSecond, second) }}</dd></div>
@@ -416,7 +443,7 @@ async function complete() {
             </strong>
           </div>
         </template>
-        <p v-else-if="method === 'credit'" class="muted">The full amount is added to {{ customerOptions.find((c) => c.value === customerId)?.label }}'s balance and shows in Customers.</p>
+        <p v-else-if="method === 'credit'" class="muted">The full amount is added to {{ customer?.name }}'s balance and shows on their customer profile.</p>
         <UiFormField v-else label="Reference" hint="Card slip, transfer or QR transaction number (optional)"><template #default="{ id }"><UiTextInput :id="id" v-model="reference" /></template></UiFormField>
         <UiFormField label="Note"><template #default="{ id }"><UiTextInput :id="id" v-model="note" placeholder="Optional" /></template></UiFormField>
       </div>
@@ -488,6 +515,9 @@ async function complete() {
 .customer > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--text-subtle); }
 .customer > :not(svg) { flex: 1; min-width: 0; }
 .customer :deep(.ui-control) { height: var(--control-h-sm); }
+.points { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); animation: ui-pop var(--duration-normal) var(--ease-out) backwards; }
+.points__earn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--text-sm); color: var(--warning-text); font-weight: var(--weight-medium); }
+.points__earn svg { width: 14px; height: 14px; }
 .line__disc svg { width: 13px; height: 13px; color: var(--text-subtle); }
 .line__disc :deep(.ui-control) { height: 28px; font-size: var(--text-sm); }
 .line__qty { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }

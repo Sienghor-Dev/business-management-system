@@ -32,7 +32,7 @@ export const INITIAL_PLANS: PlanSeed[] = [
     features: [
       'core.users', 'core.settings', 'core.audit',
       'inventory.products', 'inventory.stock', 'inventory.counts', 'inventory.transfers',
-      'sales.pos', 'sales.refunds', 'reports.basic',
+      'sales.pos', 'sales.refunds', 'reports.basic', 'crm.customers',
     ],
     limits: { 'users.max': 5, 'products.max': 2000, 'locations.max': 1 },
   },
@@ -74,6 +74,16 @@ export const INITIAL_PLANS: PlanSeed[] = [
     features: ['multi_location.locations'],
     limits: { 'locations.max': null },
     prices: [{ currency: 'USD', amount: '15.0000', interval: 'month' }],
+  },
+  {
+    code: 'crm',
+    name: 'CRM & Loyalty',
+    description: 'Loyalty points customers earn on purchases and redeem at the till.',
+    isAddon: true,
+    trialDays: 14,
+    sortOrder: 40,
+    features: ['crm.loyalty'],
+    prices: [{ currency: 'USD', amount: '9.0000', interval: 'month' }],
   },
 ];
 

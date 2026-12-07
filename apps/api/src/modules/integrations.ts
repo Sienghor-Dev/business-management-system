@@ -1,7 +1,8 @@
 import { subscribe } from '../shared/events';
 import { CashSessionRepository } from './cash/infrastructure/cash-session-repository';
 import { ensureSessionDrawers } from './cash/application/cash-session-service';
-import { registerCashSessionLocator, registerSaleTaxResolver } from './sales/application/ports';
+import { registerCashSessionLocator, registerLoyaltyProgram, registerSaleTaxResolver } from './sales/application/ports';
+import { loyaltyHandlers, loyaltyProgram } from './crm/application/loyalty-service';
 import { saleTaxResolver } from './tax/infrastructure/tax-rate-resolver';
 import { postSaleCompleted, postSaleRefunded, postSaleVoided, postStockValueChange } from './finance/application/operational-postings';
 import { registerFinanceProvisioner } from './finance/infrastructure/finance-provisioning';
@@ -50,6 +51,7 @@ export function registerModuleIntegrations() {
   registerEntitlementChangeHandler(installModuleRoleTemplates);
 
   registerSaleTaxResolver(saleTaxResolver);
+  registerLoyaltyProgram(loyaltyProgram);
   registerCashSessionLocator({
     openSessionFor: async (tx, scope) => {
       const id = await new CashSessionRepository(tx, scope.tenant.organizationId).openSessionIdFor(scope.tenant.userId);
@@ -62,6 +64,10 @@ export function registerModuleIntegrations() {
   subscribe('sale.completed', (tx, scope, e) => postSaleCompleted(tx, scope, e.saleId));
   subscribe('sale.voided', (tx, scope, e) => postSaleVoided(tx, scope, e.saleId));
   subscribe('sale.refunded', (tx, scope, e) => postSaleRefunded(tx, scope, e.saleId, e.refundId));
+  // Loyalty points follow the sale (CRM): recorded, given back on a void, taken back on a refund.
+  subscribe('sale.completed', (tx, scope, e) => loyaltyHandlers.saleCompleted(tx, scope, e.saleId));
+  subscribe('sale.voided', (tx, scope, e) => loyaltyHandlers.saleVoided(tx, scope, e.saleId));
+  subscribe('sale.refunded', (tx, scope, e) => loyaltyHandlers.saleRefunded(tx, scope, e.saleId, e.refundId));
   subscribe('stock.operation_posted', (tx, scope, e) =>
     postStockValueChange(tx, scope, { type: 'stock_operation', id: e.operationId, opening: e.operationType === 'opening', label: `Stock ${e.operationType}` }),
   );

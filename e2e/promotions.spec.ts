@@ -43,7 +43,9 @@ test('promotion applied at the POS with a percentage order discount and customer
   await expect(page.locator('.promo')).toContainText('4,000');
   await page.getByRole('button', { name: /Order discount in .*switch/ }).click();
   await page.getByRole('textbox', { name: 'Order discount percent' }).fill('10');
-  await page.getByRole('textbox', { name: 'Customer name' }).fill('Dara');
+  // A walk-in: the name goes on the receipt without creating a customer profile.
+  await page.getByRole('combobox', { name: 'Customer' }).fill('Dara');
+  await page.getByRole('option', { name: /Use .Dara. for this sale only/ }).click();
   // 60,000 − 4,000 = 56,000; − 10% = 50,400.
   await expect(page.locator('.sums__total')).toContainText('50,400');
   await page.locator('.cart__foot').getByRole('button', { name: /Charge/ }).click();

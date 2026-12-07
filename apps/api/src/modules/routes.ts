@@ -15,6 +15,7 @@ import { expenseRoutes } from './expenses/presentation/routes';
 import { receivableRoutes } from './receivables/presentation/routes';
 import { payrollRoutes } from './payroll/presentation/routes';
 import { attachmentRoutes } from './attachments/presentation/routes';
+import { crmRoutes } from './crm/presentation/routes';
 
 /**
  * Business module routes (inventory, sales, finance, …): the composition root mounts each
@@ -38,4 +39,5 @@ businessRoutes
   .route('/', expenseRoutes)
   .route('/', receivableRoutes)
   .route('/', payrollRoutes)
-  .route('/', attachmentRoutes);
+  .route('/', attachmentRoutes)
+  .route('/', crmRoutes);

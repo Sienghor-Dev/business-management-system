@@ -2,7 +2,7 @@ import type { DbExecutor } from '@bms/database';
 import type { CompleteSaleInput } from '@bms/contracts';
 import {
   BusinessRuleError, ConflictError, FeatureLockedError, ForbiddenError, NotFoundError,
-  currencyDecimals, dec, div, gt, isZero, mul, round, roundCashUp, secondCurrencyFor, sub, sum, toBusinessDate, toMoney, toQuantity,
+  currencyDecimals, dec, div, gt, isZero, maxRedeemablePoints, mul, pointsEarned, redemptionValue, round, roundCashUp, secondCurrencyFor, sub, sum, toBusinessDate, toMoney, toQuantity,
 } from '@bms/shared';
 import { audit } from '../../../shared/audit';
 import { findPgError } from '../../../shared/errors';
@@ -17,7 +17,7 @@ import { makeChange } from '../domain/change';
 import { applyPromotions, type ActivePromotion } from '../domain/promotions';
 import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
-import { getCashSessionLocator, getSaleTaxResolver } from './ports';
+import { getCashSessionLocator, getLoyaltyProgram, getSaleTaxResolver } from './ports';
 import { SaleRepository } from '../infrastructure/sale-repository';
 
 /** An amount converted to the other currency, to its minor unit, then up to a payable cash step. */
@@ -32,11 +32,17 @@ export class SaleService {
   /** Price a cart without saving (POS preview). */
   async quote(input: Omit<CompleteSaleInput, 'payments'> & { payments?: CompleteSaleInput['payments'] }) {
     return this.scope.db.transaction(async (tx) => {
-      const priced = await this.price(tx, input);
+      const priced = await this.price(tx, input, { clampPoints: true });
       // Never persist a quote.
       return {
         ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount,
         ...this.secondView(priced.second, priced.totals.total),
+        loyalty: priced.loyalty.rules && input.customerId
+          ? {
+              balance: priced.loyalty.balance, spendPerPoint: priced.loyalty.rules.spendPerPoint, pointValue: priced.loyalty.rules.pointValue, minRedeemPoints: priced.loyalty.rules.minRedeemPoints,
+              maxRedeemPoints: priced.loyalty.maxRedeem, redeemPoints: priced.loyalty.redeem, redeemDiscount: priced.loyalty.discount, pointsToEarn: priced.loyalty.earn,
+            }
+          : null,
         lines: priced.totals.lines.map((l, i) => ({
           ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku,
           promotionId: priced.promos[i]!.promotionId, promotionName: priced.promos[i]!.promotionName, promotionDiscount: priced.promos[i]!.discount, promotionUnits: priced.promos[i]!.units,
@@ -84,7 +90,7 @@ export class SaleService {
     }));
   }
 
-  private async price(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, opts: { lockPromotions?: boolean } = {}) {
+  private async price(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, opts: { lockPromotions?: boolean; lockLoyalty?: boolean; clampPoints?: boolean } = {}) {
     const currency = this.t.organization.baseCurrency;
     const decimals = currencyDecimals(currency);
     const ids = [...new Set(input.lines.map((l) => l.productId))];
@@ -143,6 +149,11 @@ export class SaleService {
       orderDiscount = round(mul(base, dec(input.orderDiscountPercent).div(100)), decimals).toFixed(4);
     }
 
+    // Loyalty (CRM): points used on this sale become an order discount worth points × point value. They are
+    // the customer's own credit, so a cashier may use them without the discount permission.
+    const amountLeft = sub(sum(input.lines.map((l, i) => sub(round(mul(l.quantity, unitPrices[i]!), decimals), lineDiscounts[i]!).toString())), orderDiscount);
+    const loyalty = await this.loyaltyFor(tx, input, amountLeft, decimals, { lock: !!opts.lockLoyalty, clamp: !!opts.clampPoints });
+
     let pricesIncludeTax = false;
     let taxes = new Map<string, { taxCodeId: string | null; rate: string }>();
     const resolver = getSaleTaxResolver();
@@ -159,11 +170,37 @@ export class SaleService {
         lineDiscount: lineDiscounts[i]!,
         taxRate: taxes.get(l.productId)?.rate ?? '0',
       })),
-      orderDiscount,
+      dec(orderDiscount).plus(loyalty.discount).toFixed(4),
       { pricesIncludeTax, decimals },
     );
     const second = await this.secondCurrency(tx, businessDate);
-    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals };
+    const earn = loyalty.rules && input.customerId ? pointsEarned(totals.total, loyalty.rules) : 0;
+    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals, loyalty: { ...loyalty, earn } };
+  }
+
+  /**
+   * The customer's points and how many of them this sale may use (and uses). A quote (`clamp`) uses as
+   * many of the requested points as it can, so the till can ask for "all my points"; a sale must ask for
+   * exactly what is allowed — the till sends what its fresh quote applied.
+   */
+  private async loyaltyFor(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, amountLeft: ReturnType<typeof dec>, decimals: number, opts: { lock: boolean; clamp: boolean }) {
+    const program = getLoyaltyProgram();
+    const rules = input.customerId && program ? await program.rules(tx, this.scope) : null;
+    const balance = rules && input.customerId ? await program!.balance(tx, this.scope, input.customerId, { lock: opts.lock }) : null;
+    const maxRedeem = rules && balance !== null ? maxRedeemablePoints(balance, amountLeft, rules) : 0;
+    const requested = input.redeemPoints ?? 0;
+    const redeem = opts.clamp ? (rules && Math.min(requested, maxRedeem) >= Math.max(1, rules.minRedeemPoints) ? Math.min(requested, maxRedeem) : 0) : requested;
+    if (redeem > 0) {
+      if (!input.customerId) throw new BusinessRuleError('Choose the customer whose points are used');
+      if (!hasFeature(this.t, 'crm.loyalty')) throw new FeatureLockedError('Loyalty points');
+      if (!rules) throw new BusinessRuleError('Loyalty points are switched off');
+      if (balance === null) throw new NotFoundError('Customer');
+      if (redeem < rules.minRedeemPoints) throw new BusinessRuleError(`At least ${rules.minRedeemPoints} points are needed to use points`);
+      if (redeem > balance) throw new BusinessRuleError(`The customer has only ${balance} points`);
+      if (redeem > maxRedeem) throw new BusinessRuleError(`At most ${maxRedeem} points can be used on this sale`);
+    }
+    const discount = redeem && rules ? toMoney(redemptionValue(redeem, rules, decimals)) : '0.0000';
+    return { rules, balance, maxRedeem, redeem, discount };
   }
 
   async complete(input: CompleteSaleInput, idempotencyKey?: string | null) {
@@ -191,7 +228,7 @@ export class SaleService {
     const orgId = this.t.organizationId;
     return this.scope.db.transaction(async (tx) => {
       const location = await resolveLocation(tx, orgId, input.locationId);
-      const priced = await this.price(tx, input, { lockPromotions: true });
+      const priced = await this.price(tx, input, { lockPromotions: true, lockLoyalty: true });
       const { totals, products, currency, decimals } = priced;
       const businessDate = toBusinessDate(new Date(), this.t.organization.timezone);
 
@@ -228,7 +265,7 @@ export class SaleService {
       }
       let customerName = input.customerName ?? null;
       if (input.customerId) {
-        if (!hasFeature(this.t, 'finance.receivables')) throw new FeatureLockedError('Customers & receivables');
+        if (!hasFeature(this.t, 'crm.customers')) throw new FeatureLockedError('Customer profiles');
         const cust = await this.repo(tx).findCustomer(input.customerId);
         if (!cust) throw new NotFoundError('Customer');
         customerName = cust.name;
@@ -255,6 +292,9 @@ export class SaleService {
           pricesIncludeTax: priced.pricesIncludeTax,
           customerId: input.customerId ?? null,
           customerName,
+          loyaltyPointsEarned: priced.loyalty.earn,
+          loyaltyPointsRedeemed: priced.loyalty.redeem,
+          loyaltyDiscount: priced.loyalty.discount,
           note: input.note ?? null,
           cashierId: this.t.userId,
           cashSessionId,

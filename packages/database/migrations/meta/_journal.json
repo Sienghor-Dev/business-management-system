@@ -85,6 +85,13 @@
       "when": 1796560855696,
       "tag": "0011_fx_revaluation",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796630781890,
+      "tag": "0012_crm_customers_loyalty",
+      "breakpoints": true
     }
   ]
 }

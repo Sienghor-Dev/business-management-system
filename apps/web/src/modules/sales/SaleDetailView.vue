@@ -61,6 +61,12 @@ function print() {
           <UiPermissionGate permission="sales.void"><UiButton v-if="canVoid" variant="danger" :icon="Ban" :loading="voidSale.isPending.value" @click="onVoid">Void sale</UiButton></UiPermissionGate>
         </template>
       </UiPageHeader>
+      <p v-if="sale.customerId || sale.loyaltyPointsEarned || sale.loyaltyPointsRedeemed" class="who mb">
+        <template v-if="sale.customerId && session.can('customers.view')">Customer <RouterLink :to="`/customers/${sale.customerId}`">{{ sale.customerName }}</RouterLink></template>
+        <template v-else-if="sale.customerName">Customer {{ sale.customerName }}</template>
+        <template v-if="sale.loyaltyPointsRedeemed"> · used {{ sale.loyaltyPointsRedeemed.toLocaleString() }} points</template>
+        <template v-if="sale.loyaltyPointsEarned"> · earned {{ sale.loyaltyPointsEarned.toLocaleString() }} points</template>
+      </p>
       <UiAlert v-if="sale.status === 'voided'" tone="danger" title="This sale was voided" class="mb">{{ sale.voidReason }} · {{ formatDateTime(sale.voidedAt, session.timezone) }}</UiAlert>
       <div class="split">
         <div class="ui-stack">
@@ -108,6 +114,7 @@ function print() {
 </template>
 <style scoped>
 .mb { margin-bottom: var(--space-4); }
+.who { margin-top: 0; color: var(--text-muted); }
 .refund-line { display: flex; align-items: center; gap: var(--space-3); padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
 .restock { display: flex; align-items: flex-end; padding-bottom: 6px; }
 .est { margin-right: auto; }

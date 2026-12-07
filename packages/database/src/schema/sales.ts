@@ -37,6 +37,10 @@ export const sales = pgTable(
     pricesIncludeTax: boolean().notNull().default(false),
     customerId: uuid().references(() => customers.id),
     customerName: text(),
+    /** Loyalty (CRM): points earned on this sale, points used on it and the discount they gave. */
+    loyaltyPointsEarned: integer().notNull().default(0),
+    loyaltyPointsRedeemed: integer().notNull().default(0),
+    loyaltyDiscount: money().notNull().default('0'),
     note: text(),
     cashierId: text()
       .notNull()
@@ -56,6 +60,7 @@ export const sales = pgTable(
     uniqueIndex('sales_idempotency').on(t.organizationId, t.idempotencyKey).where(sql`${t.idempotencyKey} IS NOT NULL`),
     index().on(t.organizationId, t.businessDate),
     index().on(t.organizationId, t.cashierId, t.businessDate),
+    index().on(t.organizationId, t.customerId, t.completedAt),
   ],
 );
 

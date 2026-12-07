@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { UiSkeleton, formatDateTime, formatMoney, formatQuantity } from '@bms/ui';
-import { dec, mul } from '@bms/shared';
+import { dec, mul, sub } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import type { SaleDetail } from '@/app/types';
@@ -48,7 +48,8 @@ defineExpose({ loaded: computed(() => !!r.value) });
     </table>
     <dl class="receipt__sums">
       <div><dt>Subtotal</dt><dd>{{ formatMoney(r.sale.subtotal, r.sale.currency) }}</dd></div>
-      <div v-if="Number(r.sale.discountTotal)"><dt>Discount</dt><dd>−{{ formatMoney(r.sale.discountTotal, r.sale.currency) }}</dd></div>
+      <div v-if="Number(sub(r.sale.discountTotal, r.sale.loyaltyDiscount ?? 0))"><dt>Discount</dt><dd>−{{ formatMoney(sub(r.sale.discountTotal, r.sale.loyaltyDiscount ?? 0).toString(), r.sale.currency) }}</dd></div>
+      <div v-if="Number(r.sale.loyaltyDiscount)"><dt>Points used ({{ r.sale.loyaltyPointsRedeemed }})</dt><dd>−{{ formatMoney(r.sale.loyaltyDiscount!, r.sale.currency) }}</dd></div>
       <div v-if="Number(r.sale.taxTotal)"><dt>VAT {{ r.sale.pricesIncludeTax ? '(included)' : '' }}</dt><dd>{{ formatMoney(r.sale.taxTotal, r.sale.currency) }}</dd></div>
       <div class="total"><dt>Total</dt><dd>{{ formatMoney(r.sale.total, r.sale.currency) }}</dd></div>
       <div v-if="r.sale.totalInSecond && r.sale.secondCurrency" class="alt"><dt>Total in {{ r.sale.secondCurrency }}<span class="rate">{{ rateLabel }}</span></dt><dd>{{ formatMoney(r.sale.totalInSecond, r.sale.secondCurrency) }}</dd></div>
@@ -57,6 +58,7 @@ defineExpose({ loaded: computed(() => !!r.value) });
       <div v-else-if="Number(r.sale.changeDue)"><dt>Change</dt><dd>{{ formatMoney(r.sale.changeDue, r.sale.currency) }}</dd></div>
       <div v-if="Number(r.sale.refundedTotal)"><dt>Refunded</dt><dd>−{{ formatMoney(r.sale.refundedTotal, r.sale.currency) }}</dd></div>
     </dl>
+    <p v-if="r.sale.loyaltyPointsEarned && r.sale.status === 'completed'" class="receipt__points">You earned {{ r.sale.loyaltyPointsEarned.toLocaleString() }} point{{ r.sale.loyaltyPointsEarned === 1 ? '' : 's' }}</p>
     <footer class="receipt__foot">{{ r.footer }}</footer>
   </div>
   <UiSkeleton v-else :lines="8" />
@@ -64,6 +66,7 @@ defineExpose({ loaded: computed(() => !!r.value) });
 <style scoped>
 .receipt { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; color: var(--text); max-width: 340px; margin: 0 auto; padding: var(--space-4); background: var(--surface); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); }
 .receipt.compact { border: 0; padding: 0; }
+.receipt__points { margin: var(--space-2) 0 0; text-align: center; font-weight: 600; }
 .receipt__head { display: flex; flex-direction: column; align-items: center; text-align: center; padding-bottom: var(--space-3); border-bottom: 1px dashed var(--border-strong); }
 .receipt__biz { font-family: var(--font-sans); font-size: 16px; }
 .receipt__note { margin-top: 6px; white-space: pre-line; }

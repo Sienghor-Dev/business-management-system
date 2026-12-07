@@ -107,7 +107,16 @@ export const MODULES = [
     status: 'coming_soon',
     features: [],
   },
-  { code: 'crm', name: 'CRM & Customers', description: 'Customer profiles, loyalty and communication.', status: 'coming_soon', features: [] },
+  {
+    code: 'crm',
+    name: 'CRM & Customers',
+    description: 'Customer profiles, purchase history and loyalty points.',
+    status: 'available',
+    features: [
+      { code: 'crm.customers', name: 'Customer profiles', description: 'Customer profiles, purchase history and finding customers at the till.' },
+      { code: 'crm.loyalty', name: 'Loyalty points', description: 'Customers earn points on purchases and redeem them at the till.' },
+    ],
+  },
   {
     code: 'procurement',
     name: 'Supplier & Procurement',

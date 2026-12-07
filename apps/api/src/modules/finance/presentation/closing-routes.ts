@@ -5,7 +5,7 @@ import { RevaluationService } from '../application/revaluation-service';
 import { agingQuery, closePeriodSchema, financeSettingsSchema, fxRevaluationSchema, inventoryRevaluationSchema, openingBalanceSchema, periodRangeQuery, postOpeningBalanceSchema, reopenPeriodSchema, uuid } from '@bms/contracts';
 import { toBusinessDate } from '@bms/shared';
 import type { AppEnv } from '../../../config/env';
-import { requires, scopeOf } from '../../../middleware/tenant';
+import { requires, requiresFeature, scopeOf } from '../../../middleware/tenant';
 import { respondRows } from '../../../shared/csv-response';
 import { periodLabel, fmtDate, respondPdf } from '../../../shared/pdf/respond';
 import { balanceSheetPdf, cashFlowPdf, profitAndLossPdf, rowsPdf, taxSummaryPdf, type RowColumn } from './report-pdf';
@@ -88,7 +88,8 @@ export const closingRoutes = new Hono<AppEnv>()
     const data = await reports(c).cashFlow(q.from ?? monthStart(to), to);
     return q.format === 'pdf' ? respondPdf(c, `cash-flow-${to}`, await cashFlowPdf(scopeOf(c), data)) : ok(c, data);
   })
-  .get('/finance/reports/receivables-aging', requires('finance_reports.view', 'customers.view'), validate('query', agingQuery), async (c) => {
+  // customers.view now belongs to CRM (Free plan): the aging report itself still needs Finance receivables.
+  .get('/finance/reports/receivables-aging', requiresFeature('finance.receivables'), requires('finance_reports.view', 'customers.view'), validate('query', agingQuery), async (c) => {
     const q = c.req.valid('query');
     const asOf = q.asOf ?? today(c);
     return table(c, 'ar-aging', q.format, await reports(c).receivablesAging(asOf, q.allocation), { title: 'Accounts Receivable Aging', subtitle: `As of ${fmtDate(asOf)}`, columns: [{ key: 'customer', label: 'Customer', width: 3 }, ...AGING], totals: AGING_TOTALS, landscape: true });

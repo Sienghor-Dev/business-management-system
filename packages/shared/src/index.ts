@@ -4,3 +4,4 @@ export * from './errors';
 export * from './dates';
 export * from './csv';
 export * from './monitoring';
+export * from './loyalty';
