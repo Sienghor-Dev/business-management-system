@@ -1,7 +1,7 @@
-import { calculateSale, currencyDecimals, discountCart, mul, round, roundCashUp, toBusinessDate, type ActivePromotion } from '@bms/shared';
+import { calculateSale, currencyDecimals, dec, discountCart, mul, round, roundCashUp, toBusinessDate, toMoney, type ActivePromotion } from '@bms/shared';
 import type { OfflineSnapshot } from './snapshot';
 
-export interface OfflineCartLine { productId: string; quantity: string; discountAmount?: string; discountPercent?: string }
+export interface OfflineCartLine { productId: string; quantity: string; discountAmount?: string; discountPercent?: string; options?: string[] }
 
 /**
  * Price a cart on the device exactly as the server would (same shared code), from the saved snapshot:
@@ -16,6 +16,16 @@ export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], or
     if (!p) throw new Error('This product is not in the offline catalogue. Reconnect to sell it.');
     return p;
   });
+  // Item options: the chosen options' price changes are part of the unit price, as on the server.
+  const optionPrice = new Map((snap.optionGroups ?? []).flatMap((g) => g.options.map((o) => [o.id, o.priceDelta] as const)));
+  const unitPrices = lines.map((l, i) => {
+    const extra = (l.options ?? []).reduce((s, id) => {
+      const d = optionPrice.get(id);
+      if (d === undefined) throw new Error('An option chosen is not in the offline catalogue. Reconnect to sell it.');
+      return s.plus(d);
+    }, dec(0));
+    return toMoney(dec(products[i]!.listPrice).plus(extra));
+  });
   const today = toBusinessDate(new Date(), snap.timezone);
   const promotions: ActivePromotion[] = snap.promotions
     .filter((p) => !p.endsOn || p.endsOn >= today)
@@ -23,13 +33,13 @@ export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], or
   const cart = discountCart(
     lines.map((l, i) => ({
       productId: l.productId, parentId: products[i]!.parentId, categoryId: products[i]!.promoCategoryId, quantity: l.quantity,
-      unitPrice: products[i]!.listPrice, discountAmount: l.discountAmount ?? '0', discountPercent: l.discountPercent,
+      unitPrice: unitPrices[i]!, discountAmount: l.discountAmount ?? '0', discountPercent: l.discountPercent,
     })),
     promotions,
     { orderDiscount: order.orderDiscount, orderDiscountPercent: order.orderDiscountPercent, decimals },
   );
   const totals = calculateSale(
-    lines.map((l, i) => ({ productId: l.productId, quantity: l.quantity, unitPrice: products[i]!.listPrice, lineDiscount: cart.lineDiscounts[i]!, taxRate: products[i]!.taxRate })),
+    lines.map((l, i) => ({ productId: l.productId, quantity: l.quantity, unitPrice: unitPrices[i]!, lineDiscount: cart.lineDiscounts[i]!, taxRate: products[i]!.taxRate })),
     cart.orderDiscount,
     { pricesIncludeTax: snap.pricesIncludeTax, decimals },
   );
@@ -48,6 +58,6 @@ export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], or
       promotionId: cart.promos[i]!.promotionId, promotionName: cart.promos[i]!.promotionName, promotionDiscount: cart.promos[i]!.discount, promotionUnits: cart.promos[i]!.units,
       manualDiscount: cart.manual[i]!,
     })),
-    unitPrices: products.map((p) => p.listPrice),
+    unitPrices,
   };
 }

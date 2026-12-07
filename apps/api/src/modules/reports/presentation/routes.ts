@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isoDate, movementListQuery, uuid } from '@bms/contracts';
 import { addDays, toBusinessDate } from '@bms/shared';
 import type { AppEnv } from '../../../config/env';
-import { requires, scopeOf } from '../../../middleware/tenant';
+import { requires, requiresFeature, scopeOf } from '../../../middleware/tenant';
 import { ok } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
 import { InventoryQueries } from '../../inventory/infrastructure/inventory-queries';
@@ -51,6 +51,11 @@ export const reportRoutes = new Hono<AppEnv>()
     const q = c.req.valid('query');
     const r = range(c, q);
     return respond(c, 'product-sales', q.format, await new BasicReports(scopeOf(c)).productSales({ ...q, ...r }), r);
+  })
+  .get('/reports/sales/options', requires('reports.sales'), requiresFeature('pos_advanced.options'), validate('query', salesQuery), async (c) => {
+    const q = c.req.valid('query');
+    const r = range(c, q);
+    return respond(c, 'option-sales', q.format, await new BasicReports(scopeOf(c)).optionSales({ ...q, ...r }), r);
   })
   .get('/reports/sales/cashiers', requires('reports.sales'), validate('query', salesQuery), async (c) => {
     const q = c.req.valid('query');

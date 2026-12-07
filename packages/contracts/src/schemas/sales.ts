@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { currencyCode, isoDate, nonNegativeMoney, optionalText, paginationQuery, positiveMoney, positiveQuantity, rateString, requiredText, uuid } from './common';
+import { currencyCode, isoDate, moneyString, nonNegativeMoney, optionalText, paginationQuery, positiveMoney, positiveQuantity, rateString, requiredText, uuid } from './common';
 
 /** A percentage from 0 to 100 as a decimal string, e.g. "12.5". */
 const percentString = z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a percentage such as 10 or 12.5').refine((v) => Number(v) <= 100, { message: 'Cannot exceed 100%' });
@@ -15,6 +15,10 @@ export const saleLineInput = z.object({
   discountAmount: nonNegativeMoney.default('0'),
   /** Manual discount as a percentage of the line after any promotion; use instead of discountAmount. */
   discountPercent: percentString.optional(),
+  /** Item options chosen for this item (Advanced POS), e.g. Large + Pearls; they change the unit price. */
+  options: z.array(uuid).max(30).default([]),
+  /** The customer's request for this item ("less ice"), printed on the receipt (Advanced POS). */
+  note: optionalText(200),
 });
 
 /**
@@ -111,3 +115,49 @@ export const saleListQuery = paginationQuery.extend({
   productId: uuid.optional(),
   customerId: uuid.optional(),
 });
+
+/** Signed money: an option may make the item cheaper ("Small −1,000 ៛"). */
+const signedMoney = moneyString;
+
+/**
+ * Item options (Advanced POS): a group of choices offered at the till, with how many the customer picks
+ * ("Size": exactly 1; "Toppings": 0 to 3). Options listed in order; an `id` keeps an existing option.
+ */
+export const optionGroupSchema = z
+  .object({
+    name: requiredText(80),
+    minSelect: z.coerce.number().int().min(0).max(20).default(0),
+    maxSelect: z.coerce.number().int().min(1).max(20).default(1),
+    active: z.boolean().default(true),
+    options: z
+      .array(
+        z.object({
+          id: uuid.optional(),
+          name: requiredText(80),
+          priceDelta: signedMoney.default('0'),
+          isDefault: z.boolean().default(false),
+          active: z.boolean().default(true),
+        }),
+      )
+      .min(1, 'Add at least one option')
+      .max(40),
+  })
+  .superRefine((v, ctx) => {
+    if (v.minSelect > v.maxSelect) ctx.addIssue({ code: 'custom', path: ['minSelect'], message: 'The minimum cannot be more than the maximum' });
+    const active = v.options.filter((o) => o.active);
+    if (v.minSelect > active.length) ctx.addIssue({ code: 'custom', path: ['minSelect'], message: `Only ${active.length} active option${active.length === 1 ? '' : 's'} to choose from` });
+    if (active.filter((o) => o.isDefault).length > v.maxSelect) ctx.addIssue({ code: 'custom', path: ['options'], message: `At most ${v.maxSelect} default option${v.maxSelect === 1 ? '' : 's'}` });
+    const names = new Set<string>();
+    v.options.forEach((o, i) => {
+      const k = o.name.trim().toLowerCase();
+      if (names.has(k)) ctx.addIssue({ code: 'custom', path: ['options', i, 'name'], message: 'Two options have this name' });
+      names.add(k);
+    });
+  });
+export type OptionGroupInput = z.infer<typeof optionGroupSchema>;
+
+/** The option groups a product offers, in this order (replaces the current list). */
+export const productOptionGroupsSchema = z.object({ groupIds: z.array(uuid).max(20) });
+/** Offer a group on every product in a category (and its sub-categories). */
+export const attachOptionGroupSchema = z.object({ categoryId: uuid });
+

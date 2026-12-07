@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { Archive, ArchiveRestore, Layers, Pencil, Plus, Receipt, Trash2, Truck } from 'lucide-vue-next';
-import { UiButton, UiCard, UiDataTable, UiFormField, UiModal, UiPageHeader, UiPermissionGate, UiSkeleton, UiStatusBadge, UiTextInput, UiCurrencyInput, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
+import { Archive, ArchiveRestore, ArrowUp, Layers, Pencil, Plus, Receipt, Trash2, Truck } from 'lucide-vue-next';
+import { UiButton, UiCard, UiDataTable, UiFormField, UiModal, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiTextInput, UiCurrencyInput, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
 import { api, type Paged } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Movement, ProductDetail } from '@/app/types';
+import type { Movement, OptionGroup, ProductDetail } from '@/app/types';
 import ProductFormDrawer from './ProductFormDrawer.vue';
 import { MOVEMENT_LABELS } from '../inventory/labels';
 
@@ -17,6 +17,24 @@ const id = computed(() => route.params.id as string);
 const product = useApiQuery(computed(() => ['product', id.value]), () => api.get<{ data: ProductDetail }>(`/products/${id.value}`).then((r) => r.data));
 const movements = useApiQuery(computed(() => ['products', 'movements', id.value]), () => api.get<Paged<Movement>>('/stock/movements', { productId: id.value, pageSize: 20 }), { enabled: () => session.can('stock.view') });
 const editOpen = ref(false);
+
+// Item options (Advanced POS): the groups this product offers at the till, in order.
+const optionsOn = computed(() => session.hasFeature('pos_advanced.options'));
+const productOptions = useApiQuery(computed(() => ['product-options', id.value]), () => api.get<{ data: OptionGroup[] }>(`/products/${id.value}/option-groups`).then((r) => r.data), { enabled: () => optionsOn.value });
+const allGroups = useApiQuery(['option-groups'], () => api.get<{ data: OptionGroup[] }>('/option-groups').then((r) => r.data), { enabled: () => optionsOn.value && session.can('options.manage') });
+const editingOptions = ref(false);
+const chosenGroups = ref<string[]>([]);
+const groupName = (gid: string) => allGroups.data.value?.find((g) => g.id === gid)?.name ?? productOptions.data.value?.find((g) => g.id === gid)?.name ?? '';
+const addableGroups = computed(() => (allGroups.data.value ?? []).filter((g) => !chosenGroups.value.includes(g.id)).map((g) => ({ value: g.id, label: g.active ? g.name : `${g.name} (not offered)` })));
+function startOptions() {
+  chosenGroups.value = (productOptions.data.value ?? []).map((g) => g.id);
+  editingOptions.value = true;
+}
+const saveOptions = useApiMutation(() => api.put(`/products/${id.value}/option-groups`, { groupIds: chosenGroups.value }), {
+  success: 'Options saved',
+  invalidate: [['product-options'], ['option-groups']],
+  onSuccess: () => (editingOptions.value = false),
+});
 const p = computed(() => product.data.value);
 const total = computed(() => p.value?.balances.reduce((s, b) => s + Number(b.quantity), 0) ?? 0);
 
@@ -101,6 +119,39 @@ const createVariants = useApiMutation(
             </dl>
             <p v-if="p.description" class="desc">{{ p.description }}</p>
           </UiCard>
+          <UiCard v-if="optionsOn && !p.hasVariants" title="Item options" description="Choices offered at the till, in this order.">
+            <template #actions>
+              <UiPermissionGate permission="options.manage"><UiButton v-if="!editingOptions" size="sm" variant="ghost" :icon="Pencil" @click="startOptions">Change</UiButton></UiPermissionGate>
+            </template>
+            <template v-if="!editingOptions">
+              <ul v-if="productOptions.data.value?.length" class="opts">
+                <li v-for="g in productOptions.data.value" :key="g.id"><strong>{{ g.name }}</strong><span class="muted">{{ g.options.filter((o) => o.active).map((o) => o.name).join(', ') }}</span></li>
+              </ul>
+              <p v-else class="muted none">None. Customers buy it as it is.</p>
+            </template>
+            <div v-else class="ui-stack">
+              <ul class="opts opts--edit">
+                <li v-for="(gid, i) in chosenGroups" :key="gid">
+                  <span class="grow">{{ groupName(gid) }}</span>
+                  <UiButton size="sm" variant="ghost" icon-only :icon="ArrowUp" label="Move up" :disabled="i === 0" @click="chosenGroups.splice(i - 1, 0, chosenGroups.splice(i, 1)[0]!)" />
+                  <UiButton size="sm" variant="ghost" icon-only :icon="Trash2" :label="`Remove ${groupName(gid)}`" @click="chosenGroups.splice(i, 1)" />
+                </li>
+              </ul>
+              <UiSelect
+                v-if="addableGroups.length"
+                :model-value="null"
+                :options="addableGroups"
+                placeholder="Add an option group…"
+                aria-label="Add an option group"
+                @update:model-value="(v?: string | null) => { if (v) chosenGroups.push(v); }"
+              />
+              <p v-else-if="!allGroups.data.value?.length" class="muted none">No option groups yet. <RouterLink to="/item-options">Create one</RouterLink>.</p>
+              <div class="actions-row">
+                <UiButton size="sm" @click="editingOptions = false">Cancel</UiButton>
+                <UiButton size="sm" variant="primary" :loading="saveOptions.isPending.value" @click="saveOptions.mutate(undefined)">Save</UiButton>
+              </div>
+            </div>
+          </UiCard>
           <UiCard v-if="p.trackInventory && !p.hasVariants" title="By location" flush>
             <ul class="locs">
               <li v-for="b in p.balances" :key="b.locationId"><span>{{ b.locationName }}</span><strong class="tabular">{{ formatQuantity(b.quantity) }}</strong></li>
@@ -131,6 +182,12 @@ const createVariants = useApiMutation(
   </div>
 </template>
 <style scoped>
+.opts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.opts li { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); }
+.opts--edit li { flex-direction: row; align-items: center; gap: var(--space-1); padding: 4px 0 4px var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md, 8px); }
+.grow { flex: 1; min-width: 0; font-weight: var(--weight-medium); }
+.none { margin: 0; font-size: var(--text-sm); }
+.actions-row { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .fact { padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: 4px; }
 .fact strong { font-size: var(--text-xl); letter-spacing: -0.02em; }
 .desc { margin-top: var(--space-4); color: var(--text-muted); white-space: pre-line; }

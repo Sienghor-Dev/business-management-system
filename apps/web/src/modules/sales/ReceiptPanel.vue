@@ -4,12 +4,16 @@ import { UiSkeleton, formatDateTime, formatMoney, formatQuantity } from '@bms/ui
 import { dec, mul, sub } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiQuery } from '@/app/query';
-import type { SaleDetail } from '@/app/types';
+import { optionLabel } from './option-label';
+import type { SaleDetail, SaleLineOption } from '@/app/types';
 
 interface Receipt { business: { name: string; legalName: string | null; address: string | null; phone: string | null; taxId: string | null }; header: string | null; footer: string; sale: SaleDetail; timezone: string }
 const props = defineProps<{ saleId: string; compact?: boolean }>();
 const q = useApiQuery(computed(() => ['sales', 'receipt', props.saleId]), () => api.get<{ data: Receipt }>(`/sales/${props.saleId}/receipt`).then((r) => r.data));
 const r = computed(() => q.data.value);
+/** "Large +2,000 ៛ · Pearls +1,500 ៛": item options as sold, with their price changes. */
+const optionsText = (opts: SaleLineOption[], currency: string) =>
+  opts.map((o) => { const name = optionLabel(o.groupName, o.optionName); return Number(o.priceDelta) ? `${name} ${Number(o.priceDelta) > 0 ? '+' : '−'}${formatMoney(String(Math.abs(Number(o.priceDelta))), currency)}` : name; }).join(' · ');
 /** "1 USD = 4,100 ៛", whichever way round the sale stored the rate. */
 const rateLabel = computed(() => {
   const s = r.value?.sale;
@@ -39,6 +43,8 @@ defineExpose({ loaded: computed(() => !!r.value) });
         <tr v-for="l in r.sale.lines" :key="l.id">
           <td>
             <div>{{ l.productName }}</div>
+            <div v-if="l.options?.length" class="sub">{{ optionsText(l.options, r.sale.currency) }}</div>
+            <div v-if="l.note" class="sub">“{{ l.note }}”</div>
             <div class="sub">{{ formatQuantity(l.quantity) }} × {{ formatMoney(l.unitPrice, r.sale.currency) }}<template v-if="l.priceCurrency && l.originalUnitPrice"> ({{ formatMoney(l.originalUnitPrice, l.priceCurrency) }})</template><template v-if="Number(l.discountAmount)"> · −{{ formatMoney(l.discountAmount, r.sale.currency) }}</template></div>
             <div v-if="l.promotionName" class="sub">{{ l.promotionName }}: −{{ formatMoney(l.promotionDiscount, r.sale.currency) }}</div>
           </td>

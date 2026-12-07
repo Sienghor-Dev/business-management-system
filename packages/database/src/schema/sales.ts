@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { createdAt, fxRate, money, percent, pk, quantity, tstz, updatedAt } from './_helpers';
 import { user } from './identity';
 import { locations, organizations } from './tenancy';
-import { categories, products } from './catalog';
+import { categories, options, products } from './catalog';
 import { taxCodes } from './tax';
 import { cashSessions, customers } from './finance';
 
@@ -116,8 +116,33 @@ export const saleLines = pgTable(
     /** Price as listed on the product when it is in another currency (e.g. $2.50); unitPrice is that converted to the sale currency. */
     priceCurrency: text(),
     originalUnitPrice: money(),
+    /** Item options (Advanced POS): the chosen options' price changes per unit, included in unitPrice. */
+    optionsTotal: money().notNull().default('0'),
+    /** The customer's request for this item ("less ice"), printed on the receipt. */
+    note: text(),
   },
   (t) => [index().on(t.saleId), index().on(t.organizationId, t.productId), index().on(t.promotionId)],
+);
+
+/** The options chosen on a sale line, copied as sold so later edits never change past sales. */
+export const saleLineOptions = pgTable(
+  'sale_line_options',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    saleLineId: uuid()
+      .notNull()
+      .references(() => saleLines.id, { onDelete: 'cascade' }),
+    optionId: uuid().references(() => options.id, { onDelete: 'set null' }),
+    groupName: text().notNull(),
+    optionName: text().notNull(),
+    /** Per unit, in the sale currency. */
+    priceDelta: money().notNull().default('0'),
+    sortOrder: integer().notNull().default(0),
+  },
+  (t) => [index().on(t.saleLineId), index().on(t.organizationId, t.optionId)],
 );
 
 /**

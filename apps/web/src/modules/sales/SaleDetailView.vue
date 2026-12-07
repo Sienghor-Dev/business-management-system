@@ -7,7 +7,8 @@ import { dec, div, mul } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { SaleDetail } from '@/app/types';
+import { optionLabel } from './option-label';
+import type { SaleDetail, SaleLineOption } from '@/app/types';
 import ReceiptPanel from './ReceiptPanel.vue';
 
 const route = useRoute();
@@ -86,7 +87,7 @@ const OFFLINE_FLAG: Record<string, string> = {
         <div class="ui-stack">
           <UiCard title="Items" flush>
             <UiDataTable :columns="[{ key: 'productName', label: 'Item' }, { key: 'quantity', label: 'Qty', align: 'right' }, { key: 'unitPrice', label: 'Price', align: 'right', hideBelow: 'sm' }, { key: 'discountAmount', label: 'Discount', align: 'right', hideBelow: 'md' }, { key: 'lineTotal', label: 'Total', align: 'right' }]" :rows="sale.lines">
-              <template #cell-productName="{ row }"><div class="cell-title">{{ row.productName }}</div><div class="cell-sub mono">{{ row.sku }}<template v-if="Number(row.refundedQuantity)"> · {{ formatQuantity(row.refundedQuantity) }} refunded</template></div></template>
+              <template #cell-productName="{ row }"><div class="cell-title">{{ row.productName }}</div><div v-if="row.options?.length" class="cell-sub">{{ row.options.map((o: SaleLineOption) => optionLabel(o.groupName, o.optionName)).join(' · ') }}</div><div v-if="row.note" class="cell-sub note">“{{ row.note }}”</div><div class="cell-sub mono">{{ row.sku }}<template v-if="Number(row.refundedQuantity)"> · {{ formatQuantity(row.refundedQuantity) }} refunded</template></div></template>
               <template #cell-quantity="{ row }">{{ formatQuantity(row.quantity) }}</template>
               <template #cell-unitPrice="{ row }">{{ formatMoney(row.unitPrice, sale.currency) }}<div v-if="row.priceCurrency && row.originalUnitPrice" class="cell-sub">{{ formatMoney(row.originalUnitPrice, row.priceCurrency) }}</div></template>
               <template #cell-discountAmount="{ row }"><span class="muted">{{ Number(row.discountAmount) ? formatMoney(row.discountAmount, sale.currency) : '—' }}</span></template>
@@ -106,7 +107,7 @@ const OFFLINE_FLAG: Record<string, string> = {
       <UiModal v-model:open="refundOpen" title="Refund items" :description="`Choose quantities to return from ${sale.saleNo}`" size="lg">
         <div class="ui-stack">
           <div v-for="l in sale.lines" :key="l.id" class="refund-line">
-            <span class="spacer"><span class="cell-title">{{ l.productName }}</span><span class="cell-sub"> · {{ formatQuantity(Number(l.quantity) - Number(l.refundedQuantity)) }} refundable</span></span>
+            <span class="spacer"><span class="cell-title">{{ l.productName }}<template v-if="l.options?.length"> ({{ l.options.map((o) => optionLabel(o.groupName, o.optionName)).join(', ') }})</template></span><span class="cell-sub"> · {{ formatQuantity(Number(l.quantity) - Number(l.refundedQuantity)) }} refundable</span></span>
             <UiNumberInput v-model="refund.qty[l.id]" :disabled="Number(l.quantity) <= Number(l.refundedQuantity)" style="width: 140px" :aria-label="`Refund quantity ${l.productName}`" />
           </div>
           <div class="form-grid">
