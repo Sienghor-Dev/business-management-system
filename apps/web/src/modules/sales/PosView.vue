@@ -146,7 +146,12 @@ function addLine(p: Product, options: string[], note: string) {
   else cart.value.push({ key, product: p, quantity: '1', discountAmount: '', discountMode: 'amount', options, note });
 }
 /** A product with options opens the picker; a scan adds it with its default choices when they suffice. */
-function addProduct(p: Product, viaScan = false) {
+async function addProduct(p: Product, viaScan = false) {
+  // A tap before the till's options have loaded waits for them, so the item doesn't go in without its choices.
+  if (optionsOn.value && !offline.value && !tillOptions.value) {
+    const r = await tillOptionsQ.refetch();
+    if (!r.data) return toast.warning('Item options did not load', 'Check the connection and tap the item again.');
+  }
   const groups = groupsFor(p.id);
   if (!groups.length) return addLine(p, [], '');
   const defaults = groups.flatMap((g) => g.options.filter((o) => o.isDefault).map((o) => o.id));

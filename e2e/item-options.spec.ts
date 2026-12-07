@@ -52,11 +52,17 @@ test('item options at the till', async ({ page }) => {
     await page.locator('.ui-card', { has: page.getByRole('heading', { name: g }) }).getByRole('button', { name: 'Add to category' }).click();
     const dlg = page.getByRole('dialog', { name: `Add ${g} to a category` });
     await dlg.getByLabel('Category').selectOption({ label: 'Drinks' });
+    const attached = page.waitForResponse((r) => r.url().includes('/attach'));
     await dlg.getByRole('button', { name: 'Add' }).click();
-    await expect(page.getByText('Added to 1 product')).toBeVisible();
+    expect(await (await attached).json()).toEqual({ data: { added: 1 } });
   }
 
-  // At the till: Large + Pearls + Jelly, "less ice".
+  // At the till: Large + Pearls + Jelly, "less ice". The options load slowly here: a tap before they
+  // arrive still opens the picker instead of adding the item without its choices.
+  await page.route('**/api/v1/option-groups/till', async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
   await page.goto('/pos');
   const tile = page.locator('.tile', { hasText: 'Milk tea' });
   await tile.click();
