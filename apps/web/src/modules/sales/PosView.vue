@@ -549,19 +549,19 @@ async function complete() {
               <span class="cell-sub tabular">{{ formatMoney(lineUnit(l), currency) }} each<template v-if="l.product.currency !== currency"> · {{ formatMoney(l.product.sellingPrice, l.product.currency) }}</template></span>
               <button v-if="optionsOn" type="button" class="line__edit" @click="picker = { product: l.product, line: l }">{{ groupsFor(l.product.id).length ? 'Change options' : l.note ? 'Edit note' : 'Add note' }}</button>
               <span v-if="promoOf(i)?.promotionId" class="promo"><BadgePercent /> {{ promoOf(i)!.promotionName }} <span class="tabular">−{{ formatMoney(promoOf(i)!.promotionDiscount!, currency) }}</span></span>
+            </div>
+            <strong class="line__total tabular">{{ formatMoney(lineAmount(l, i), currency) }}</strong>
+            <div class="line__controls">
+              <div class="line__qty">
+                <button type="button" class="qty-btn" :aria-label="`Decrease ${l.product.name}`" :disabled="Number(l.quantity) <= 1" @click="setQty(l, Number(l.quantity) - 1)"><Minus /></button>
+                <input class="qty-input tabular" :value="formatQuantity(l.quantity)" inputmode="decimal" :aria-label="`Quantity of ${l.product.name}`" @change="setQty(l, Number(($event.target as HTMLInputElement).value) || 0)" />
+                <button type="button" class="qty-btn" :aria-label="`Increase ${l.product.name}`" @click="setQty(l, Number(l.quantity) + 1)"><Plus /></button>
+              </div>
               <div v-if="canDiscount" class="line__disc">
                 <button type="button" class="unit" :aria-label="`Discount in ${l.discountMode === 'percent' ? 'percent' : currency}; switch`" @click="toggleMode(l)">{{ l.discountMode === 'percent' ? '%' : symbol }}</button>
                 <UiDecimalInput v-if="l.discountMode === 'percent'" v-model="l.discountAmount" suffix="%" aria-label="Line discount percent" placeholder="Discount" />
                 <UiCurrencyInput v-else v-model="l.discountAmount" :currency="currency" aria-label="Line discount" placeholder="Discount" />
               </div>
-            </div>
-            <div class="line__qty">
-              <button type="button" class="qty-btn" :aria-label="`Decrease ${l.product.name}`" @click="setQty(l, Number(l.quantity) - 1)"><Minus v-if="Number(l.quantity) > 1" /><Trash2 v-else /></button>
-              <input class="qty-input tabular" :value="formatQuantity(l.quantity)" inputmode="decimal" :aria-label="`Quantity of ${l.product.name}`" @change="setQty(l, Number(($event.target as HTMLInputElement).value) || 0)" />
-              <button type="button" class="qty-btn" :aria-label="`Increase ${l.product.name}`" @click="setQty(l, Number(l.quantity) + 1)"><Plus /></button>
-            </div>
-            <div class="line__end">
-              <strong class="line__total tabular">{{ formatMoney(lineAmount(l, i), currency) }}</strong>
               <button type="button" class="line__remove" :aria-label="`Remove ${l.product.name}`" @click="removeLine(l)"><Trash2 /></button>
             </div>
           </motion.div>
@@ -712,9 +712,13 @@ async function complete() {
 .cart__head h2 { font-size: var(--text-md); display: flex; align-items: center; gap: var(--space-2); }
 .cart__head h2 svg { width: 18px; height: 18px; color: var(--primary-text); }
 .cart__lines { flex: 1; overflow-y: auto; padding: var(--space-2) var(--space-3); }
-.line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border); }
+/* The cart is narrow at every width: name and amount on top, stepper, discount and remove underneath. */
+.line { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'info total' 'controls controls'; gap: var(--space-2) var(--space-3); align-items: start; padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border); }
+.line__info { grid-area: info; }
+.line__total { grid-area: total; white-space: nowrap; text-align: right; }
+.line__controls { grid-area: controls; display: flex; align-items: center; gap: var(--space-2); }
 .line__info { display: flex; flex-direction: column; min-width: 0; }
-.line__disc { display: flex; align-items: center; gap: 4px; margin-top: 6px; max-width: 180px; }
+.line__disc { display: flex; align-items: center; gap: 4px; flex: 0 1 172px; min-width: 0; }
 /* Amount ↔ percent switch for a manual discount. */
 .unit { flex-shrink: 0; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--text-muted); font-weight: var(--weight-semibold); cursor: pointer; }
 .unit:hover { border-color: var(--primary); color: var(--primary-text); }
@@ -742,18 +746,21 @@ async function complete() {
 .points__earn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--text-sm); color: var(--warning-text); font-weight: var(--weight-medium); }
 .points__earn svg { width: 14px; height: 14px; }
 .line__disc svg { width: 13px; height: 13px; color: var(--text-subtle); }
-.line__disc :deep(.ui-control) { height: 28px; font-size: var(--text-sm); }
-.line__qty { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
-.qty-btn { width: 30px; height: 30px; border: 0; background: var(--surface-sunken); display: grid; place-items: center; cursor: pointer; color: var(--text-muted); transition: background-color var(--duration-fast), color var(--duration-fast); }
-@media (hover: hover) { .qty-btn:hover { color: var(--text); background: var(--surface-hover); } }
-.qty-btn:active { background: var(--primary-soft); color: var(--primary-text); }
+.line__disc :deep(.ui-control) { height: 32px; font-size: var(--text-sm); }
+.line__disc .unit { height: 32px; }
+/* The amount field shrinks to fit beside the stepper (inputs keep a wide default width otherwise). */
+.line__disc > :not(.unit) { flex: 1; min-width: 0; }
+.line__disc :deep(input) { min-width: 0; width: 100%; }
+.line__qty { display: flex; flex-shrink: 0; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.qty-btn { width: 30px; height: 30px; flex-shrink: 0; border: 0; background: var(--surface-sunken); display: grid; place-items: center; cursor: pointer; color: var(--text-muted); transition: background-color var(--duration-fast), color var(--duration-fast); }
+@media (hover: hover) { .qty-btn:hover:not(:disabled) { color: var(--text); background: var(--surface-hover); } }
+.qty-btn:active:not(:disabled) { background: var(--primary-soft); color: var(--primary-text); }
+.qty-btn:disabled { color: var(--text-subtle); opacity: 0.5; cursor: default; }
 /* Fingers need bigger targets than a mouse. */
-@media (pointer: coarse) { .qty-btn { width: 38px; height: 38px; } .qty-input { height: 38px; } .line__remove { width: 38px; height: 38px; } }
+@media (pointer: coarse) { .qty-btn { width: 38px; height: 38px; } .qty-input { height: 38px; } .line__remove { width: 38px; height: 38px; } .line__disc :deep(.ui-control), .line__disc .unit { height: 38px; } }
 .qty-btn svg { width: 14px; height: 14px; }
-.qty-input { width: 44px; height: 30px; border: 0; text-align: center; background: var(--surface); outline: none; }
-.line__end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.line__total { min-width: 84px; text-align: right; }
-.line__remove { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-subtle); cursor: pointer; }
+.qty-input { width: 44px; height: 30px; padding: 0; border: 0; text-align: center; background: var(--surface); outline: none; }
+.line__remove { display: grid; place-items: center; flex-shrink: 0; margin-left: auto; width: 32px; height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-subtle); cursor: pointer; }
 .line__remove:hover, .line__remove:focus-visible { background: var(--danger-soft); color: var(--danger-text); }
 .line__remove svg { width: 16px; height: 16px; }
 .cart__foot { padding: var(--space-4) var(--space-5) var(--space-5); border-top: 1px solid var(--border); background: var(--surface-sunken); display: flex; flex-direction: column; gap: var(--space-3); }
@@ -797,13 +804,6 @@ async function complete() {
   .grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
   .cart__head, .fx { padding-left: var(--space-4); padding-right: var(--space-4); }
   .cart__foot { padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom)); }
-  .line__disc { max-width: 150px; }
-  /* Narrow cart: the name gets the whole row; stepper and amount sit underneath. */
-  .line { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'info info' 'qty end'; row-gap: var(--space-2); }
-  .line__info { grid-area: info; }
-  .line__qty { grid-area: qty; }
-  .line__end { grid-area: end; flex-direction: row; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-  .line__total { min-width: 0; }
 }
 .mobile-bar { display: none; }
 @media (max-width: 720px) {
