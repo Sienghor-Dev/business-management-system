@@ -122,7 +122,11 @@ watch(quoteBody, (b) => {
   qt = setTimeout(() => (debouncedBody.value = b), 200);
 }, { deep: true });
 const quote = useApiQuery(computed(() => ['sales', 'quote', JSON.stringify(debouncedBody.value)]), () => api.post<{ data: Quote }>('/sales/quote', debouncedBody.value).then((r) => r.data), { enabled: () => debouncedBody.value.lines.length > 0, keepPrevious: true });
-const quoteFresh = computed(() => !!cart.value.length && !!quote.data.value && JSON.stringify(debouncedBody.value) === JSON.stringify(quoteBody.value));
+/**
+ * The server quote answers the cart as it is now. `keepPrevious` shows the last quote while the next one
+ * loads; that placeholder belongs to the previous cart and must not be charged.
+ */
+const quoteFresh = computed(() => !!cart.value.length && !!quote.data.value && !quote.isPlaceholderData.value && JSON.stringify(debouncedBody.value) === JSON.stringify(quoteBody.value));
 const totals = computed<Quote>(() => (quoteFresh.value ? quote.data.value! : estimate.value));
 /** Line amount after promotion and manual discount (before the order discount). */
 function lineAmount(l: CartLine, i: number) {
@@ -246,6 +250,8 @@ function printReceipt(id: string) {
   window.open(`/sales/${id}/receipt?print=1`, '_blank', 'noopener');
 }
 async function complete() {
+  // Payments are built from the total; only charge one the server has confirmed for this cart.
+  if (!quoteFresh.value || submitting.value) return;
   submitting.value = true;
   try {
     const payments =
@@ -416,7 +422,7 @@ async function complete() {
       </div>
       <template #footer>
         <UiButton @click="checkoutOpen = false">Back</UiButton>
-        <UiButton variant="primary" :loading="submitting" :disabled="method === 'cash' && short && !!(cashBase || cashUsd)" @click="complete">Complete sale</UiButton>
+        <UiButton variant="primary" :loading="submitting || (!quoteFresh && !quote.isError.value)" :disabled="!quoteFresh || (method === 'cash' && short && !!(cashBase || cashUsd))" @click="complete">Complete sale</UiButton>
       </template>
     </UiModal>
 
