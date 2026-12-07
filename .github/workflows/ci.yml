@@ -12,8 +12,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Pull requests: a newer push cancels the older run of the same PR. Pushes to main each run on their own,
+# so a production deploy waiting for approval never holds up the checks of later merges (deploys still
+# go one at a time: see the deploy job's own concurrency group).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-{0}', github.ref) || format('ci-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

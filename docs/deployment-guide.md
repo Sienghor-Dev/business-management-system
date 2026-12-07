@@ -56,6 +56,8 @@ To turn file storage on later: enable R2, `wrangler r2 bucket create bms-files`,
 | `deploy` | push to `main`, after both | **protected `production` environment** (add required reviewers) → `verify-deployment.ts --skip-db` (Cloudflare config) → migrate production DB → `verify-deployment.ts` (full gate) → SPA build with Sentry release + source-map upload → refuse leftover `.map` files → `wrangler deploy --env production --var SENTRY_RELEASE:<sha>` → health check requiring `monitoring: configured` |
 | `staging` (`.github/workflows/staging.yml`) | manual (`workflow_dispatch`) | **protected `staging` environment** → same gates against the staging Worker/Neon → deploy `--env staging` → `staging-verification.ts` (12 checks) → report uploaded as an artifact |
 
+Pull request runs cancel the older run of the same PR. Pushes to `main` each run on their own, so a production deploy waiting for approval does not hold up the checks of later merges. Deploys themselves still go one at a time (`deploy-production` group).
+
 Repository configuration for the `production` environment:
 
 | Kind | Name | Value |
