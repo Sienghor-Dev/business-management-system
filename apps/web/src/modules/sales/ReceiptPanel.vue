@@ -36,6 +36,7 @@ defineExpose({ loaded: computed(() => !!r.value) });
     <div class="receipt__meta">
       <span>{{ r.sale.saleNo }}</span><span>{{ formatDateTime(r.sale.completedAt, r.timezone) }}</span>
       <span>Cashier: {{ r.sale.cashierName }}</span><span>{{ r.sale.locationName }}</span>
+      <strong v-if="r.sale.bill" class="receipt__bill">{{ r.sale.bill.label }}</strong>
     </div>
     <p v-if="r.sale.status === 'voided'" class="receipt__void">VOIDED — {{ r.sale.voidReason }}</p>
     <table class="receipt__lines">
@@ -78,6 +79,7 @@ defineExpose({ loaded: computed(() => !!r.value) });
 .receipt__note { margin-top: 6px; white-space: pre-line; }
 .receipt__meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: var(--space-2) 0; border-bottom: 1px dashed var(--border-strong); }
 .receipt__meta span:nth-child(even) { text-align: right; }
+.receipt__bill { grid-column: 1 / -1; }
 .receipt__void { text-align: center; font-weight: 700; color: var(--danger-text); padding: 6px 0; }
 .receipt__lines { width: 100%; border-collapse: collapse; margin: var(--space-2) 0; }
 .receipt__lines td { padding: 4px 0; vertical-align: top; }

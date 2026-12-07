@@ -32,9 +32,21 @@ export const offlineSaleInfo = z.object({
 });
 export type OfflineSaleInfo = z.infer<typeof offlineSaleInfo>;
 
+/**
+ * Paying an open bill (Advanced POS): the sale's items come from the bill as saved at `version`, all of them
+ * or only `lines` (each person pays for what they had). The request's own `lines` stay empty.
+ */
+export const payOpenOrderInput = z.object({
+  id: uuid,
+  version: z.coerce.number().int().min(1),
+  lines: z.array(z.object({ lineId: uuid, quantity: positiveQuantity })).min(1).max(300).optional(),
+});
+
 export const completeSaleSchema = z.object({
   locationId: uuid.optional(),
-  lines: z.array(saleLineInput).min(1).max(300),
+  /** At least one item, unless the items come from an open bill (`openOrder`). */
+  lines: z.array(saleLineInput).max(300),
+  openOrder: payOpenOrderInput.optional(),
   orderDiscount: nonNegativeMoney.default('0'),
   /** Order discount as a percentage of the cart after line discounts; use instead of orderDiscount. */
   orderDiscountPercent: percentString.optional(),
@@ -161,3 +173,38 @@ export const productOptionGroupsSchema = z.object({ groupIds: z.array(uuid).max(
 /** Offer a group on every product in a category (and its sub-categories). */
 export const attachOptionGroupSchema = z.object({ categoryId: uuid });
 
+/** A table at a store (Advanced POS: tables and open bills). */
+export const diningTableSchema = z.object({
+  locationId: uuid.optional(),
+  name: requiredText(40),
+  area: optionalText(60),
+  sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
+  active: z.boolean().default(true),
+});
+/** "Add tables 1 to 12 in Inside" (names get an optional prefix: "T1"…"T12"). */
+export const diningTableBulkSchema = z
+  .object({
+    locationId: uuid.optional(),
+    area: optionalText(60),
+    prefix: z.string().trim().max(20).default(''),
+    from: z.coerce.number().int().min(0).max(9999),
+    to: z.coerce.number().int().min(0).max(9999),
+  })
+  .refine((v) => v.to >= v.from, { message: 'The last number must not be below the first', path: ['to'] })
+  .refine((v) => v.to - v.from < 100, { message: 'Add at most 100 tables at once', path: ['to'] });
+
+/** An item on an open bill: as a cart line, without a price (priced when paid). */
+export const openOrderLineInput = saleLineInput.omit({ unitPrice: true });
+export const openOrderCreateSchema = z
+  .object({
+    locationId: uuid.optional(),
+    tableId: uuid.optional().nullable(),
+    name: optionalText(60),
+    lines: z.array(openOrderLineInput).max(300).default([]),
+  })
+  .refine((v) => !!v.tableId || !!v.name, { message: 'Choose a table or give the bill a name', path: ['name'] });
+export const openOrderLinesSchema = z.object({ version: z.coerce.number().int().min(1), lines: z.array(openOrderLineInput).max(300) });
+export const openOrderMoveSchema = z.object({ version: z.coerce.number().int().min(1), tableId: uuid.nullable(), name: optionalText(60) });
+export const openOrderCancelSchema = z.object({ version: z.coerce.number().int().min(1), reason: optionalText(300) });
+export const openOrderListQuery = z.object({ locationId: uuid.optional() });
+export const cancelledOrderListQuery = paginationQuery.extend({ from: isoDate.optional(), to: isoDate.optional() });

@@ -4,6 +4,8 @@ import { rowsOf } from '../../../shared/sequences';
 
 export interface ProductListFilter {
   search?: string;
+  /** Only these products (e.g. the items on an open bill). */
+  ids?: string[];
   categoryId?: string;
   status: 'active' | 'inactive' | 'all';
   stock: 'all' | 'low' | 'out';
@@ -27,6 +29,7 @@ export class ProductRepository {
   async list(f: ProductListFilter) {
     const conds: SQL[] = [sql`p.organization_id = ${this.organizationId}`];
     if (f.status !== 'all') conds.push(sql`p.status = ${f.status}`);
+    if (f.ids) conds.push(f.ids.length ? sql`p.id IN (${sql.join(f.ids.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`false`);
     if (f.categoryId) {
       conds.push(sql`p.category_id IN (
         WITH RECURSIVE tree AS (SELECT id FROM categories WHERE id = ${f.categoryId} AND organization_id = ${this.organizationId}

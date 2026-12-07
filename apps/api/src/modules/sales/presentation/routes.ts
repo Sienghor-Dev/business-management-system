@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { completeSaleSchema, offlineIssueResolveSchema, offlineReviewSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
+import { cancelledOrderListQuery, completeSaleSchema, diningTableBulkSchema, diningTableSchema, offlineIssueResolveSchema, openOrderCancelSchema, openOrderCreateSchema, openOrderLinesSchema, openOrderListQuery, openOrderMoveSchema, offlineReviewSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
 import type { AppEnv } from '../../../config/env';
 import { requires, requiresFeature, scopeOf } from '../../../middleware/tenant';
 import { created, ok, pageMeta, paginated } from '../../../shared/response';
@@ -8,14 +8,41 @@ import { validate } from '../../../shared/validation';
 import { SaleQueries } from '../infrastructure/sale-queries';
 import { SaleService } from '../application/sale-service';
 import { PromotionService } from '../application/promotion-service';
+import { OpenOrderService, TableService } from '../application/open-order-service';
 
 const idParam = z.object({ id: uuid });
 type C = Parameters<typeof scopeOf>[0];
 const sales = (c: C) => new SaleService(scopeOf(c));
 
 const promotions = (c: C) => new PromotionService(scopeOf(c));
+const tablesOf = (c: C) => new TableService(scopeOf(c));
+const bills = (c: C) => new OpenOrderService(scopeOf(c));
+/** Tables and open bills (Advanced POS). Paying, listing and cancelling bills stay open after the add-on lapses. */
+const tablesOn = requiresFeature('pos_advanced.tables');
 
 export const salesRoutes = new Hono<AppEnv>()
+  .get('/tables', requires('sales.create', 'tables.manage'), tablesOn, validate('query', openOrderListQuery), async (c) => ok(c, await tablesOf(c).list(c.req.valid('query').locationId)))
+  .post('/tables', requires('tables.manage'), validate('json', diningTableSchema), async (c) => created(c, await tablesOf(c).create(c.req.valid('json'))))
+  .post('/tables/bulk', requires('tables.manage'), validate('json', diningTableBulkSchema), async (c) => created(c, await tablesOf(c).bulk(c.req.valid('json'))))
+  .put('/tables/:id', requires('tables.manage'), validate('param', idParam), validate('json', diningTableSchema), async (c) => ok(c, await tablesOf(c).update(c.req.valid('param').id, c.req.valid('json'))))
+  .delete('/tables/:id', requires('tables.manage'), validate('param', idParam), async (c) => ok(c, await tablesOf(c).remove(c.req.valid('param').id)))
+  .get('/open-orders', requires('sales.create'), validate('query', openOrderListQuery), async (c) => ok(c, await bills(c).list(c.req.valid('query').locationId)))
+  .get('/open-orders/cancelled', requires('tables.manage'), validate('query', cancelledOrderListQuery), async (c) => {
+    const q = c.req.valid('query');
+    const r = await bills(c).cancelled(q);
+    return paginated(c, r.rows, pageMeta(q.page, q.pageSize, r.total));
+  })
+  .get('/open-orders/:id', requires('sales.create', 'tables.manage'), validate('param', idParam), async (c) => ok(c, await bills(c).get(c.req.valid('param').id)))
+  .post('/open-orders', requires('sales.create'), tablesOn, validate('json', openOrderCreateSchema), async (c) => created(c, await bills(c).create(c.req.valid('json'))))
+  .put('/open-orders/:id/lines', requires('sales.create'), tablesOn, validate('param', idParam), validate('json', openOrderLinesSchema), async (c) =>
+    ok(c, await bills(c).saveLines(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .post('/open-orders/:id/move', requires('sales.create'), tablesOn, validate('param', idParam), validate('json', openOrderMoveSchema), async (c) =>
+    ok(c, await bills(c).move(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .post('/open-orders/:id/cancel', requires('sales.create'), validate('param', idParam), validate('json', openOrderCancelSchema), async (c) =>
+    ok(c, await bills(c).cancel(c.req.valid('param').id, c.req.valid('json'))),
+  )
   /** Automatic promotions, applied at the POS before manual discounts. */
   .get('/promotions', requires('promotions.view', 'promotions.manage'), async (c) => ok(c, await promotions(c).list()))
   .get('/promotions/:id', requires('promotions.view', 'promotions.manage'), validate('param', idParam), async (c) => ok(c, await promotions(c).get(c.req.valid('param').id)))
