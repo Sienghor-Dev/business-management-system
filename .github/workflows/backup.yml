@@ -17,14 +17,28 @@ jobs:
     timeout-minutes: 60
     environment: production
     steps:
+      # Without R2 (free Cloudflare plan) there is nowhere to put the archive: skip with a notice instead of
+      # failing every night. Neon point-in-time restore still covers the database meanwhile.
+      - name: Check backup storage is configured
+        id: check
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$DATABASE_URL" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then echo "configured=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Backup skipped: R2 backup storage is not configured (BACKUP_R2_* secrets). Neon point-in-time restore still applies."; echo "configured=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v7
-      - name: Install PostgreSQL 17 client
+        if: steps.check.outputs.configured == 'true'
+      - name: Install PostgreSQL 18 client (production runs PostgreSQL 18; pg_dump must not be older than the server)
+        if: steps.check.outputs.configured == 'true'
         run: |
           sudo apt-get install -y postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y postgresql-client-17
-          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - name: Dump, verify and upload
+        if: steps.check.outputs.configured == 'true'
         run: bash scripts/backup.sh
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}

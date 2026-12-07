@@ -52,7 +52,11 @@ export function configProblems(config: WranglerConfig, env: DeployEnv): string[]
   const hd = e.hyperdrive?.find((h) => h.binding === 'HYPERDRIVE');
   if (!hd) p.push(`env.${env} has no HYPERDRIVE binding`);
   else if (PLACEHOLDER_ID.test(hd.id)) p.push(`env.${env} Hyperdrive id is a placeholder: create it with --caching-disabled and set the id`);
-  if (!e.r2_buckets?.some((b) => b.binding === 'FILES')) p.push(`env.${env} has no FILES (R2) binding`);
+  // File storage may be switched off only explicitly (no R2 on the account yet); a forgotten binding still fails.
+  const filesOff = e.vars?.FILE_STORAGE === 'disabled';
+  const hasFiles = e.r2_buckets?.some((b) => b.binding === 'FILES');
+  if (!hasFiles && !filesOff) p.push(`env.${env} has no FILES (R2) binding (or declare vars.FILE_STORAGE = "disabled")`);
+  if (hasFiles && filesOff) p.push(`env.${env} has a FILES binding but vars.FILE_STORAGE says "disabled"`);
   for (const rl of ['AUTH_RATE_LIMITER', 'API_RATE_LIMITER']) if (!e.ratelimits?.some((r) => r.name === rl)) p.push(`env.${env} has no ${rl} binding`);
   if (e.version_metadata?.binding !== 'CF_VERSION_METADATA') p.push(`env.${env} has no CF_VERSION_METADATA (version metadata) binding`);
   if (!e.observability?.enabled || !e.observability.issues?.enabled) p.push(`env.${env} must enable observability and Workers Issues`);

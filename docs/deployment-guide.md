@@ -18,6 +18,22 @@ Tests: `pnpm test` (unit, PGlite integration, API, component; concurrency suite 
 
 ## Production (Cloudflare + Neon)
 
+**Current production (set up 2026-12-06, free tiers):**
+
+| Piece | Value |
+|---|---|
+| Worker | `business-management-system-production` → https://business-management-system-production.sienghor.workers.dev |
+| Database | Neon project `bms-production` (`aws-ap-southeast-1`, PostgreSQL 18), migrated and seeded |
+| Hyperdrive | `bms-db` `c60c69ee2ec14be694ba86864c0b7b85`, caching **disabled** |
+| File storage | **off** (`vars.FILE_STORAGE = "disabled"`): R2 needs billing on the account. Attachments answer 503; the nightly R2 backup skips with a notice. Neon point-in-time restore is the safety net until R2 is enabled. |
+| Workers plan | Free. Paid ($5/month) is recommended once real users sign in a lot: password hashing can exceed the free plan's CPU time per request. |
+| GitHub environment `production` | required reviewer, `main` only; secrets `CLOUDFLARE_ACCOUNT_ID`, `PRODUCTION_DATABASE_URL`; variable `APP_URL` |
+| Still needed | `CLOUDFLARE_API_TOKEN`; Sentry (`SENTRY_DSN` Worker secret, `VITE_SENTRY_DSN`, `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT_WEB`) |
+
+To turn file storage on later: enable R2, `wrangler r2 bucket create bms-files`, add the `r2_buckets` binding to
+`env.production`, remove `FILE_STORAGE`, and add the `BACKUP_R2_*` secrets for nightly backups.
+
+
 1. Create a Neon project (region near users, e.g. Singapore). Use the **direct** (non-pooled) connection string for Hyperdrive.
 2. `pnpm --filter @bms/api exec wrangler hyperdrive create bms-db --connection-string="postgres://…" --caching-disabled` → put the id in `wrangler.jsonc` (`env.production.hyperdrive`).
    **Query caching must stay disabled** (audit F-06). Hyperdrive caches read queries for 60 s (+15 s stale) by default and does not invalidate them on writes, so signed-out sessions, deactivated members, changed permissions and entitlement changes would keep working for over a minute, and reads after writes could return old data. For an existing config: `wrangler hyperdrive update <id> --caching-disabled`. The deploy job runs `scripts/verify-deployment.ts`, which reads the actual config from Cloudflare (`wrangler hyperdrive get`) and refuses to deploy while caching is enabled, the id is still the placeholder, or its origin is not the database the migrations ran against.
