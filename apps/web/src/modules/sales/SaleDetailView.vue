@@ -60,7 +60,7 @@ const OFFLINE_FLAG: Record<string, string> = {
 <template>
   <div class="page">
     <template v-if="sale">
-      <UiPageHeader :title="sale.saleNo" :description="`${formatDateTime(sale.completedAt, session.timezone)} · ${sale.cashierName} · ${sale.locationName}`" :breadcrumbs="[{ label: 'Sales', to: '/sales' }, { label: sale.saleNo }]">
+      <UiPageHeader :title="sale.saleNo" :description="`${formatDateTime(sale.completedAt, session.timezone)} · ${sale.cashierName} · ${sale.locationName}${sale.bill ? ` · ${sale.bill.label}` : ''}`" :breadcrumbs="[{ label: 'Sales', to: '/sales' }, { label: sale.saleNo }]">
         <template #badge><UiStatusBadge :status="sale.status" /></template>
         <template #actions>
           <UiButton :icon="Printer" @click="print">Receipt</UiButton>

@@ -38,9 +38,27 @@ export interface OptionGroup {
 /** What the till offers: active groups with active options, and the groups each product offers in order. */
 export interface TillOptionGroup { id: string; name: string; minSelect: number; maxSelect: number; options: { id: string; name: string; priceDelta: string; isDefault: boolean }[] }
 export interface TillOptions { groups: TillOptionGroup[]; byProduct: Record<string, string[]> }
+/** Tables and open bills (Advanced POS). */
+export interface DiningTable { id: string; locationId: string; name: string; area: string; sortOrder: number; active: boolean }
+export interface OpenBillSummary {
+  id: string; tableId: string | null; tableName: string | null; name: string | null; label: string; version: number;
+  total: string; itemCount: string; paidSoFar: string; openedByName: string | null; openedAt: string; updatedAt: string;
+}
+export interface OpenBillLine { id: string; productId: string; quantity: string; options: string[]; note: string | null; discountAmount: string; discountPercent: string | null }
+export interface OpenBill {
+  id: string; locationId: string; tableId: string | null; tableName: string | null; name: string | null; label: string; status: 'open' | 'paid' | 'cancelled';
+  version: number; total: string; itemCount: string; openedAt: string; closedAt: string | null; cancelReason: string | null;
+  lines: OpenBillLine[]; products: Product[]; sales: { id: string; saleNo: string; total: string; status: string; completedAt: string }[]; paidSoFar: string;
+}
+export interface CancelledBill {
+  id: string; label: string; locationName: string; total: string; itemCount: string; openedAt: string; cancelledAt: string | null;
+  cancelledByName: string | null; reason: string | null; items: { productName: string; quantity: string; note: string | null }[];
+}
 export interface SaleDetail extends Omit<SaleSummary, 'lineCount' | 'methods'> {
   subtotal: string; discountTotal: string; taxTotal: string; changeDue: string; note: string | null; voidReason: string | null; voidedAt: string | null; cashierId: string; pricesIncludeTax: boolean;
   syncedAt?: string | null; offlineFlags?: string[]; offlineChargedTotal?: string | null; offlineReviewedAt?: string | null; offlineReviewNote?: string | null;
+  /** The open bill this sale paid (Advanced POS: tables), e.g. "Table 4". */
+  bill?: { id: string; label: string; tableName: string | null; name: string | null } | null;
   lines: SaleLine[];
   payments: { id: string; method: string; currency: string; amount: string; exchangeRate: string; amountApplied: string; reference: string | null }[];
   /** Change handed back per currency (e.g. $4 + 1,800 ៛); `changeRounding` = change due − handed back. */

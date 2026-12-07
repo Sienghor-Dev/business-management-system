@@ -2,13 +2,13 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { ArrowLeftRight, BadgePercent, Banknote, Clock, CloudOff, Coins, CreditCard, Landmark, Minus, PackageSearch, Plus, Printer, QrCode, RefreshCw, ShoppingCart, Trash2, User, X } from 'lucide-vue-next';
-import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, formatMoney, formatQuantity, useToast } from '@bms/ui';
+import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Minus, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, ShoppingCart, Split, Trash2, User, Utensils, X } from 'lucide-vue-next';
+import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, UiTextarea, formatMoney, formatQuantity, useConfirm, useToast } from '@bms/ui';
 import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
 import { ApiError, api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Category, CustomerProfile, Product, QuoteLoyalty, SaleDetail, TillOptionGroup, TillOptions } from '@/app/types';
+import type { Category, CustomerProfile, DiningTable, OpenBillLine, Product, QuoteLoyalty, SaleDetail, TillOptionGroup, TillOptions } from '@/app/types';
 import CustomerPicker, { type PickedCustomer } from '@/components/CustomerPicker.vue';
 import { online } from '@/app/connectivity';
 import { snapshot, snapshotAge, type OfflineProduct } from './offline/snapshot';
@@ -19,6 +19,10 @@ import { useQueryClient } from '@tanstack/vue-query';
 import ReceiptPanel from './ReceiptPanel.vue';
 import OptionPicker from './OptionPicker.vue';
 import { optionLabel } from './option-label';
+import { useOpenBill, type BillTarget } from './tables/useOpenBill';
+import TablesPane from './tables/TablesPane.vue';
+import BillTargetModal from './tables/BillTargetModal.vue';
+import PayPartModal from './tables/PayPartModal.vue';
 
 /** A manual discount is typed as an amount or a percentage; `discountAmount` holds whichever the mode says. */
 type DiscountMode = 'amount' | 'percent';
@@ -32,6 +36,7 @@ const session = useSession();
 const router = useRouter();
 const route = useRoute();
 const toast = useToast();
+const confirm = useConfirm();
 const qc = useQueryClient();
 const currency = computed(() => session.currency);
 const canDiscount = computed(() => session.can('sales.discount'));
@@ -229,6 +234,32 @@ const quoteBody = computed(() => ({
   ...(customerId.value ? { customerId: customerId.value } : customerName.value.trim() ? { customerName: customerName.value.trim() } : {}),
   ...(customerId.value && usePoints.value ? { redeemPoints: 100_000_000 } : {}),
 }));
+// Tables and open bills (Advanced POS): the bill being served is the cart, saved to the server as it changes.
+const billing = useOpenBill<CartLine>({
+  cart,
+  body: computed(() => quoteBody.value.lines),
+  toLine: (l: OpenBillLine, product: Product) => ({
+    key: lineKey(product.id, l.options, l.note ?? ''), product, quantity: String(Number(l.quantity)), options: l.options, note: l.note ?? '',
+    discountMode: l.discountPercent !== null ? 'percent' : 'amount',
+    discountAmount: l.discountPercent !== null ? l.discountPercent : Number(l.discountAmount) ? String(Number(l.discountAmount)) : '',
+  }),
+});
+const bill = billing.bill;
+const view = ref<'products' | 'tables'>('products');
+/** The Tables view: with the add-on, or while bills opened before it ended are still open. */
+const showTables = computed(() => !offline.value && (billing.tablesOn.value || !!billing.bills.data.value?.length));
+const canOpenBills = computed(() => billing.tablesOn.value && online.value);
+/** Paying part of the bill (by item): the items chosen, priced by the server for the checkout. */
+const part = ref<{ lineId: string; quantity: string }[] | null>(null);
+const partBody = computed(() => (bill.value && part.value ? {
+  lines: [], openOrder: { id: bill.value.id, version: bill.value.version, lines: part.value },
+  ...(customerId.value ? { customerId: customerId.value } : customerName.value.trim() ? { customerName: customerName.value.trim() } : {}),
+  ...(customerId.value && usePoints.value ? { redeemPoints: 100_000_000 } : {}),
+} : null));
+const partQuote = useApiQuery(computed(() => ['sales', 'quote', 'part', JSON.stringify(partBody.value)]), () => api.post<{ data: Quote }>('/sales/quote', partBody.value).then((r) => r.data), { enabled: () => !!partBody.value });
+/** A bill is charged once its latest change is saved, and only online. */
+const billBlocked = computed(() => !!bill.value && (offline.value || !online.value || billing.dirty.value || billing.saving.value || billing.saveFailed.value));
+
 const debouncedBody = ref(quoteBody.value);
 let qt: ReturnType<typeof setTimeout>;
 watch(quoteBody, (b) => {
@@ -246,22 +277,30 @@ const offlineQuote = computed(() => {
     return { quote: null, error: (e as Error).message };
   }
 });
-const quoteError = computed(() => (offline.value ? (offlineQuote.value?.error ?? null) : quote.isError.value ? errorMessage(quote.error.value) : null));
+const quoteError = computed(() =>
+  part.value ? (partQuote.isError.value ? errorMessage(partQuote.error.value) : null) : offline.value ? (offlineQuote.value?.error ?? null) : quote.isError.value ? errorMessage(quote.error.value) : null,
+);
 /**
  * The server quote answers the cart as it is now. `keepPrevious` shows the last quote while the next one
  * loads; that placeholder belongs to the previous cart and must not be charged.
  */
-const quoteFresh = computed(() =>
+const cartQuoteFresh = computed(() =>
   offline.value ? !!offlineQuote.value?.quote : !!cart.value.length && !!quote.data.value && !quote.isPlaceholderData.value && JSON.stringify(debouncedBody.value) === JSON.stringify(quoteBody.value),
 );
-const totals = computed<Quote>(() => (offline.value && offlineQuote.value?.quote ? offlineQuote.value.quote : quoteFresh.value ? quote.data.value! : estimate.value));
+const quoteFresh = computed(() => (part.value ? !!partQuote.data.value && !partQuote.isFetching.value : cartQuoteFresh.value));
+const emptyQuote: Quote = { subtotal: '0', discountTotal: '0', taxTotal: '0', total: '0', lines: [] };
+const totals = computed<Quote>(() =>
+  part.value ? (partQuote.data.value ?? emptyQuote) : offline.value && offlineQuote.value?.quote ? offlineQuote.value.quote : cartQuoteFresh.value ? quote.data.value! : estimate.value,
+);
+/** The cart's own totals (the part being paid is only in the checkout). */
+const cartTotals = computed<Quote>(() => (offline.value && offlineQuote.value?.quote ? offlineQuote.value.quote : cartQuoteFresh.value ? quote.data.value! : estimate.value));
 /** Line amount after promotion and manual discount (before the order discount). */
 function lineAmount(l: CartLine, i: number) {
-  const q = quoteFresh.value ? totals.value.lines[i] : undefined;
+  const q = cartQuoteFresh.value ? cartTotals.value.lines[i] : undefined;
   if (q) return sub(q.gross, add(q.promotionDiscount ?? 0, q.manualDiscount ?? 0)).toString();
   return sub(mul(l.quantity, lineUnit(l)), manualOf(l)).toString();
 }
-const promoOf = (i: number) => (quoteFresh.value ? totals.value.lines[i] : undefined);
+const promoOf = (i: number) => (cartQuoteFresh.value ? cartTotals.value.lines[i] : undefined);
 const itemCount = computed(() => cart.value.reduce((s, l) => s + Number(l.quantity), 0));
 /** Points for the chosen customer, from the latest quote (shown while the next one loads). */
 const points = computed(() => (customerId.value && cart.value.length && !offline.value ? (quote.data.value?.loyalty ?? null) : null));
@@ -401,6 +440,7 @@ function printReceipt(id: string) {
   window.open(`/sales/${id}/receipt?print=1`, '_blank', 'noopener');
 }
 function resetSale() {
+  part.value = null;
   cart.value = [];
   orderDiscount.value = '';
   orderDiscountMode.value = 'amount';
@@ -419,6 +459,93 @@ function buildPayments() {
       ? [{ method: 'credit', amount: totals.value.total, currency: currency.value }]
       : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
 }
+/** Charge: the whole bill (saved first), or a counter sale. */
+async function charge() {
+  if (bill.value && !(await billing.flush())) return;
+  part.value = null;
+  openCheckout();
+}
+watch(checkoutOpen, (o) => !o && !submitting.value && (part.value = null));
+
+// Bills: where they go (a table or a name), paying part of one, cancelling one.
+type TargetMode = 'name' | 'keep' | 'move';
+const targetMode = ref<TargetMode | null>(null);
+const targetTitle = computed(() => (targetMode.value === 'move' ? `Move ${bill.value?.label ?? 'bill'}` : targetMode.value === 'keep' ? 'Keep as an open bill' : 'New bill with a name'));
+const targetLabel = computed(() => (targetMode.value === 'move' ? 'Move' : 'Open bill'));
+/** A counter sale in progress is lost when another bill is shown: ask first. */
+async function leaveCounterSale() {
+  if (bill.value || !cart.value.length) return true;
+  const r = await confirm({ title: 'Discard the current sale?', message: 'The items in the cart are not on a bill. Keep them with "Keep as open bill" instead.', confirmLabel: 'Discard', tone: 'danger' });
+  return r.confirmed;
+}
+async function showBill(id: string) {
+  if (bill.value?.id === id) return void (view.value = 'products');
+  if (bill.value && !(await billing.flush())) return;
+  if (!(await leaveCounterSale())) return;
+  resetSale();
+  if (await billing.load(id)) view.value = 'products';
+}
+/** A free table: the items rung up at the counter go on it; otherwise a new, empty bill. */
+async function openTable(t: DiningTable) {
+  if (bill.value && !(await billing.flush())) return;
+  const withCart = !bill.value && cart.value.length > 0;
+  if (bill.value) billing.exit();
+  if (await billing.open({ tableId: t.id, name: null }, withCart)) view.value = 'products';
+}
+async function onTarget(target: BillTarget) {
+  const mode = targetMode.value;
+  const done = mode === 'move' ? await billing.move(target) : await billing.open(target, mode === 'keep');
+  if (done) {
+    targetMode.value = null;
+    if (mode !== 'move') view.value = 'products';
+  }
+}
+async function newNamedBill() {
+  if (bill.value && !(await billing.flush())) return;
+  if (!(await leaveCounterSale())) return;
+  if (bill.value) billing.exit();
+  else resetSale();
+  targetMode.value = 'name';
+}
+const payPartOpen = ref(false);
+const partLines = computed(() => {
+  const b = bill.value;
+  if (!b) return [];
+  const names = new Map(b.products.map((p) => [p.id, p.name]));
+  return b.lines.map((l, i) => ({ id: l.id, name: names.get(l.productId) ?? 'Item', detail: [cart.value[i] ? optionsLabel(cart.value[i]!) : '', l.note ? `“${l.note}”` : ''].filter(Boolean).join(' · '), quantity: l.quantity }));
+});
+async function startPayPart() {
+  if (!(await billing.flush())) return;
+  payPartOpen.value = true;
+}
+function onPayPart(sel: { lineId: string; quantity: string }[]) {
+  payPartOpen.value = false;
+  openCheckout();
+  part.value = sel;
+}
+const cancelOpen = ref(false);
+const cancelReason = ref('');
+async function startCancel() {
+  if (!(await billing.flush())) return;
+  cancelReason.value = '';
+  cancelOpen.value = true;
+}
+async function doCancel() {
+  if (await billing.cancel(cancelReason.value.trim())) {
+    cancelOpen.value = false;
+    resetSale();
+  }
+}
+function closeBill() {
+  void billing.flush().then((ok) => {
+    if (!ok) return;
+    billing.exit();
+    resetSale();
+    view.value = 'tables';
+  });
+}
+const saveState = computed(() => (billing.saveFailed.value ? 'Not saved' : billing.saving.value || billing.dirty.value ? 'Saving…' : 'Saved'));
+
 /** Offline receipt shown after a sale kept on this device. */
 const completedOffline = ref<OfflineReceipt | null>(null);
 /**
@@ -459,17 +586,25 @@ async function complete() {
     if (offline.value) return await saveOffline(payments, offlineQuote.value!.quote!.unitPrices, extra);
     // Points: exactly what the confirmed quote applied (the request asks for "as many as allowed").
     const redeemPoints = totals.value.loyalty?.redeemPoints ?? 0;
-    const res = await api.post<{ data: SaleDetail }>('/sales', { ...quoteBody.value, redeemPoints, note: note.value || null, payments, ...extra }, { 'Idempotency-Key': idempotencyKey.value });
+    // An open bill: the items come from the bill as saved (all, or the part chosen).
+    const body = bill.value
+      ? { ...(part.value ? partBody.value! : { ...quoteBody.value, lines: [], openOrder: { id: bill.value.id, version: bill.value.version } }) }
+      : quoteBody.value;
+    const res = await api.post<{ data: SaleDetail }>('/sales', { ...body, redeemPoints, note: note.value || null, payments, ...extra }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
     checkoutOpen.value = false;
+    const wasBill = !!bill.value;
     resetSale();
+    if (wasBill) await billing.afterPayment();
     qc.invalidateQueries({ queryKey: [session.organizationId, 'products'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'dashboard'] });
     qc.invalidateQueries({ queryKey: [session.organizationId, 'sales'] });
   } catch (e) {
-    if (isDefinitiveRejection(e)) {
+    if (bill.value && (await billing.onConflict(e))) {
+      checkoutOpen.value = false;
+    } else if (isDefinitiveRejection(e)) {
       toast.error('Sale not completed', `${errorMessage(e)} — no stock was deducted.`);
-    } else if (offlineAllowed.value && e instanceof ApiError && e.status === 0 && !totals.value.loyalty?.redeemPoints && method.value !== 'credit') {
+    } else if (!bill.value && offlineAllowed.value && e instanceof ApiError && e.status === 0 && !totals.value.loyalty?.redeemPoints && method.value !== 'credit') {
       // The connection dropped while sending: keep the sale on this device (same key, so never twice).
       await saveOffline(payments, totals.value.lines.map((l) => (l as { unitPrice?: string }).unitPrice ?? '0'), extra);
       toast.warning('Connection lost', 'The sale is kept on this device and will be sent when the connection returns.');
@@ -488,6 +623,26 @@ async function complete() {
 <template>
   <div class="pos">
     <section class="pos__catalog">
+      <div v-if="showTables" class="views" role="tablist" aria-label="Till view">
+        <button type="button" role="tab" class="views__tab" :aria-selected="view === 'products'" :class="{ active: view === 'products' }" @click="view = 'products'"><LayoutGrid aria-hidden="true" />Products</button>
+        <button type="button" role="tab" class="views__tab" :aria-selected="view === 'tables'" :class="{ active: view === 'tables' }" @click="view = 'tables'">
+          <Utensils aria-hidden="true" />Tables<span v-if="billing.bills.data.value?.length" class="views__count tabular">{{ billing.bills.data.value.length }}</span>
+        </button>
+      </div>
+      <TablesPane
+        v-if="showTables && view === 'tables'"
+        :tables="billing.tables.data.value ?? []"
+        :bills="billing.bills.data.value ?? []"
+        :loading="billing.bills.isLoading.value || (billing.tablesOn.value && billing.tables.isLoading.value)"
+        :currency="currency"
+        :active-id="bill?.id ?? null"
+        :can-open="canOpenBills"
+        :can-set-up="session.can('tables.manage')"
+        @open="showBill"
+        @open-table="openTable"
+        @new-bill="newNamedBill"
+      />
+      <template v-else>
       <div class="pos__search">
         <UiSearchInput v-model="search" placeholder="Search products or scan a barcode" hotkey autofocus :debounce="150" @keydown.enter="onScan" />
       </div>
@@ -516,10 +671,22 @@ async function complete() {
         </button>
       </div>
       <UiEmptyState v-if="!catalogLoading && !products?.length" :icon="PackageSearch" title="No products found" :description="search ? 'Try another search.' : 'Add products to start selling.'" />
+      </template>
     </section>
 
     <aside ref="cartEl" class="pos__cart">
-      <header class="cart__head">
+      <header v-if="bill" class="cart__head cart__head--bill">
+        <div class="bill-head">
+          <h2><Receipt /> {{ bill.label }}</h2>
+          <span class="bill-head__state" :class="{ bad: billing.saveFailed.value }" role="status">{{ saveState }}<template v-if="Number(bill.paidSoFar)"> · {{ formatMoney(bill.paidSoFar, currency) }} paid</template></span>
+        </div>
+        <div class="bill-head__actions">
+          <UiButton v-if="canOpenBills" size="sm" variant="ghost" icon-only :icon="ArrowRightLeft" label="Move bill" @click="targetMode = 'move'" />
+          <UiButton size="sm" variant="ghost" icon-only :icon="Ban" label="Cancel bill" :disabled="!online" @click="startCancel" />
+          <UiButton size="sm" variant="ghost" icon-only :icon="X" label="Close bill (it stays open)" @click="closeBill" />
+        </div>
+      </header>
+      <header v-else class="cart__head">
         <h2><ShoppingCart /> Current sale</h2>
         <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''; orderDiscountMode = 'amount'">Clear</UiButton>
       </header>
@@ -592,15 +759,23 @@ async function complete() {
           <div class="sums__total"><dt>Total</dt><dd class="tabular">{{ formatMoney(totals.total, currency) }}</dd></div>
           <div v-if="totalInSecond && second && cart.length" class="sums__alt"><dt>In {{ nameOf[second]?.toLowerCase() ?? second }}</dt><dd class="tabular">{{ formatMoney(totalInSecond, second) }}</dd></div>
         </dl>
-        <UiButton variant="primary" size="lg" block :disabled="!cart.length || !!quoteError" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
-        <p v-if="quoteError" class="err">{{ quoteError }}</p>
+        <div v-if="bill" class="bill-pay">
+          <UiButton size="lg" :icon="Split" :disabled="!cart.length || billBlocked" @click="startPayPart">Pay part</UiButton>
+          <UiButton variant="primary" size="lg" block :disabled="!cart.length || !!quoteError || billBlocked" @click="charge">Charge {{ formatMoney(cartTotals.total, currency) }}</UiButton>
+        </div>
+        <template v-else>
+          <UiButton v-if="canOpenBills && cart.length && !offline" :icon="Receipt" block @click="targetMode = 'keep'">Keep as open bill</UiButton>
+          <UiButton variant="primary" size="lg" block :disabled="!cart.length || !!quoteError" @click="charge">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
+        </template>
+        <p v-if="bill && (offline || !online)" class="err">Open bills need the internet. Reconnect to save or pay this bill.</p>
+        <p v-else-if="quoteError" class="err">{{ quoteError }}</p>
       </footer>
     </aside>
 
     <!-- Phones: the cart sits below the catalog, so keep the total and Charge always reachable. -->
     <div v-if="cart.length" class="mobile-bar">
-      <button type="button" class="mobile-bar__cart" @click="cartEl?.scrollIntoView({ behavior: 'smooth' })"><ShoppingCart /> <span :key="itemCount" class="mobile-bar__count tabular">{{ formatQuantity(itemCount) }}</span> item{{ itemCount === 1 ? '' : 's' }}</button>
-      <UiButton variant="primary" :disabled="!!quoteError" @click="openCheckout">Charge {{ formatMoney(totals.total, currency) }}</UiButton>
+      <button type="button" class="mobile-bar__cart" @click="cartEl?.scrollIntoView({ behavior: 'smooth' })"><ShoppingCart /> <template v-if="bill">{{ bill.label }} · </template><span :key="itemCount" class="mobile-bar__count tabular">{{ formatQuantity(itemCount) }}</span> item{{ itemCount === 1 ? '' : 's' }}</button>
+      <UiButton variant="primary" :disabled="!!quoteError || billBlocked" @click="charge">Charge {{ formatMoney(cartTotals.total, currency) }}</UiButton>
     </div>
 
     <UiModal v-model:open="checkoutOpen" title="Take payment" :description="`Amount due ${formatMoney(totals.total, currency)}${totalInSecond && second ? ` · ${formatMoney(totalInSecond, second)}` : ''}`" size="md">
@@ -662,6 +837,27 @@ async function complete() {
       @update:open="(v) => !v && (picker = null)"
       @confirm="onPicked"
     />
+
+    <BillTargetModal
+      :open="!!targetMode"
+      :title="targetTitle"
+      :description="targetMode === 'keep' ? 'The items stay on the bill until it is paid. Any device can add to it.' : undefined"
+      :confirm-label="targetLabel"
+      :free-tables="billing.freeTables.value"
+      :name-only="targetMode === 'name' || !billing.tables.data.value?.length"
+      :initial-name="targetMode === 'move' ? (bill?.name ?? null) : null"
+      :busy="billing.busy.value"
+      @update:open="(v) => !v && (targetMode = null)"
+      @confirm="onTarget"
+    />
+    <PayPartModal :open="payPartOpen" :label="bill?.label ?? ''" :lines="partLines" @update:open="(v) => (payPartOpen = v)" @confirm="onPayPart" />
+    <UiModal v-model:open="cancelOpen" :title="`Cancel ${bill?.label ?? 'bill'}?`" :description="cart.length ? 'The items on it are not paid for. Managers see cancelled bills with their reason.' : 'Nothing has been ordered on it.'" size="sm">
+      <UiFormField v-if="cart.length" label="Reason" required><template #default="{ id }"><UiTextarea :id="id" v-model="cancelReason" :rows="2" maxlength="300" placeholder="e.g. Customer left before the food came" /></template></UiFormField>
+      <template #footer>
+        <UiButton @click="cancelOpen = false">Keep the bill</UiButton>
+        <UiButton variant="danger" :disabled="!!cart.length && !cancelReason.trim()" @click="doCancel">Cancel bill</UiButton>
+      </template>
+    </UiModal>
 
     <UiModal :open="!!completedOffline" title="Sale saved offline" :description="completedOffline?.ref" size="sm" @update:open="(v) => !v && (completedOffline = null)">
       <OfflineReceiptPanel v-if="completedOffline" :receipt="completedOffline" :business-name="session.organization?.name ?? ''" />
@@ -806,6 +1002,21 @@ async function complete() {
   .cart__foot { padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom)); }
 }
 .mobile-bar { display: none; }
+/* Tables and open bills */
+.views { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; margin-bottom: var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); border: 1px solid var(--border); flex-shrink: 0; }
+.views__tab { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 0; border-radius: calc(var(--radius-md) - 2px); background: none; color: var(--text-muted); font: inherit; font-weight: var(--weight-medium); cursor: pointer; }
+.views__tab svg { width: 15px; height: 15px; }
+.views__tab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.views__count { min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--primary-soft); color: var(--primary-text); font-size: var(--text-xs); line-height: 20px; text-align: center; }
+.pos__catalog > .tp { flex: 1; min-height: 0; }
+.cart__head--bill { background: var(--primary-soft); }
+.bill-head { display: flex; flex-direction: column; min-width: 0; }
+.bill-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bill-head__state { font-size: var(--text-xs); color: var(--text-muted); }
+.bill-head__state.bad { color: var(--danger-text); font-weight: var(--weight-medium); }
+.bill-head__actions { display: flex; gap: 2px; flex-shrink: 0; }
+.bill-pay { display: flex; gap: var(--space-2); }
+.bill-pay > :first-child { flex-shrink: 0; }
 @media (max-width: 720px) {
   .pos { grid-template-columns: minmax(0, 1fr); height: auto; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   .mobile-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-sticky); align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) calc(var(--space-4) + env(safe-area-inset-right)) calc(var(--space-3) + env(safe-area-inset-bottom)) calc(var(--space-4) + env(safe-area-inset-left)); background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: saturate(1.6) blur(14px); -webkit-backdrop-filter: saturate(1.6) blur(14px); border-top: 1px solid var(--border); box-shadow: 0 -10px 30px -14px rgb(0 0 0 / 0.3); animation: mobile-bar-in 360ms var(--ease-out) backwards; }

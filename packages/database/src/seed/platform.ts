@@ -88,11 +88,11 @@ export const INITIAL_PLANS: PlanSeed[] = [
   {
     code: 'pos_advanced',
     name: 'Advanced POS',
-    description: 'Keep selling when the internet drops, and offer item options such as size and toppings.',
+    description: 'Keep selling when the internet drops, offer item options such as size and toppings, and keep bills open per table.',
     isAddon: true,
     trialDays: 14,
     sortOrder: 50,
-    features: ['pos_advanced.offline', 'pos_advanced.options'],
+    features: ['pos_advanced.offline', 'pos_advanced.options', 'pos_advanced.tables'],
     prices: [{ currency: 'USD', amount: '12.0000', interval: 'month' }],
   },
 ];

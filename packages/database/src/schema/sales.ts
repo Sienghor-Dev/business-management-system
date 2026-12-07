@@ -1,4 +1,4 @@
-import { date, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, date, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { createdAt, fxRate, money, percent, pk, quantity, tstz, updatedAt } from './_helpers';
 import { user } from './identity';
@@ -66,11 +66,14 @@ export const sales = pgTable(
     offlineReviewedAt: tstz(),
     offlineReviewedBy: text().references(() => user.id),
     offlineReviewNote: text(),
+    /** Tables and open bills (Advanced POS): the bill this sale paid, whole or in part. */
+    openOrderId: uuid().references((): AnyPgColumn => openOrders.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex().on(t.organizationId, t.saleNo),
+    index().on(t.openOrderId),
     index('sales_offline_review').on(t.organizationId).where(sql`cardinality(${t.offlineFlags}) > 0 AND ${t.offlineReviewedAt} IS NULL`),
     uniqueIndex('sales_idempotency').on(t.organizationId, t.idempotencyKey).where(sql`${t.idempotencyKey} IS NOT NULL`),
     index().on(t.organizationId, t.businessDate),
@@ -323,3 +326,96 @@ export const offlineSaleIssues = pgTable(
   },
   (t) => [uniqueIndex().on(t.organizationId, t.idempotencyKey), index().on(t.organizationId, t.resolvedAt)],
 );
+
+/**
+ * Tables and open bills (Advanced POS): a café's or restaurant's tables, grouped by area ("Inside",
+ * "Terrace") and kept per store. A table holds at most one open bill.
+ */
+export const diningTables = pgTable(
+  'dining_tables',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    locationId: uuid()
+      .notNull()
+      .references(() => locations.id),
+    name: text().notNull(),
+    area: text().notNull().default(''),
+    sortOrder: integer().notNull().default(0),
+    active: boolean().notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('dining_tables_unique_name').on(t.organizationId, t.locationId, sql`lower(${t.name})`)],
+);
+
+/**
+ * An open bill: items ordered so far for a table or a named customer ("Dara", "Grab #1823"), shared by every
+ * device of the store until it is paid (it becomes one or more sales) or cancelled. It holds no stock and
+ * touches no accounts. `version` goes up on every change, so a device saving an older copy is refused.
+ */
+export const openOrders = pgTable(
+  'open_orders',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    locationId: uuid()
+      .notNull()
+      .references(() => locations.id),
+    tableId: uuid().references(() => diningTables.id, { onDelete: 'set null' }),
+    /** The table's name when the bill was opened or moved (kept if the table is renamed or deleted). */
+    tableName: text(),
+    name: text(),
+    status: text().$type<'open' | 'paid' | 'cancelled'>().notNull().default('open'),
+    version: integer().notNull().default(1),
+    /** What the items came to when last saved (prices are set again when paid). */
+    total: money().notNull().default('0'),
+    itemCount: quantity().notNull().default('0'),
+    openedBy: text()
+      .notNull()
+      .references(() => user.id),
+    updatedBy: text().references(() => user.id),
+    closedAt: tstz(),
+    cancelledBy: text().references(() => user.id),
+    cancelReason: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('open_orders_one_per_table').on(t.tableId).where(sql`${t.status} = 'open'`),
+    index().on(t.organizationId, t.locationId, t.status),
+    index().on(t.organizationId, t.status, t.closedAt),
+  ],
+);
+
+/** An item on an open bill: as on a cart line, priced only when the bill is paid. */
+export const openOrderLines = pgTable(
+  'open_order_lines',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    orderId: uuid()
+      .notNull()
+      .references(() => openOrders.id, { onDelete: 'cascade' }),
+    sortOrder: integer().notNull(),
+    productId: uuid()
+      .notNull()
+      .references(() => products.id),
+    quantity: quantity().notNull(),
+    /** Item options chosen (Advanced POS); checked again when paid. */
+    optionIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
+    note: text(),
+    discountAmount: money().notNull().default('0'),
+    discountPercent: percent(),
+    addedBy: text().references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.orderId, t.sortOrder)],
+);
+

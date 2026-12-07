@@ -103,11 +103,12 @@ export const MODULES = [
   {
     code: 'pos_advanced',
     name: 'Advanced POS',
-    description: 'Offline selling and item options now; tables and hardware next.',
+    description: 'Offline selling, item options, and tables with open bills now; hardware next.',
     status: 'available',
     features: [
       { code: 'pos_advanced.offline', name: 'Offline selling', description: 'Keep selling when the internet drops; sales sync when it returns.' },
       { code: 'pos_advanced.options', name: 'Item options', description: 'Size, sugar level, toppings and other choices with their own prices, plus a note per item.' },
+      { code: 'pos_advanced.tables', name: 'Tables and open bills', description: 'Keep a bill open per table or name, add to it from any device, and pay at the end, whole or by item.' },
     ],
   },
   {

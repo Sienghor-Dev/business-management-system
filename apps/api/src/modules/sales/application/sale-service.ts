@@ -19,6 +19,10 @@ import { apportionRefundLine } from '../domain/refund-apportionment';
 import { getCashSessionLocator, getLoyaltyProgram, getSaleTaxResolver } from './ports';
 import { SaleRepository } from '../infrastructure/sale-repository';
 import { OfflineSaleRepository, OfflineSnapshotRepository } from '../infrastructure/offline-sale-repository';
+import { OpenOrderRepository, type OrderLineRow, type OrderRow } from '../infrastructure/open-order-repository';
+import { assertOpen, billLabel, staleBill } from '../domain/open-order';
+
+const optionsOnFor = (t: ServiceScope['tenant']) => hasFeature(t, 'pos_advanced.options');
 
 /** An amount converted to the other currency, to its minor unit, then up to a payable cash step. */
 const inSecond = (amount: ReturnType<typeof dec>, currency: string) => roundCashUp(round(amount, currencyDecimals(currency)), currency);
@@ -39,7 +43,7 @@ export class SaleService {
   /** Price a cart without saving (POS preview). */
   async quote(input: Omit<CompleteSaleInput, 'payments'> & { payments?: CompleteSaleInput['payments'] }) {
     return this.scope.db.transaction(async (tx) => {
-      const priced = await this.price(tx, input, { clampPoints: true });
+      const priced = await this.price(tx, (await this.withOpenOrder(tx, input, false)).input, { clampPoints: true });
       // Never persist a quote.
       return {
         ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount,
@@ -226,6 +230,7 @@ export class SaleService {
   }
 
   async complete(input: CompleteSaleInput, idempotencyKey?: string | null) {
+    if (input.offline && input.openOrder) throw new BusinessRuleError('Open bills cannot be paid offline');
     if (input.offline) return this.completeOffline(input as CompleteSaleInput & { offline: OfflineSaleInfo }, idempotencyKey);
     if (idempotencyKey) {
       const existing = await this.repo().findByIdempotencyKey(idempotencyKey);
@@ -398,11 +403,78 @@ export class SaleService {
     });
   }
 
-  private insertSale(input: CompleteSaleInput, idempotencyKey?: string | null, soldAt?: Date) {
+  /**
+   * Paying an open bill (Advanced POS): the sale's items are the bill's, as saved at the version the till
+   * shows, all of them or the ones chosen ("2 of the 3 lattes"). A manual amount discount on a line is shared
+   * out by quantity. `lock` (when paying) holds the bill until the sale is saved, so it is never paid twice.
+   */
+  private async withOpenOrder<T extends Omit<CompleteSaleInput, 'payments'>>(tx: DbExecutor, input: T, lock: boolean) {
+    if (!input.openOrder) {
+      if (!input.lines.length) throw new BusinessRuleError('Add at least one item');
+      return { input, bill: null };
+    }
+    if (input.lines.length) throw new BusinessRuleError("An open bill's items come from the bill: send them through openOrder only");
+    const repo = new OpenOrderRepository(tx, this.t.organizationId);
+    const order = await repo.findOrder(input.openOrder.id, { lock });
+    if (!order) throw new NotFoundError('Bill');
+    assertOpen(order);
+    if (order.version !== input.openOrder.version) throw staleBill();
+    const lines = await repo.lines(order.id);
+    if (!lines.length) throw new BusinessRuleError('This bill has no items');
+    const byId = new Map(lines.map((l) => [l.id, l]));
+    const wanted = input.openOrder.lines ?? lines.map((l) => ({ lineId: l.id, quantity: l.quantity }));
+    if (new Set(wanted.map((w) => w.lineId)).size !== wanted.length) throw new BusinessRuleError('An item is chosen twice');
+    const take = wanted
+      .map((w) => {
+        const line = byId.get(w.lineId);
+        if (!line) throw staleBill();
+        if (dec(w.quantity).gt(line.quantity)) throw new BusinessRuleError('More is chosen than the bill has of an item');
+        const quantity = toQuantity(w.quantity);
+        const discountAmount = line.discountPercent !== null ? '0' : toMoney(dec(line.discountAmount).times(quantity).div(line.quantity));
+        return { line, quantity, discountAmount };
+      })
+      .sort((a, b) => a.line.sortOrder - b.line.sortOrder);
+    // After the add-on lapses, items sell at their own price (as anywhere else), so the bill can still be paid.
+    const optionsOn = hasFeature(this.t, 'pos_advanced.options');
+    const saleLines = take.map(({ line, quantity, discountAmount }) => ({
+      productId: line.productId, quantity, discountAmount, options: optionsOn ? line.optionIds : [],
+      ...(line.discountPercent !== null ? { discountPercent: dec(line.discountPercent).toString() } : {}),
+      note: optionsOn ? line.note : null,
+    }));
+    return { input: { ...input, lines: saleLines }, bill: { order, lines, take } };
+  }
+
+  /** After a sale paid (part of) a bill: what was paid comes off the bill; a bill with nothing left is paid. */
+  private async settleBill(tx: DbExecutor, bill: { order: OrderRow; lines: OrderLineRow[]; take: { line: OrderLineRow; quantity: string; discountAmount: string }[] }) {
+    const repo = new OpenOrderRepository(tx, this.t.organizationId);
+    const gone: string[] = [];
+    for (const { line, quantity, discountAmount } of bill.take) {
+      const left = dec(line.quantity).minus(quantity);
+      if (left.lte(0)) gone.push(line.id);
+      else await repo.updateLine(line.id, { quantity: toQuantity(left), discountAmount: toMoney(dec(line.discountAmount).minus(discountAmount)) });
+    }
+    await repo.deleteLines(gone);
+    const rest = await repo.lines(bill.order.id);
+    if (!rest.length) {
+      await repo.updateOrder(bill.order.id, this.t.userId, { status: 'paid', closedAt: new Date(), total: '0', itemCount: '0' });
+      return;
+    }
+    // What the rest comes to now (for the bill's tile); if it cannot be priced, it is priced when paid.
+    let total: string | null = null;
+    try {
+      total = (await this.price(tx, { lines: rest.map((l) => ({ productId: l.productId, quantity: l.quantity, discountAmount: l.discountPercent !== null ? '0' : l.discountAmount, ...(l.discountPercent !== null ? { discountPercent: dec(l.discountPercent).toString() } : {}), options: optionsOnFor(this.t) ? l.optionIds : [], note: optionsOnFor(this.t) ? l.note : null })), orderDiscount: '0', redeemPoints: 0, note: null, customerName: null })).totals.total;
+    } catch (err) {
+      if (!(err instanceof AppError)) throw err;
+    }
+    await repo.updateOrder(bill.order.id, this.t.userId, { ...(total !== null ? { total } : {}), itemCount: toQuantity(rest.reduce((s, l) => s.plus(l.quantity), dec(0))) });
+  }
+
+  private insertSale(saleInput: CompleteSaleInput, idempotencyKey?: string | null, soldAt?: Date) {
     const orgId = this.t.organizationId;
-    const offline = input.offline;
+    const offline = saleInput.offline;
     return this.scope.db.transaction(async (tx) => {
-      const location = await resolveLocation(tx, orgId, input.locationId);
+      const { input, bill } = await this.withOpenOrder(tx, saleInput, true);
+      const location = await resolveLocation(tx, orgId, bill ? bill.order.locationId : input.locationId);
       if (offline && (input.redeemPoints ?? 0) > 0) throw new BusinessRuleError('Loyalty points cannot be used offline');
       let priced = await this.price(tx, input, { lockPromotions: true, lockLoyalty: true, at: soldAt, offline: !!offline });
       // Offline: the customer paid what the till showed. If the server's total is higher (a promotion ran
@@ -495,6 +567,7 @@ export class SaleService {
           cashSessionId,
           businessDate,
           idempotencyKey: idempotencyKey ?? null,
+          openOrderId: bill?.order.id ?? null,
           ...(offline && soldAt
             ? { soldOffline: true, offlineRef: offline.ref, completedAt: soldAt, syncedAt: new Date(), offlineChargedTotal: offline.chargedTotal }
             : {}),
@@ -562,13 +635,14 @@ export class SaleService {
         })),
       );
       await repo.insertChange(sale.id, change.lines.map((l) => ({ currency: l.currency, amount: l.amount, exchangeRate: l.rate, amountBase: l.amountBase })));
+      if (bill) await this.settleBill(tx, bill);
       if (flags.length) {
         await this.offlineRepo(tx).flag(sale.id, flags);
         await this.offlineRepo(tx).notifyReview();
       }
       await audit(tx, this.scope, {
         action: 'sale.completed', entityType: 'sale', entityId: sale.id,
-        summary: `Sale ${saleNo} completed: ${totals.total} ${currency}${offline ? ` (offline ${offline.ref}${flags.length ? `; to review: ${flags.join(', ')}` : ''})` : ''}`,
+        summary: `Sale ${saleNo} completed: ${totals.total} ${currency}${bill ? ` for ${billLabel(bill.order)}` : ''}${offline ? ` (offline ${offline.ref}${flags.length ? `; to review: ${flags.join(', ')}` : ''})` : ''}`,
       });
       await publish(tx, this.scope, 'sale.completed', { saleId: sale.id });
       return sale.id;
@@ -724,10 +798,13 @@ export class SaleService {
       const p = await new PromotionRepository(this.scope.db, this.t.organizationId).get(pid);
       if (p) promoNames.set(pid, p.name);
     }
+    // Tables and open bills: the table or name of the bill this sale paid, for the receipt.
+    const order = row.sale.openOrderId ? await new OpenOrderRepository(this.scope.db, this.t.organizationId).findOrder(row.sale.openOrderId) : null;
     return {
       ...row.sale,
       cashierName: row.cashierName,
       locationName: row.locationName,
+      bill: order ? { id: order.id, label: billLabel(order), tableName: order.tableName, name: order.name } : null,
       lines: lines.map((l) => ({ ...(showCosts ? l : { ...l, costTotal: undefined }), promotionName: l.promotionId ? (promoNames.get(l.promotionId) ?? null) : null })),
       payments,
       change,
