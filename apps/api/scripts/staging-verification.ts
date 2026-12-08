@@ -198,7 +198,8 @@ export async function runVerification(base: string, opts: { expectEnv: string; a
     expect(created.status === 201, `create staff ${created.status}`);
     const staff = new Session(base);
     staff.orgId = owner.orgId;
-    expect((await staff.post('/auth/sign-in/email', { email: staffEmail, password: `Temp-${run}-123456` })).status === 200, 'staff sign-in');
+    const signIn = await staff.post('/auth/sign-in/email', { email: staffEmail, password: `Temp-${run}-123456` });
+    expect(signIn.status === 200, `staff sign-in ${signIn.status} ${JSON.stringify(signIn.body).slice(0, 160)}`);
     expect((await staff.post('/me/password', { currentPassword: `Temp-${run}-123456`, newPassword: password })).status === 200, 'staff password change');
     expect((await staff.get('/me/context')).status === 200, 'staff access before deactivation');
     const t = Date.now();
