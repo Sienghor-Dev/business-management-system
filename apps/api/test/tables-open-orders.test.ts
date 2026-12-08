@@ -41,7 +41,7 @@ describe('tables and open bills', () => {
     expect((await owner.post('/open-orders', { name: 'Dara' })).status).toBe(402);
     // Listing bills is not locked (bills left open when the add-on ends must stay reachable): there are none.
     expect(ok(await cashier.get('/open-orders')).orders).toEqual([]);
-    ok(await owner.post('/subscription/trials', { planCode: 'pos_advanced' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     size = ok(await owner.post('/option-groups', { name: 'Size', minSelect: 1, maxSelect: 1, options: [{ name: 'Regular', isDefault: true }, { name: 'Large', priceDelta: '2000' }] }), 201);
     ok(await owner.put(`/products/${latte.id}/option-groups`, { groupIds: [size.id] }));
   });
@@ -174,7 +174,7 @@ describe('tables and open bills', () => {
     const shop = await ctx.registerBusiness();
     const admin = await ctx.registerBusiness({ email: `tables-admin-${Date.now()}@example.com` });
     await ctx.makePlatformAdmin((await admin.get('/me')).body.data.user.email);
-    const sub = ok(await admin.post(`/platform/organizations/${shop.orgId}/subscriptions`, { planCode: 'pos_advanced', status: 'active', periodMonths: 1 }), 201);
+    const sub = ok(await admin.post(`/platform/organizations/${shop.orgId}/subscriptions`, { planCode: 'pro', status: 'active', periodMonths: 1 }), 201);
     const tea = ok(await shop.post('/products', { name: 'Tea', sku: 'T-1', sellingPrice: '3000', initialStock: '10' }), 201);
     const g = ok(await shop.post('/option-groups', { name: 'Sugar', minSelect: 0, maxSelect: 1, options: [{ name: 'Extra', priceDelta: '500' }] }), 201);
     ok(await shop.put(`/products/${tea.id}/option-groups`, { groupIds: [g.id] }));

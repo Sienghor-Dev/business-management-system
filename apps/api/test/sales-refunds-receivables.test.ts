@@ -17,7 +17,7 @@ const byAccount = (entry: any) => Object.fromEntries(entry.lines.map((l: any) =>
 async function vatBusiness(currency: 'USD' | 'KHR') {
   const owner = await ctx.registerBusiness();
   if (currency === 'USD') expect((await owner.post('/organization/onboarding', { baseCurrency: 'USD', timezone: 'Asia/Phnom_Penh', locationName: 'Main Store' })).status).toBe(200);
-  expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+  expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
   const vat10 = (await owner.get('/finance/tax')).body.data.codes.find((c: any) => c.code === 'VAT10');
   expect((await owner.put('/finance/tax/profile', { taxpayerClass: 'small', vatRegistered: true, vatNumber: 'K001-900000001', pricesIncludeTax: false, defaultSalesTaxCodeId: vat10.id })).status).toBe(200);
   return owner;
@@ -99,7 +99,7 @@ describe('F-01 / F-07 partial refunds', () => {
 
 async function financeBusiness() {
   const owner = await ctx.registerBusiness();
-  expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+  expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
   const p = (await owner.post('/products', { name: 'TV', sku: 'TV1', sellingPrice: '100000' })).body.data;
   expect((await owner.post('/stock/operations', { type: 'opening', reason: 'open', lines: [{ productId: p.id, quantity: '10', unitCost: '60000' }] })).status).toBe(201);
   const customer = (await owner.post('/finance/customers', { name: 'Dara' })).body.data;

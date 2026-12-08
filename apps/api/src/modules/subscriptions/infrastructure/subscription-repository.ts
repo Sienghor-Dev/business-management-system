@@ -144,7 +144,8 @@ export class SubscriptionRepository {
       .from(planFeatures)
       .innerJoin(features, eq(features.id, planFeatures.featureId))
       .innerJoin(modules, eq(modules.id, features.moduleId))
-      .where(inArray(planFeatures.planId, ids));
+      .where(inArray(planFeatures.planId, ids))
+      .orderBy(asc(modules.sortOrder), asc(features.name));
     const pl = await this.db.select().from(planLimits).where(inArray(planLimits.planId, ids));
     const pp = await this.db.select().from(planPrices).where(and(inArray(planPrices.planId, ids), eq(planPrices.active, true)));
     return planRows.map((p) => ({

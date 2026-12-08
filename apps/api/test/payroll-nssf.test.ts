@@ -38,7 +38,7 @@ describe('F-05 / F-11 NSSF contributions', () => {
   let owner: Client;
   beforeAll(async () => {
     owner = await ctx.registerBusiness();
-    expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
     for (const [code, salary] of [['LOW', '400000'], ['MID', '1000000'], ['HIGH', '4000000']] as const) {
       const e = await owner.post('/payroll/employees', { employeeCode: code, firstName: code, lastName: 'Staff', hireDate: '2024-01-01', taxResidency: 'resident', compensation: { salaryType: 'monthly', amount: salary, currency: 'KHR', effectiveFrom: '2024-01-01' } });
       expect(e.status, JSON.stringify(e.body)).toBe(201);
@@ -88,7 +88,7 @@ describe('F-05 / F-11 NSSF contributions', () => {
 
   it('the 0004 data migration versions a business still on the original (un-versioned) seed and leaves edited rows alone', async () => {
     const legacy = await ctx.registerBusiness();
-    await legacy.post('/subscription/trials', { planCode: 'finance' });
+    await legacy.post('/subscription/trials', { planCode: 'business' });
     expect((await legacy.get('/finance/tax')).status).toBe(200); // initializes Finance
     const org = legacy.orgId!;
     const cs = tables.contributionSchemes;
@@ -113,7 +113,7 @@ describe('F-05 / F-11 NSSF contributions', () => {
 
   it('the 0006 data migration adds pension phase 2 and sources to a business on the Phase 7 seed, without rewriting history', async () => {
     const legacy = await ctx.registerBusiness();
-    await legacy.post('/subscription/trials', { planCode: 'finance' });
+    await legacy.post('/subscription/trials', { planCode: 'business' });
     expect((await legacy.get('/finance/tax')).status).toBe(200);
     const org = legacy.orgId!;
     const cs = tables.contributionSchemes;
@@ -154,7 +154,7 @@ describe('Phase 8 — NSSF pension phase 2 and administered versions', () => {
   let owner: Client;
   beforeAll(async () => {
     owner = await ctx.registerBusiness();
-    expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
     for (const [code, salary] of [['LOW', '400000'], ['MID', '1000000'], ['HIGH', '4000000']] as const) {
       const e = await owner.post('/payroll/employees', { employeeCode: code, firstName: code, lastName: 'Staff', hireDate: '2024-01-01', taxResidency: 'resident', compensation: { salaryType: 'monthly', amount: salary, currency: 'KHR', effectiveFrom: '2024-01-01' } });
       employeeCodes.set(e.body.data.id, code);

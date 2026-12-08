@@ -24,7 +24,7 @@ describe('AUD-SAL duplicate checkout retries (real PostgreSQL)', () => {
     const owner = new Client(app);
     const reg = await owner.post('/registration', { name: 'Idem', email: `idem-${Date.now()}@example.com`, password: PASSWORD, businessName: 'Idem Shop' });
     owner.orgId = reg.body.data.organization.id;
-    await owner.post('/subscription/trials', { planCode: 'finance' });
+    await owner.post('/subscription/trials', { planCode: 'business' });
     const p = (await owner.post('/products', { name: 'Item', sku: 'IT', sellingPrice: '1000', initialStock: '10' })).body.data;
     const res = await Promise.all(Array.from({ length: 5 }, () => owner.post('/sales', { lines: [{ productId: p.id, quantity: '1' }], payments: [{ method: 'cash', amount: '1000' }] }, { 'idempotency-key': 'retry-abc' })));
     const statuses = res.map((r) => r.status).sort();

@@ -27,7 +27,7 @@ async function pdf(path: string) {
 beforeAll(async () => {
   ctx = await setupTestApp();
   owner = await ctx.registerBusiness({ businessName: 'ហាងកាហ្វេ Angkor Coffee' });
-  await owner.post('/subscription/trials', { planCode: 'finance' });
+  await owner.post('/subscription/trials', { planCode: 'business' });
   const accounts = (await owner.get('/finance/accounts')).body.data;
   const cash = (await owner.get('/finance/cash-accounts')).body.data[0];
   await owner.post('/finance/cash-transactions', { transactionType: 'receipt', cashAccountId: cash.id, counterAccountId: accounts.find((a: any) => a.code === '3100').id, transactionDate: today(), amount: '5000000', description: 'Owner capital' });
@@ -74,7 +74,7 @@ describe('PDF exports', () => {
     const { client: cashier } = await createStaff(ctx, owner, ['cashier']);
     expect((await cashier.request('GET', '/finance/reports/profit-and-loss?format=pdf')).status).toBe(403);
     const other = await ctx.registerBusiness();
-    await other.post('/subscription/trials', { planCode: 'finance' });
+    await other.post('/subscription/trials', { planCode: 'business' });
     const runs = (await owner.get('/payroll/runs')).body.data;
     const slip = (await owner.get(`/payroll/runs/${runs[0].id}`)).body.data.payslips[0];
     expect((await other.request('GET', `/payroll/runs/${runs[0].id}/payslips/${slip.id}?format=pdf`)).status).toBe(404);

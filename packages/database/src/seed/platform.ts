@@ -17,16 +17,21 @@ interface PlanSeed {
   prices?: { currency: string; amount: string; interval: 'month' | 'year' }[];
 }
 
+/** Advanced POS and loyalty: the Pro tier, and part of Business. */
+const PRO_FEATURES = ['pos_advanced.offline', 'pos_advanced.options', 'pos_advanced.tables', 'pos_advanced.hardware', 'crm.loyalty'];
+
 /**
- * Initial commercial configuration. These are starting values only: platform
- * administrators change plans, prices, limits and entitlements in the admin UI.
- * Re-running the seed never overwrites an existing plan.
+ * Initial commercial configuration: Free, then the Pro and Business tiers, and Multi-branch as the one
+ * add-on (docs/plans/cambodia-packages.md). The earlier add-ons (finance, pos_advanced, crm) exist only on
+ * databases created before migration 0017, which moved their subscribers into the tiers and retired them.
+ * These are starting values only: platform administrators change plans, prices, limits and entitlements in
+ * the admin UI. Re-running the seed never overwrites an existing plan.
  */
 export const INITIAL_PLANS: PlanSeed[] = [
   {
     code: 'free',
-    name: 'Free — Stock Management',
-    description: 'Products, inventory, basic POS, users and basic reports. Free forever.',
+    name: 'Free',
+    description: 'Sell, track stock and know your customers: products, inventory, point of sale, customer profiles and reports.',
     isDefault: true,
     sortOrder: 0,
     features: [
@@ -37,62 +42,58 @@ export const INITIAL_PLANS: PlanSeed[] = [
     limits: { 'users.max': 5, 'products.max': 2000, 'locations.max': 1 },
   },
   {
-    code: 'finance',
-    name: 'Finance & Accounting',
-    description: 'Purchasing and costing, expenses, general ledger, cash & bank, tax, payroll, closing and financial statements.',
-    isAddon: true,
+    code: 'pro',
+    name: 'Pro',
+    description: 'For cafés, restaurants and shops: sell offline, item options, tables and open bills, receipt and kitchen printers, cash drawer and loyalty points.',
     trialDays: 14,
     sortOrder: 10,
+    features: [...PRO_FEATURES],
+    limits: { 'users.max': 10, 'products.max': null },
+    prices: [
+      { currency: 'USD', amount: '9.0000', interval: 'month' },
+      { currency: 'USD', amount: '90.0000', interval: 'year' },
+    ],
+  },
+  {
+    code: 'business',
+    name: 'Business',
+    description: 'Everything in Pro plus purchasing, expenses, accounting, cash & bank, tax and payroll — for registered businesses that keep proper books.',
+    trialDays: 14,
+    sortOrder: 20,
     features: [
+      ...PRO_FEATURES,
       'finance.purchasing', 'finance.costing', 'finance.expenses', 'finance.ledger', 'finance.cash_bank',
       'finance.cash_closing', 'finance.closing', 'finance.receivables', 'finance.reports',
       'tax.engine', 'tax.reports', 'payroll.core',
     ],
-    limits: { 'users.max': 15 },
+    limits: { 'users.max': 20, 'products.max': null },
     prices: [
-      { currency: 'USD', amount: '29.0000', interval: 'month' },
-      { currency: 'USD', amount: '290.0000', interval: 'year' },
+      { currency: 'USD', amount: '25.0000', interval: 'month' },
+      { currency: 'USD', amount: '250.0000', interval: 'year' },
     ],
   },
   {
-    code: 'payroll',
-    name: 'Payroll',
-    description: 'Payroll processing as a standalone add-on (bundled in Finance & Accounting by default).',
-    isAddon: true,
-    isPublic: false,
-    sortOrder: 20,
-    features: ['payroll.core'],
-    prices: [{ currency: 'USD', amount: '12.0000', interval: 'month' }],
-  },
-  {
     code: 'multi_location',
-    name: 'Multi-warehouse & Branches',
-    description: 'Run multiple stores and warehouses with transfers between them.',
+    name: 'Multi-branch',
+    description: 'Run more than one store or warehouse, with transfers between them. Add it to any plan.',
     isAddon: true,
     trialDays: 14,
     sortOrder: 30,
     features: ['multi_location.locations'],
     limits: { 'locations.max': null },
-    prices: [{ currency: 'USD', amount: '15.0000', interval: 'month' }],
+    prices: [
+      { currency: 'USD', amount: '12.0000', interval: 'month' },
+      { currency: 'USD', amount: '120.0000', interval: 'year' },
+    ],
   },
   {
-    code: 'crm',
-    name: 'CRM & Loyalty',
-    description: 'Loyalty points customers earn on purchases and redeem at the till.',
+    code: 'payroll',
+    name: 'Payroll',
+    description: 'Payroll processing as a standalone add-on (included in Business).',
     isAddon: true,
-    trialDays: 14,
+    isPublic: false,
     sortOrder: 40,
-    features: ['crm.loyalty'],
-    prices: [{ currency: 'USD', amount: '9.0000', interval: 'month' }],
-  },
-  {
-    code: 'pos_advanced',
-    name: 'Advanced POS',
-    description: 'Keep selling when the internet drops, offer item options such as size and toppings, keep bills open per table, and print to receipt and kitchen printers.',
-    isAddon: true,
-    trialDays: 14,
-    sortOrder: 50,
-    features: ['pos_advanced.offline', 'pos_advanced.options', 'pos_advanced.tables', 'pos_advanced.hardware'],
+    features: ['payroll.core'],
     prices: [{ currency: 'USD', amount: '12.0000', interval: 'month' }],
   },
 ];

@@ -42,7 +42,7 @@ describe('item options', () => {
     expect((await owner.post('/option-groups', { name: 'Size', options: [{ name: 'Small' }] })).status).toBe(402);
     // Without the add-on a sale cannot carry options or item notes.
     expect((await owner.post('/sales', { lines: [{ productId: latte.id, quantity: '1', note: 'less ice' }], payments: cash('8000') })).status).toBe(402);
-    ok(await owner.post('/subscription/trials', { planCode: 'pos_advanced' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
   });
 
   it('sets up option groups with their rules', async () => {
@@ -156,7 +156,7 @@ describe('item options', () => {
     const plain = await ctx.registerBusiness();
     const admin = await ctx.registerBusiness({ email: `options-admin-${Date.now()}@example.com` });
     await ctx.makePlatformAdmin((await admin.get('/me')).body.data.user.email);
-    const sub = ok(await admin.post(`/platform/organizations/${plain.orgId}/subscriptions`, { planCode: 'pos_advanced', status: 'active', periodMonths: 1 }), 201);
+    const sub = ok(await admin.post(`/platform/organizations/${plain.orgId}/subscriptions`, { planCode: 'pro', status: 'active', periodMonths: 1 }), 201);
     const item = ok(await plain.post('/products', { name: 'Coffee', sku: 'C-1', sellingPrice: '5000', initialStock: '10' }), 201);
     const g = ok(await plain.post('/option-groups', { name: 'Size', minSelect: 1, maxSelect: 1, options: [{ name: 'Small' }, { name: 'Large', priceDelta: '1000' }] }), 201);
     ok(await plain.put(`/products/${item.id}/option-groups`, { groupIds: [g.id] }));

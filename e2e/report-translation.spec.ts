@@ -23,7 +23,7 @@ test('statements shown in the other currency', async ({ page }) => {
     return (await r.json()).data;
   };
   const day = (offset: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date(Date.now() + offset * 86_400_000));
-  await api('/subscription/trials', { planCode: 'finance' });
+  await api('/subscription/trials', { planCode: 'business' });
   await api('/exchange-rates', { fromCurrency: 'USD', toCurrency: 'KHR', rate: '4100', rateDate: day(-40) });
   const p = await api('/products', { name: 'Repair service', sku: `RS-${Date.now()}`, sellingPrice: '41000', productType: 'service', trackInventory: false });
   await api('/sales', { lines: [{ productId: p.id, quantity: '1' }], payments: [{ method: 'cash', amount: '41000' }] });

@@ -17,7 +17,7 @@ A modular, subscription-based business management platform for small and medium 
 
 ## Scope by package
 
-**Free — Stock Management:** dashboard; products (variants, CSV import/export, barcode, min stock, tracking toggle); parent/child categories; units; inventory operations (opening, receipt, issue, adjustment, damage, loss) with reasons and references; stock counts; transfers; full movement history; low-stock alerts; POS with discounts (permissioned), mixed KHR/USD cash, card/transfer/KHQR tenders, receipts; same-day voids; partial refunds with optional restock; sales history; users, roles and action-level permissions; operational reports with CSV export; audit log; branding/theme.
+**Free:** dashboard; products (variants, CSV import/export, barcode, min stock, tracking toggle); parent/child categories; units; inventory operations (opening, receipt, issue, adjustment, damage, loss) with reasons and references; stock counts; transfers; full movement history; low-stock alerts; POS with discounts (permissioned), mixed KHR/USD cash, card/transfer/KHQR tenders, receipts; same-day voids; partial refunds with optional restock; sales history; users, roles and action-level permissions; operational reports with CSV export; audit log; branding/theme.
 
 **Finance & Accounting (paid):** suppliers; purchases with landed costs, partial receipts, returns and payments; moving-average costing and inventory valuation; expenses with approval, partial payments, recurring templates and attachments; cash & bank accounts, transfers, reconciliation; chart of accounts, journals, ledger, trial balance; automatic posting engine; opening balances; daily cash closing; period closing/reopening; financial statements and operational financial reports; customers and receivables.
 

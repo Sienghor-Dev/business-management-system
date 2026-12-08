@@ -13,7 +13,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Pen
 describe('F-13 VAT return bases', () => {
   it('reports standard, zero-rated and exempt turnover net of refunds, and purchase bases, alongside VAT amounts', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'finance' });
+    await owner.post('/subscription/trials', { planCode: 'business' });
     const codes = (await owner.get('/finance/tax')).body.data.codes;
     const code = (c: string) => codes.find((x: any) => x.code === c).id;
     expect((await owner.put('/finance/tax/profile', { taxpayerClass: 'medium', vatRegistered: true, vatNumber: 'K001-900000002', pricesIncludeTax: false, defaultSalesTaxCodeId: code('VAT10') })).status).toBe(200);

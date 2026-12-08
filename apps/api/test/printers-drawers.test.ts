@@ -56,7 +56,7 @@ describe('printers and cash drawer', () => {
     expect((await owner.get('/kitchen-stations')).status).toBe(402);
     expect((await owner.post('/kitchen-stations', { name: 'Kitchen' })).status).toBe(402);
     expect((await cashier.post('/cash-drawer/open', { reason: 'Change for a customer' })).status).toBe(402);
-    ok(await owner.post('/subscription/trials', { planCode: 'pos_advanced' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     size = ok(await owner.post('/option-groups', { name: 'Size', minSelect: 1, maxSelect: 1, options: [{ name: 'Regular', isDefault: true }, { name: 'Large', priceDelta: '2000' }] }), 201);
     ok(await owner.put(`/products/${latte.id}/option-groups`, { groupIds: [size.id] }));
   });

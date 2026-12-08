@@ -23,6 +23,22 @@ const manage = computed(() => session.can('subscription.manage'));
 const LIMITS: Record<string, [string, string]> = { 'users.max': ['user', 'users'], 'products.max': ['product', 'products'], 'locations.max': ['location', 'locations'] };
 const limitLabel = (k: string, v: number | null) => `${v === null ? 'Unlimited' : v.toLocaleString()} ${(LIMITS[k] ?? [k, k])[v === 1 ? 0 : 1]}`;
 
+// Tiers (Free → Pro → Business) build on each other; add-ons such as Multi-branch go on top of any of them.
+const tiers = computed(() => d.value?.catalog.filter((p) => !p.isAddon) ?? []);
+const addons = computed(() => d.value?.catalog.filter((p) => p.isAddon) ?? []);
+const below = (p: Plan) => { const i = tiers.value.indexOf(p); return i > 0 ? tiers.value[i - 1] : undefined; };
+/** What a tier adds to the one below it ("Everything in Pro, plus …"). */
+const shown = (p: Plan) => { const prev = below(p); return prev ? p.features.filter((f) => !prev.features.some((x) => x.code === f.code)) : p.features; };
+/** A live plan that already gives every feature of this one (e.g. Business covers Pro). */
+const coveredBy = (p: Plan) => {
+  if (p.isDefault || live(p.code)) return undefined;
+  return d.value?.catalog.find((o) => o.id !== p.id && live(o.code) && p.features.every((f) => o.features.some((x) => x.code === f.code)));
+};
+const monthly = (p: Plan) => p.prices.find((x) => x.interval === 'month');
+const yearly = (p: Plan) => p.prices.find((x) => x.interval === 'year');
+/** "2 months free" when paying a year costs ten months or less. */
+const monthsFree = (p: Plan) => { const m = monthly(p); const y = yearly(p); return m && y ? Math.round(12 - Number(y.amount) / Number(m.amount)) : 0; };
+
 const trial = useApiMutation((code: string) => api.post('/subscription/trials', { planCode: code }), {
   success: 'Trial started — the new modules are ready',
   invalidate: [['subscription']],
@@ -49,22 +65,27 @@ const request = useApiMutation(() => api.post('/subscription/requests', { planCo
           <span v-else-if="s.currentPeriodEnd" class="muted">Renews {{ formatDate(s.currentPeriodEnd, session.timezone) }}</span>
         </div>
       </section>
-      <div class="plans">
-        <article v-for="p in d.catalog" :key="p.id" class="ui-card plan" :class="{ active: live(p.code), featured: p.features.some((f) => f.code === highlight) }">
+      <template v-for="group in [{ key: 'tiers', title: '', plans: tiers }, { key: 'addons', title: 'Add-ons', plans: addons }]" :key="group.key">
+        <h2 v-if="group.title && group.plans.length" class="group-title">{{ group.title }}<span class="muted"> — add to any plan</span></h2>
+        <div v-if="group.plans.length" class="plans">
+        <article v-for="p in group.plans" :key="p.id" class="ui-card plan" :class="{ active: live(p.code) || coveredBy(p), featured: p.features.some((f) => f.code === highlight) }">
           <header>
             <h3>{{ p.name }}</h3>
             <p class="muted">{{ p.description }}</p>
           </header>
           <div class="plan__price">
             <template v-if="p.isDefault"><strong>Free</strong><span class="muted">forever</span></template>
-            <template v-else-if="p.prices[0]"><strong>{{ formatMoney(p.prices.find((x) => x.interval === 'month')?.amount ?? p.prices[0].amount, p.prices[0].currency) }}</strong><span class="muted">/ {{ p.prices.find((x) => x.interval === 'month') ? 'month' : p.prices[0].interval }}</span></template>
+            <template v-else-if="p.prices[0]"><strong>{{ formatMoney(monthly(p)?.amount ?? p.prices[0].amount, p.prices[0].currency) }}</strong><span class="muted">/ {{ monthly(p) ? 'month' : p.prices[0].interval }}</span></template>
           </div>
+          <p v-if="monthly(p) && yearly(p)" class="plan__yearly muted">or {{ formatMoney(yearly(p)!.amount, yearly(p)!.currency) }} a year<template v-if="monthsFree(p) > 0"> — {{ monthsFree(p) }} months free</template></p>
           <ul class="plan__features">
-            <li v-for="f in p.features" :key="f.code" :class="{ hl: f.code === highlight }"><Check />{{ f.name }}</li>
+            <li v-if="below(p)" class="plan__base">Everything in {{ below(p)!.name }}, plus:</li>
+            <li v-for="f in shown(p)" :key="f.code" :class="{ hl: f.code === highlight }"><Check />{{ f.name }}</li>
             <li v-for="(v, k) in p.limits" :key="k" class="muted"><Check />{{ limitLabel(String(k), v) }}</li>
           </ul>
           <footer>
             <UiButton v-if="live(p.code)" block disabled :icon="Check">Active</UiButton>
+            <UiButton v-else-if="coveredBy(p)" block disabled :icon="Check">Included in {{ coveredBy(p)!.name }}</UiButton>
             <template v-else-if="manage">
               <UiButton v-if="p.trialDays && !everHad(p.code)" variant="primary" block :icon="Sparkles" :loading="trial.isPending.value" @click="trial.mutate(p.code)">Start {{ p.trialDays }}-day free trial</UiButton>
               <UiButton v-if="pending(p.id)" block disabled>Activation requested</UiButton>
@@ -73,7 +94,8 @@ const request = useApiMutation(() => api.post('/subscription/requests', { planCo
             <p v-else class="muted center">Ask your business owner to upgrade.</p>
           </footer>
         </article>
-      </div>
+        </div>
+      </template>
       <UiCard title="Coming soon" description="Modules on our roadmap. They'll plug into your existing data when released." class="mt">
         <div class="soon">
           <div v-for="m in d.modules.filter((x) => x.status === 'coming_soon')" :key="m.id" class="soon__item"><strong>{{ m.name }}</strong><span class="muted">{{ m.description }}</span></div>
@@ -106,6 +128,9 @@ const request = useApiMutation(() => api.post('/subscription/requests', { planCo
 .plan h3 { font-size: var(--text-lg); }
 .plan__price { display: flex; align-items: baseline; gap: 6px; }
 .plan__price strong { font-size: var(--text-3xl); letter-spacing: -0.03em; }
+.plan__yearly { margin: calc(var(--space-3) * -1) 0 0; font-size: var(--text-sm); }
+.plan__base { font-weight: var(--weight-semibold); }
+.group-title { font-size: var(--text-lg); margin: var(--space-6) 0 var(--space-3); }
 .plan__features { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .plan__features li { display: flex; gap: var(--space-2); align-items: flex-start; }
 .plan__features li.hl { font-weight: var(--weight-semibold); color: var(--primary-text); }

@@ -21,7 +21,7 @@ beforeAll(async () => {
   owner = await ctx.registerBusiness({ businessName: 'Coverage Co' });
   admin = await ctx.registerBusiness({ email: `cov-admin-${Date.now()}@example.com` });
   await ctx.makePlatformAdmin((await admin.get('/me')).body.data.user.email);
-  await owner.post('/subscription/trials', { planCode: 'finance' });
+  await owner.post('/subscription/trials', { planCode: 'business' });
   await owner.post('/subscription/trials', { planCode: 'multi_location' });
 });
 afterAll(async () => ctx.close());
@@ -85,7 +85,7 @@ describe('API coverage: platform foundation', () => {
     ok(await owner.get('/exchange-rates'), 'rates');
     ok(await owner.get('/exchange-rates/current?from=USD'), 'current rate');
     ok(await owner.delete(`/exchange-rates/${rate.id}`), 'delete rate');
-    ok(await owner.post('/subscription/requests', { planCode: 'finance', note: 'Please activate yearly' }), 'activation request');
+    ok(await owner.post('/subscription/requests', { planCode: 'business', note: 'Please activate yearly' }), 'activation request');
   });
 });
 

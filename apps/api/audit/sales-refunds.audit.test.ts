@@ -13,7 +13,7 @@ async function vatBusiness(currency: 'USD' | 'KHR' = 'USD') {
     const o = await owner.post('/organization/onboarding', { baseCurrency: 'USD', timezone: 'Asia/Phnom_Penh', locationName: 'Main Store' });
     if (o.status !== 200) throw new Error(`onboarding: ${o.status} ${JSON.stringify(o.body)}`);
   }
-  expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+  expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
   const vat10 = (await owner.get('/finance/tax')).body.data.codes.find((c: any) => c.code === 'VAT10');
   expect((await owner.put('/finance/tax/profile', { taxpayerClass: 'small', vatRegistered: true, vatNumber: 'K001-900000001', pricesIncludeTax: false, defaultSalesTaxCodeId: vat10.id })).status).toBe(200);
   return owner;

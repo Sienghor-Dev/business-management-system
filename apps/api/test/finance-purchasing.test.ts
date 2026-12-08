@@ -22,7 +22,7 @@ describe('Scenario C — purchase and inventory costing', () => {
 
   it('activates Finance and creates a supplier', async () => {
     owner = await ctx.registerBusiness({ businessName: 'Costing Co' });
-    await owner.post('/subscription/trials', { planCode: 'finance' });
+    await owner.post('/subscription/trials', { planCode: 'business' });
     const s = await owner.post('/finance/suppliers', { name: 'Angkor Beverages', taxId: 'K009-1', paymentTermsDays: 30 });
     expect(s.status).toBe(201);
     supplierId = s.body.data.id;
