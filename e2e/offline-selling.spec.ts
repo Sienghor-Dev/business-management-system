@@ -27,7 +27,7 @@ test('sells offline and syncs when the connection returns', async ({ page, conte
 
   // Without the add-on the review page is not in the menu.
   await expect(page.getByRole('link', { name: 'Offline review' })).toHaveCount(0);
-  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pos_advanced' } })).status()).toBe(201);
+  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pro' } })).status()).toBe(201);
 
   // Opening the till saves the catalogue on this device.
   const saved = page.waitForResponse((r) => r.url().includes('/api/v1/sales/offline-snapshot') && r.ok());

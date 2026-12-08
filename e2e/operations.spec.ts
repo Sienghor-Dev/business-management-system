@@ -62,7 +62,7 @@ test('refund, void, receipt upload, period close/reopen and password reset throu
 
   // Finance: expense with an uploaded receipt.
   await page.goto('/settings/subscription');
-  await page.locator('.plan', { hasText: 'Finance & Accounting' }).getByRole('button', { name: /Start 14-day free trial/ }).click();
+  await page.locator('.plan', { has: page.getByRole('heading', { name: 'Business', exact: true }) }).getByRole('button', { name: /Start 14-day free trial/ }).click();
   await expect(page.getByText(/Trial started/)).toBeVisible();
   await page.goto('/finance/expenses');
   await page.getByRole('button', { name: 'Record expense' }).click();

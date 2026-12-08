@@ -44,7 +44,7 @@ describe('offline selling', () => {
     // The till keeps a sale the server will not take (the trial may have ended while it was offline).
     const r = await offlineSale(cashier, { lines: [{ productId: item.id, quantity: '1', unitPrice: '10000' }], charged: '10000' });
     expect(r.status).toBe(402);
-    ok(await owner.post('/subscription/trials', { planCode: 'pos_advanced' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
   });
 
   it('gives the till a snapshot to sell from: prices, tax, promotions and customers', async () => {
@@ -146,8 +146,8 @@ describe('offline selling', () => {
 describe('offline sales and the cash register', () => {
   it('goes into the register that was open when it was sold, unless that one has been closed since', async () => {
     const owner = await ctx.registerBusiness();
-    ok(await owner.post('/subscription/trials', { planCode: 'finance' }), 201);
-    ok(await owner.post('/subscription/trials', { planCode: 'pos_advanced' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'business' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     const item = await product(owner, '5000');
 
     const first = ok(await owner.post('/finance/cash-sessions', { openingFloat: '0' }), 201);

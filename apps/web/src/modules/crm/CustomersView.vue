@@ -53,7 +53,7 @@ const onCreated = (c: Customer) => router.push(`/customers/${c.id}`);
 
     <RouterLink v-if="!loyalty && session.can(['subscription.view', 'subscription.manage'])" to="/settings/subscription" class="upsell">
       <span class="upsell__icon"><Sparkles /></span>
-      <span><strong>Bring regulars back with loyalty points</strong><span class="muted"> — customers earn points on every purchase and spend them at the till. CRM &amp; Loyalty add-on, free 14-day trial.</span></span>
+      <span><strong>Bring regulars back with loyalty points</strong><span class="muted"> — customers earn points on every purchase and spend them at the till. Included in the Pro plan, free 14-day trial.</span></span>
     </RouterLink>
 
     <UiCard flush :padded="false">

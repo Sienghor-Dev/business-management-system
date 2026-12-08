@@ -92,7 +92,7 @@ describe('customer profiles on the Free plan', () => {
   });
 });
 
-describe('loyalty points (CRM & Loyalty add-on)', () => {
+describe('loyalty points (Pro plan)', () => {
   let owner: Client;
   let cashier: Client;
   let item: any;
@@ -116,7 +116,7 @@ describe('loyalty points (CRM & Loyalty add-on)', () => {
   });
 
   it('earns points on the total once switched on', async () => {
-    ok(await owner.post('/subscription/trials', { planCode: 'crm' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     const suggested = ok(await owner.get('/loyalty/settings'));
     expect(suggested).toMatchObject({ enabled: false, spendPerPoint: '1000.0000', pointValue: '10.0000' });
     ok(await owner.put('/loyalty/settings', { enabled: true, spendPerPoint: '1000', pointValue: '10', minRedeemPoints: 50 }));

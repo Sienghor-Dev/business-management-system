@@ -64,7 +64,7 @@ test('printers and cash drawer', async ({ page, context }) => {
   const food = await post('/categories', { name: 'Food' });
   await post('/products', { name: 'Latte', sku: `LAT-${Date.now()}`, sellingPrice: '8000', initialStock: '50', categoryId: drinks.id });
   await post('/products', { name: 'Croissant', sku: `CRO-${Date.now()}`, sellingPrice: '5000', initialStock: '50', categoryId: food.id });
-  await post('/subscription/trials', { planCode: 'pos_advanced' });
+  await post('/subscription/trials', { planCode: 'pro' });
   await post('/tables', { name: '1' });
   await post('/kitchen-stations', { name: 'Bar', categoryIds: [drinks.id] });
 

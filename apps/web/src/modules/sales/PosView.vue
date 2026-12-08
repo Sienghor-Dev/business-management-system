@@ -731,9 +731,9 @@ async function complete() {
       <div v-if="!online || pending.length" class="sync" :class="{ off: !online, locked: pending.some((q) => q.locked) }" role="status">
         <CloudOff v-if="!online" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" :class="{ spin: syncing }" />
         <span v-if="!online && offline">Offline · selling from the catalogue saved {{ snapshotAge !== null && snapshotAge < 1 ? 'just now' : `${snapshotAge} min ago` }}</span>
-        <span v-else-if="!online && !offlineAllowed">Offline · selling needs a connection<template v-if="session.can(['subscription.view', 'subscription.manage'])">. Advanced POS keeps the till working offline.</template></span>
+        <span v-else-if="!online && !offlineAllowed">Offline · selling needs a connection<template v-if="session.can(['subscription.view', 'subscription.manage'])">. The Pro plan keeps the till working offline.</template></span>
         <span v-else-if="!online">Offline · the catalogue has not been saved on this device yet</span>
-        <span v-else-if="pending.some((q) => q.locked)">{{ pending.length }} offline sale{{ pending.length === 1 ? '' : 's' }} cannot be sent until Advanced POS is renewed</span>
+        <span v-else-if="pending.some((q) => q.locked)">{{ pending.length }} offline sale{{ pending.length === 1 ? '' : 's' }} cannot be sent until your Pro or Business plan is renewed</span>
         <span v-else>{{ syncing ? 'Sending' : 'Waiting to send' }} {{ pending.length }} offline sale{{ pending.length === 1 ? '' : 's' }}</span>
         <strong v-if="!online && pending.length" class="sync__count tabular">{{ pending.length }} waiting</strong>
         <button v-if="online && pending.length && !syncing" type="button" class="fx__set" @click="syncPending()">Send now</button>

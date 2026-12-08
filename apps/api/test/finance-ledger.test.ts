@@ -29,7 +29,7 @@ describe('Scenario D — accounting for sales', () => {
   });
 
   it('activating Finance seeds the chart of accounts, mappings and Cambodia tax codes', async () => {
-    expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
     const accounts = (await owner.get('/finance/accounts')).body.data;
     expect(accounts.find((a: any) => a.code === '4100').name).toBe('Sales revenue');
     const mappings = (await owner.get('/finance/account-mappings')).body.data;
@@ -114,7 +114,7 @@ describe('Scenario D — accounting for sales', () => {
   it('read-only after Finance lapses: history visible, no manual postings, operational sales still recorded', async () => {
     const admin = await ctx.registerBusiness({ email: `fin-admin-${Date.now()}@example.com` });
     await ctx.makePlatformAdmin((await admin.get('/me')).body.data.user.email);
-    const sub = (await owner.get('/subscription')).body.data.entitlements.subscriptions.find((s: any) => s.planCode === 'finance');
+    const sub = (await owner.get('/subscription')).body.data.entitlements.subscriptions.find((s: any) => s.planCode === 'business');
     expect((await admin.patch(`/platform/organizations/${owner.orgId}/subscriptions/${sub.id}`, { status: 'expired', note: 'Trial ended' })).status).toBe(200);
     expect((await owner.get('/finance/journals')).status).toBe(200);
     const accounts = (await owner.get('/finance/accounts')).body.data;

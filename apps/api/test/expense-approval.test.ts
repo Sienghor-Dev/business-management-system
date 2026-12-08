@@ -13,7 +13,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Pen
 describe('F-12 expense self-approval', () => {
   it('staff cannot approve their own expense by default; another approver can; a configured limit allows small ones; the owner may self-approve; all flagged', async () => {
     const owner = await ctx.registerBusiness();
-    expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
     const { client: accountant } = await createStaff(ctx, owner, ['accountant']);
     const cats = (await accountant.get('/finance/expense-categories')).body.data;
     const cash = (await owner.get('/finance/cash-accounts')).body.data.find((a: any) => a.accountKind === 'cash');
@@ -52,7 +52,7 @@ describe('F-12 expense self-approval', () => {
 describe('Phase 8 approval policies', () => {
   async function business() {
     const owner = await ctx.registerBusiness();
-    expect((await owner.post('/subscription/trials', { planCode: 'finance' })).status).toBe(201);
+    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
     const cats = (await owner.get('/finance/expense-categories')).body.data;
     const create = (client: typeof owner, amount: string, extra: Record<string, unknown> = {}) =>
       client.post('/finance/expenses', { categoryId: cats[0].id, expenseDate: today(), description: `Item ${amount}`, payeeName: 'Shop', amount, ...extra });

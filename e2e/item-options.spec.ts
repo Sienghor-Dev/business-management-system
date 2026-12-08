@@ -21,7 +21,7 @@ test('item options at the till', async ({ page }) => {
   const headers = { 'X-Organization-Id': me.data.memberships[0].organizationId, Origin: 'http://localhost:5180' };
   const drinks = (await (await page.request.post('/api/v1/categories', { headers, data: { name: 'Drinks' } })).json()).data;
   expect((await page.request.post('/api/v1/products', { headers, data: { name: 'Milk tea', sku: `TEA-${Date.now()}`, sellingPrice: '6000', initialStock: '50', categoryId: drinks.id } })).status()).toBe(201);
-  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pos_advanced' } })).status()).toBe(201);
+  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pro' } })).status()).toBe(201);
 
   // Set up the Size group: exactly one, Medium by default.
   await page.goto('/item-options');

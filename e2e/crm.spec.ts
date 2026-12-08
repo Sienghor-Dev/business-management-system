@@ -27,7 +27,7 @@ test('customer profiles and loyalty points', async ({ page }) => {
   await expect(page.getByText('Bring regulars back with loyalty points')).toBeVisible();
 
   // Start the CRM & Loyalty trial and set the rules: 1,000 ៛ spent = 1 point, 1 point = 100 ៛.
-  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'crm' } })).status()).toBe(201);
+  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pro' } })).status()).toBe(201);
   await page.goto('/customers');
   await page.getByRole('button', { name: 'Loyalty rules' }).click();
   const rules = page.getByRole('dialog', { name: 'Loyalty rules' });

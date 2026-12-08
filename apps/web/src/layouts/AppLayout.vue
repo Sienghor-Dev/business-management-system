@@ -86,7 +86,8 @@ const trialDays = computed(() => (trial.value?.trialEndsAt ? Math.max(0, Math.ce
       </template>
       <template #footer="{ collapsed: c }">
         <RouterLink v-if="!c && session.can('subscription.view') && session.feature('finance.ledger') === 'none'" to="/settings/subscription" class="upsell">
-          <strong>Unlock Finance</strong><span>Accounting, tax & payroll</span>
+          <template v-if="session.feature('pos_advanced.tables') === 'none'"><strong>Try Pro free</strong><span>Offline selling, tables & printers</span></template>
+          <template v-else><strong>Try Business free</strong><span>Accounting, tax & payroll</span></template>
         </RouterLink>
       </template>
     </UiSidebar>

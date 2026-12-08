@@ -89,8 +89,8 @@ export async function runVerification(base: string, opts: { expectEnv: string; a
     return `health ok (release ${h.body.data.release ?? 'unset'}); registration wrote business ${reg.organization.id}`;
   });
   await check(2, 'Migrations (schema serves Phase 8 endpoints)', async () => {
-    const t = await owner.post('/subscription/trials', { planCode: 'finance' });
-    expect(t.status === 201, `Finance trial ${t.status}`);
+    const t = await owner.post('/subscription/trials', { planCode: 'business' });
+    expect(t.status === 201, `Business trial ${t.status}`);
     const it = await owner.get('/finance/tax/income-tax');
     expect(it.status === 200 && it.body.data.rules.length >= 2, `income-tax config ${it.status}`);
     const pension = (await owner.get('/finance/tax')).body.data.contributions.filter((c: Json) => c.code === 'NSSF-PENSION');
@@ -178,7 +178,7 @@ export async function runVerification(base: string, opts: { expectEnv: string; a
   const admin = new Session(base);
   await check(10, 'Subscription activation and expiration', async () => {
     const ctx = await owner.get('/me/context');
-    expect(ctx.body.data.entitlements.features['finance.ledger'] === 'full', 'Finance trial not active immediately after activation');
+    expect(ctx.body.data.entitlements.features['finance.ledger'] === 'full', 'Business trial not active immediately after activation');
     const signIn = await admin.post('/auth/sign-in/email', { email: opts.adminEmail, password: opts.adminPassword });
     expect(signIn.status === 200, `admin sign-in ${signIn.status}`);
     const org = await admin.get(`/platform/organizations/${owner.orgId}`);

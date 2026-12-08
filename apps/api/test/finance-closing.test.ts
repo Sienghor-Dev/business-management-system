@@ -14,7 +14,7 @@ const account = (accounts: any[], code: string) => accounts.find((a) => a.code =
 
 async function financeBusiness() {
   const owner = await ctx.registerBusiness();
-  await owner.post('/subscription/trials', { planCode: 'finance' });
+  await owner.post('/subscription/trials', { planCode: 'business' });
   const accounts = (await owner.get('/finance/accounts')).body.data;
   const cashAccounts = (await owner.get('/finance/cash-accounts')).body.data;
   return { owner, accounts, cash: cashAccounts.find((a: any) => a.accountKind === 'cash'), bank: cashAccounts.find((a: any) => a.accountKind === 'bank') };

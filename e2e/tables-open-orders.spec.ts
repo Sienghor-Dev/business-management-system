@@ -23,7 +23,7 @@ test('tables and open bills', async ({ page, context }) => {
   for (const [name, price] of [['Latte', '8000'], ['Croissant', '5000']]) {
     expect((await page.request.post('/api/v1/products', { headers, data: { name, sku: `${name.slice(0, 3).toUpperCase()}-${Date.now()}`, sellingPrice: price, initialStock: '50' } })).status()).toBe(201);
   }
-  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pos_advanced' } })).status()).toBe(201);
+  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pro' } })).status()).toBe(201);
 
   // Set up tables 1 to 6 inside.
   await page.goto('/tables');

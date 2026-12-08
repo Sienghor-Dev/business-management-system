@@ -29,7 +29,7 @@ test('Finance & payroll screens: trial, purchase, expense, statements, payroll',
 
   // Start the Finance trial from the marketplace.
   await page.goto('/settings/subscription');
-  await page.locator('.plan', { hasText: 'Finance & Accounting' }).getByRole('button', { name: /Start 14-day free trial/ }).click();
+  await page.locator('.plan', { has: page.getByRole('heading', { name: 'Business', exact: true }) }).getByRole('button', { name: /Start 14-day free trial/ }).click();
   await expect(page.getByText(/Trial started/)).toBeVisible();
 
   // Product to buy.
