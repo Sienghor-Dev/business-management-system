@@ -27,6 +27,7 @@ Three research tracks: Cambodian vendors, regional SaaS pricing, and Cambodian S
 | | Free | Pro | Business | Multi-branch (add-on) |
 |---|---|---|---|---|
 | Price | $0 | **$9/month · $90/year** | **$25/month · $250/year** | **$12/month · $120/year** |
+| Price in riel | ៛0 | ៛36,000/month · ៛360,000/year | ៛100,000/month · ៛1,000,000/year | ៛48,000/month · ៛480,000/year |
 | Who it is for | Micro shops, trying the product | Cafés, restaurants, shops | Registered businesses that keep books | Any plan with more than one store or warehouse |
 | Features | POS, inventory, counts, transfers, customer profiles, basic reports | Free + offline selling, item options, tables and open bills, receipt/kitchen printers and cash drawer, loyalty points | Pro + purchasing, costing, expenses, ledger, cash & bank, cash closing, period closing, receivables, financial reports, tax, payroll | Unlimited locations |
 | Limits | 5 users · 2,000 products · 1 location | 10 users · unlimited products | 20 users · unlimited products | Unlimited locations |
@@ -42,6 +43,10 @@ Payroll stays a hidden standalone plan ($12) for businesses that need only payro
 * The subscription page lists the tiers first. Each card shows only what it adds ("Everything in Pro, plus …"). Yearly prices appear with the months saved, and add-ons sit in their own section. A plan whose features a live plan already covers shows "Included in Business" instead of trial buttons.
 * The sidebar prompt suggests the next tier: Pro if the business doesn't have Advanced POS features, otherwise Business.
 
+## Prices in riel (migration 0018)
+
+Every paid plan has a riel price next to its dollar price, set at ៛4,000 per dollar and rounded so it can be paid exactly by KHQR. Riel prices are prices of their own: they do not follow the exchange rate. Administrators set them in **Plans & modules** (monthly and yearly price in riel), and editing a plan keeps both currencies. The subscription page shows the dollar price large, with the riel prices under it. A plan priced only in riel shows riel alone. Migration `0018` adds riel prices to existing databases, without overwriting a riel price an administrator has already set; the seed adds them on new ones.
+
 ## Moving existing customers (migration 0017)
 
 * Live subscriptions move: **Finance → Business**, **Advanced POS → Pro**, **CRM & Loyalty → Pro**. Each tier holds at least the features the plans it replaces held, including features an administrator had added to them, so nobody loses anything. Finance subscribers gain Advanced POS and loyalty, and pay less.
@@ -56,7 +61,6 @@ A business that had both Finance and Advanced POS ends up with Business and Pro 
 
 ## Open questions
 
-* **Pricing in riel.** Prices are in USD, as at every local rival. KHR display (about ៛36,000 for Pro) could be added once payments run through KHQR.
 * **Paying online.** Billing is still manual. KHQR, ABA PayWay or Wing are the expected ways to pay.
 * **VAT.** Prices are shown before VAT. Decide with the tax adviser how the 10% applies once the company is registered.
 * **Hardware bundles.** Local resellers sell a till with a printer and 1 year of software for $200–900. This could be a reseller offer, not a plan.

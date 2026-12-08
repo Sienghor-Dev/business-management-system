@@ -34,8 +34,12 @@ const coveredBy = (p: Plan) => {
   if (p.isDefault || live(p.code)) return undefined;
   return d.value?.catalog.find((o) => o.id !== p.id && live(o.code) && p.features.every((f) => o.features.some((x) => x.code === f.code)));
 };
-const monthly = (p: Plan) => p.prices.find((x) => x.interval === 'month');
-const yearly = (p: Plan) => p.prices.find((x) => x.interval === 'year');
+// Prices are shown in dollars with the riel price beside them; a plan priced only in riel shows riel.
+const mainCurrency = (p: Plan) => p.prices.find((x) => x.currency !== 'KHR')?.currency ?? p.prices[0]?.currency;
+const priceOf = (p: Plan, interval: string, currency = mainCurrency(p)) => p.prices.find((x) => x.interval === interval && x.currency === currency);
+const monthly = (p: Plan) => priceOf(p, 'month');
+const yearly = (p: Plan) => priceOf(p, 'year');
+const riel = (p: Plan) => (mainCurrency(p) === 'KHR' ? [] : (['month', 'year'] as const).flatMap((i) => { const x = priceOf(p, i, 'KHR'); return x ? [`${formatMoney(x.amount, 'KHR')} a ${i}`] : []; }));
 /** "2 months free" when paying a year costs ten months or less. */
 const monthsFree = (p: Plan) => { const m = monthly(p); const y = yearly(p); return m && y ? Math.round(12 - Number(y.amount) / Number(m.amount)) : 0; };
 
@@ -75,8 +79,9 @@ const request = useApiMutation(() => api.post('/subscription/requests', { planCo
           </header>
           <div class="plan__price">
             <template v-if="p.isDefault"><strong>Free</strong><span class="muted">forever</span></template>
-            <template v-else-if="p.prices[0]"><strong>{{ formatMoney(monthly(p)?.amount ?? p.prices[0].amount, p.prices[0].currency) }}</strong><span class="muted">/ {{ monthly(p) ? 'month' : p.prices[0].interval }}</span></template>
+            <template v-else-if="p.prices[0]"><strong>{{ formatMoney((monthly(p) ?? yearly(p) ?? p.prices[0]).amount, mainCurrency(p)) }}</strong><span class="muted">/ {{ monthly(p) ? 'month' : (yearly(p) ?? p.prices[0]).interval }}</span></template>
           </div>
+          <p v-if="riel(p).length" class="plan__riel">{{ riel(p).join(' · ') }}</p>
           <p v-if="monthly(p) && yearly(p)" class="plan__yearly muted">or {{ formatMoney(yearly(p)!.amount, yearly(p)!.currency) }} a year<template v-if="monthsFree(p) > 0"> — {{ monthsFree(p) }} months free</template></p>
           <ul class="plan__features">
             <li v-if="below(p)" class="plan__base">Everything in {{ below(p)!.name }}, plus:</li>
@@ -128,6 +133,7 @@ const request = useApiMutation(() => api.post('/subscription/requests', { planCo
 .plan h3 { font-size: var(--text-lg); }
 .plan__price { display: flex; align-items: baseline; gap: 6px; }
 .plan__price strong { font-size: var(--text-3xl); letter-spacing: -0.03em; }
+.plan__riel { margin: calc(var(--space-3) * -1) 0 0; font-weight: var(--weight-semibold); }
 .plan__yearly { margin: calc(var(--space-3) * -1) 0 0; font-size: var(--text-sm); }
 .plan__base { font-weight: var(--weight-semibold); }
 .group-title { font-size: var(--text-lg); margin: var(--space-6) 0 var(--space-3); }

@@ -24,8 +24,9 @@ const PRO_FEATURES = ['pos_advanced.offline', 'pos_advanced.options', 'pos_advan
  * Initial commercial configuration: Free, then the Pro and Business tiers, and Multi-branch as the one
  * add-on (docs/plans/cambodia-packages.md). The earlier add-ons (finance, pos_advanced, crm) exist only on
  * databases created before migration 0017, which moved their subscribers into the tiers and retired them.
- * These are starting values only: platform administrators change plans, prices, limits and entitlements in
- * the admin UI. Re-running the seed never overwrites an existing plan.
+ * Prices are in dollars and in riel (៛4,000 per dollar, kept round for KHQR). These are starting values
+ * only: platform administrators change plans, prices, limits and entitlements in the admin UI. Re-running
+ * the seed never overwrites an existing plan.
  */
 export const INITIAL_PLANS: PlanSeed[] = [
   {
@@ -52,6 +53,8 @@ export const INITIAL_PLANS: PlanSeed[] = [
     prices: [
       { currency: 'USD', amount: '9.0000', interval: 'month' },
       { currency: 'USD', amount: '90.0000', interval: 'year' },
+      { currency: 'KHR', amount: '36000.0000', interval: 'month' },
+      { currency: 'KHR', amount: '360000.0000', interval: 'year' },
     ],
   },
   {
@@ -70,6 +73,8 @@ export const INITIAL_PLANS: PlanSeed[] = [
     prices: [
       { currency: 'USD', amount: '25.0000', interval: 'month' },
       { currency: 'USD', amount: '250.0000', interval: 'year' },
+      { currency: 'KHR', amount: '100000.0000', interval: 'month' },
+      { currency: 'KHR', amount: '1000000.0000', interval: 'year' },
     ],
   },
   {
@@ -84,6 +89,8 @@ export const INITIAL_PLANS: PlanSeed[] = [
     prices: [
       { currency: 'USD', amount: '12.0000', interval: 'month' },
       { currency: 'USD', amount: '120.0000', interval: 'year' },
+      { currency: 'KHR', amount: '48000.0000', interval: 'month' },
+      { currency: 'KHR', amount: '480000.0000', interval: 'year' },
     ],
   },
   {
@@ -94,7 +101,10 @@ export const INITIAL_PLANS: PlanSeed[] = [
     isPublic: false,
     sortOrder: 40,
     features: ['payroll.core'],
-    prices: [{ currency: 'USD', amount: '12.0000', interval: 'month' }],
+    prices: [
+      { currency: 'USD', amount: '12.0000', interval: 'month' },
+      { currency: 'KHR', amount: '48000.0000', interval: 'month' },
+    ],
   },
 ];
 

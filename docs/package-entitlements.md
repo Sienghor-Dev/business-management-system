@@ -64,8 +64,9 @@ Packages for Cambodia (migration `0017`, rules and research in `docs/plans/cambo
 | multi_location.locations | | | | ✓ | |
 | Limits | 5 users · 2,000 products · 1 location | 10 users · unlimited products | 20 users · unlimited products | unlimited locations | — |
 | Price (USD) | 0 | 9/month · 90/year | 25/month · 250/year | 12/month · 120/year | 12/month |
+| Price (KHR) | 0 | 36,000/month · 360,000/year | 100,000/month · 1,000,000/year | 48,000/month · 480,000/year | 48,000/month |
 
-Prices are starting values for platform admins to change. Yearly is ten months' price ("2 months free").
+Prices are starting values for platform admins to change. Yearly is ten months' price ("2 months free"). Riel prices (migration `0018`) are set at ៛4,000 per dollar and rounded for KHQR; they are prices of their own and do not follow the exchange rate.
 
 Before `0017` the paid features were sold as separate add-ons: Finance & Accounting ($29), Advanced POS ($12), CRM & Loyalty ($9) and Multi-warehouse & Branches ($15). `0017` moved their live subscriptions into Business and Pro, then archived those plans; history stays on them. The paragraphs below describe how each feature arrived. Where they say "add-on", today that means the Pro tier, which Business includes.
 

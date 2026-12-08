@@ -13,22 +13,33 @@ const plans = useApiQuery(['platform', 'plans'], () => api.get<{ data: Plan[] }>
 const modules = useApiQuery(['platform', 'modules'], () => api.get<{ data: Mod[] }>('/platform/modules').then((r) => r.data));
 const open = ref(false);
 const editingCode = ref<string | null>(null);
-const blank = () => ({ code: '', name: '', description: '', isDefault: false, isPublic: true, isAddon: true, trialDays: '0', graceDays: '7', status: 'active' as 'active' | 'archived', sortOrder: '0', features: [] as string[], limits: {} as Record<string, string>, unlimited: {} as Record<string, boolean>, monthly: '', yearly: '', currency: 'USD' });
+const blank = () => ({ code: '', name: '', description: '', isDefault: false, isPublic: true, isAddon: true, trialDays: '0', graceDays: '7', status: 'active' as 'active' | 'archived', sortOrder: '0', features: [] as string[], limits: {} as Record<string, string>, unlimited: {} as Record<string, boolean>, monthly: '', yearly: '', currency: 'USD', rielMonthly: '', rielYearly: '' });
 const form = reactive(blank());
 function edit(p?: Plan) {
   editingCode.value = p?.code ?? null;
   Object.assign(form, blank(), p ? {
     ...p, description: p.description ?? '', trialDays: String(p.trialDays), graceDays: String(p.graceDays), sortOrder: String(p.sortOrder), features: p.features.map((f) => f.code),
     limits: Object.fromEntries(Object.entries(p.limits).map(([k, v]) => [k, v === null ? '' : String(v)])), unlimited: Object.fromEntries(Object.entries(p.limits).map(([k, v]) => [k, v === null])),
-    monthly: p.prices.find((x) => x.interval === 'month')?.amount ?? '', yearly: p.prices.find((x) => x.interval === 'year')?.amount ?? '', currency: p.prices[0]?.currency ?? 'USD',
+    ...pricesForm(p),
   } : {});
   open.value = true;
 }
+/** The main price (dollars unless the plan is priced only in riel) and, beside dollars, a riel price. */
+function pricesForm(p: Plan) {
+  const currency = p.prices.find((x) => x.currency !== 'KHR')?.currency ?? p.prices[0]?.currency ?? 'USD';
+  const at = (interval: string, c: string) => p.prices.find((x) => x.interval === interval && x.currency === c)?.amount ?? '';
+  const riel = currency === 'KHR' ? '' : 'KHR';
+  return { currency, monthly: at('month', currency), yearly: at('year', currency), rielMonthly: riel && at('month', riel), rielYearly: riel && at('year', riel) };
+}
+const priceRows = (currency: string, monthly: string, yearly: string) => [
+  ...(monthly ? [{ currency, amount: monthly, interval: 'month', intervalCount: 1 }] : []),
+  ...(yearly ? [{ currency, amount: yearly, interval: 'year', intervalCount: 1 }] : []),
+];
 const body = computed(() => ({
   code: form.code, name: form.name, description: form.description || null, isDefault: form.isDefault, isPublic: form.isPublic, isAddon: form.isAddon,
   trialDays: Number(form.trialDays) || 0, graceDays: Number(form.graceDays) || 0, status: form.status, sortOrder: Number(form.sortOrder) || 0, features: form.features,
   limits: Object.fromEntries(Object.keys(LIMIT_KEYS).filter((k) => form.unlimited[k] || form.limits[k]).map((k) => [k, form.unlimited[k] ? null : Number(form.limits[k])])),
-  prices: [...(form.monthly ? [{ currency: form.currency, amount: form.monthly, interval: 'month', intervalCount: 1 }] : []), ...(form.yearly ? [{ currency: form.currency, amount: form.yearly, interval: 'year', intervalCount: 1 }] : [])],
+  prices: [...priceRows(form.currency, form.monthly, form.yearly), ...(form.currency === 'KHR' ? [] : priceRows('KHR', form.rielMonthly, form.rielYearly))],
 }));
 const save = useApiMutation(() => (editingCode.value ? api.put(`/platform/plans/${editingCode.value}`, body.value) : api.post('/platform/plans', body.value)), { success: 'Plan saved', invalidate: [['platform']], onSuccess: () => (open.value = false) });
 const toggleFeature = (code: string, on: boolean) => (form.features = on ? [...new Set([...form.features, code])] : form.features.filter((c) => c !== code));
@@ -44,7 +55,7 @@ const saveModule = useApiMutation(({ code, status }: { code: string; status: str
       <UiDataTable :columns="[{ key: 'name', label: 'Plan' }, { key: 'features', label: 'Features', align: 'right' }, { key: 'prices', label: 'Price' }, { key: 'flags', label: '' }, { key: 'edit', label: '', width: '60px' }]" :rows="plans.data.value" :loading="plans.isLoading.value" clickable @row-click="edit">
         <template #cell-name="{ row }"><div class="cell-title">{{ row.name }}</div><div class="cell-sub mono">{{ row.code }}</div></template>
         <template #cell-features="{ row }">{{ row.features.length }}</template>
-        <template #cell-prices="{ row }"><span v-if="!row.prices.length" class="muted">Free</span><span v-for="p in row.prices" :key="p.interval" class="price">{{ formatMoney(p.amount, p.currency) }}/{{ p.interval }}</span></template>
+        <template #cell-prices="{ row }"><span v-if="!row.prices.length" class="muted">Free</span><span v-for="p in row.prices" :key="`${p.currency}-${p.interval}`" class="price">{{ formatMoney(p.amount, p.currency) }}/{{ p.interval }}</span></template>
         <template #cell-flags="{ row }"><UiStatusBadge v-if="row.isDefault" status="active" label="Default" /> <UiStatusBadge v-if="row.isAddon" tone="info" label="Add-on" /> <UiStatusBadge v-if="!row.isPublic" status="draft" label="Hidden" /> <UiStatusBadge v-if="row.status === 'archived'" status="cancelled" label="Archived" /></template>
         <template #cell-edit><Pencil class="subtle icon" /></template>
       </UiDataTable>
@@ -68,6 +79,10 @@ const saveModule = useApiMutation(({ code, status }: { code: string; status: str
           <UiFormField label="Grace days after lapse"><template #default="{ id }"><UiNumberInput :id="id" v-model="form.graceDays" :decimals="0" /></template></UiFormField>
           <UiFormField label="Monthly price"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="form.monthly" :currency="form.currency" /></template></UiFormField>
           <UiFormField label="Yearly price"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="form.yearly" :currency="form.currency" /></template></UiFormField>
+          <template v-if="form.currency !== 'KHR'">
+            <UiFormField label="Monthly price in riel" hint="A price of its own, paid by KHQR; it does not follow the rate"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="form.rielMonthly" currency="KHR" /></template></UiFormField>
+            <UiFormField label="Yearly price in riel"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="form.rielYearly" currency="KHR" /></template></UiFormField>
+          </template>
         </div>
         <div class="flags">
           <UiSwitch v-model="form.isDefault" label="Default plan for new businesses" />
