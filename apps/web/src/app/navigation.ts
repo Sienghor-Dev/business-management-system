@@ -2,7 +2,7 @@ import type { Component } from 'vue';
 import {
   BarChart3, Boxes, ClipboardCheck, CreditCard, FileClock, LayoutDashboard, Package, Receipt, Settings, ShoppingCart,
   Tags, Truck, Users, Wallet, Landmark, BookOpen, Calculator, ArrowLeftRight, Building2, FileSpreadsheet, Percent,
-  BadgeDollarSign, BadgePercent, CloudOff, ListChecks, Lock, Scale, UserCog, ScrollText, Store, Utensils,
+  BadgeDollarSign, BadgePercent, CloudOff, ListChecks, Lock, Scale, UserCog, ScrollText, Store, Utensils, Printer,
 } from 'lucide-vue-next';
 import type { NavSection } from '@bms/ui';
 
@@ -29,6 +29,7 @@ export const NAVIGATION: { label?: string; items: NavDefinition[] }[] = [
       { label: 'Sales history', to: '/sales', icon: Receipt, permissions: ['sales.view', 'sales.view_all'], feature: 'sales.pos' },
       { label: 'Promotions', to: '/promotions', icon: BadgePercent, permissions: ['promotions.view', 'promotions.manage'], feature: 'sales.pos' },
       { label: 'Tables', to: '/tables', icon: Utensils, permissions: ['tables.manage'], feature: 'pos_advanced.tables' },
+      { label: 'Printers', to: '/printers', icon: Printer, permissions: ['sales.create', 'printers.manage'], feature: 'pos_advanced.hardware' },
       { label: 'Customers', to: '/customers', icon: Users, permissions: ['customers.view'], feature: 'crm.customers' },
       { label: 'Offline review', to: '/sales/offline-review', icon: CloudOff, permissions: ['sales.offline_review'], feature: 'pos_advanced.offline', hideWhenLocked: true },
     ],

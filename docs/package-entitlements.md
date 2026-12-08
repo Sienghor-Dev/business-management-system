@@ -59,6 +59,7 @@ pending ─▶ trial ─▶ active ─▶ past_due ─▶ grace_period ─▶ ex
 | pos_advanced.offline (sell without internet; sales sync later) | | | | | | ✓ |
 | pos_advanced.options (item options such as size and toppings, a note per item, options report) | | | | | | ✓ |
 | pos_advanced.tables (tables by area, open bills shared across devices, pay a bill whole or by item) | | | | | | ✓ |
+| pos_advanced.hardware (USB receipt printer, cash drawer, kitchen and bar tickets) | | | | | | ✓ |
 | Limits | 5 users · 2,000 products · 1 location | 15 users | — | unlimited locations | — | — |
 
 Prices in the seed (USD 29/month Finance, USD 15/month Multi-warehouse, USD 12/month Payroll, USD 9/month CRM & Loyalty, USD 12/month Advanced POS) are placeholders for platform admins to change.
@@ -70,6 +71,8 @@ Offline selling is the first piece of **Advanced POS** (`pos_advanced.offline`).
 Item options are the second piece (`pos_advanced.options`). Migration `0014` adds the feature to the existing Advanced POS plan (so businesses already on it get them) and `options.manage` (Admin and Manager roles). Without the feature, products sell at their own price and sales cannot carry options or item notes. Rules: `docs/plans/item-options.md`.
 
 Tables and open bills are the third piece (`pos_advanced.tables`). Migration `0015` adds the feature to the existing Advanced POS plan and `tables.manage` (Admin and Manager roles). Anyone who can sell (`sales.create`) opens, adds to, moves, pays and cancels bills. When the add-on ends, bills already open can still be listed, paid (items at their own price, without options) and cancelled; new bills cannot be opened or changed. Rules: `docs/plans/tables-open-orders.md`.
+
+Printers and cash drawer are the fourth piece (`pos_advanced.hardware`). Migration `0016` adds the feature to the existing Advanced POS plan, `drawer.open` (Cashier, Manager, Admin: open the drawer without a sale, logged with a reason) and `printers.manage` (Manager, Admin: kitchen and bar stations). Anyone who can sell sends bills to the kitchen and sees today's tickets. When the add-on ends the till prints with the print dialog again, no tickets are made, and the drawer cannot be opened without a sale. Rules: `docs/plans/printers-drawers.md`.
 
 ## Activation at registration and on plan changes (Phase 8)
 

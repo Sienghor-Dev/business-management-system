@@ -34,6 +34,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/customers/:id', component: () => import('@/modules/crm/CustomerDetailView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customer' } },
   { path: '/products', component: () => import('@/modules/products/ProductsView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Products' } },
   { path: '/products/:id', component: () => import('@/modules/products/ProductDetailView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Product' } },
+  { path: '/printers', component: () => import('@/modules/hardware/PrintersView.vue'), meta: { permission: ['sales.create', 'printers.manage'], feature: 'pos_advanced.hardware', title: 'Printers' } },
   { path: '/tables', component: () => import('@/modules/sales/TablesView.vue'), meta: { permission: ['tables.manage'], feature: 'pos_advanced.tables', title: 'Tables' } },
   { path: '/item-options', component: () => import('@/modules/products/ItemOptionsView.vue'), meta: { permission: ['products.view'], feature: 'pos_advanced.options', title: 'Item options' } },
   { path: '/categories', component: () => import('@/modules/products/CategoriesView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Categories' } },

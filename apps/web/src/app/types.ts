@@ -49,6 +49,8 @@ export interface OpenBill {
   id: string; locationId: string; tableId: string | null; tableName: string | null; name: string | null; label: string; status: 'open' | 'paid' | 'cancelled';
   version: number; total: string; itemCount: string; openedAt: string; closedAt: string | null; cancelReason: string | null;
   lines: OpenBillLine[]; products: Product[]; sales: { id: string; saleNo: string; total: string; status: string; completedAt: string }[]; paidSoFar: string;
+  /** Items not yet sent to the kitchen and bar printers (Advanced POS hardware). */
+  unsentToKitchen?: string;
 }
 export interface CancelledBill {
   id: string; label: string; locationName: string; total: string; itemCount: string; openedAt: string; cancelledAt: string | null;
@@ -95,3 +97,14 @@ export interface LoyaltyEntry {
 export interface LoyaltySettings { enabled: boolean; spendPerPoint: string; pointValue: string; minRedeemPoints: number; updatedAt: string | null }
 /** What the till knows about the selected customer's points (from the sale quote). */
 export interface QuoteLoyalty { balance: number; spendPerPoint: string; pointValue: string; minRedeemPoints: number; maxRedeemPoints: number; redeemPoints: number; redeemDiscount: string; pointsToEarn: number }
+
+/** A printable receipt: the sale with the business's details and receipt texts. */
+export interface ReceiptData { business: { name: string; legalName: string | null; address: string | null; phone: string | null; taxId: string | null }; header: string | null; footer: string; sale: SaleDetail; timezone: string }
+/** Printers and cash drawer (Advanced POS): a kitchen or bar station and the categories it makes. */
+export interface KitchenStation { id: string; name: string; categoryIds: string[]; sortOrder: number }
+/** Items for a station to make (or, `void`, to stop making). */
+export interface KitchenTicket {
+  id: string; locationId: string; stationId: string | null; stationName: string; openOrderId: string | null; saleId: string | null; label: string; kind: 'order' | 'void';
+  items: { key: string; productId: string; name: string; options: string[]; note: string | null; quantity: string }[];
+  status: 'pending' | 'printed'; printedAt: string | null; createdAt: string;
+}

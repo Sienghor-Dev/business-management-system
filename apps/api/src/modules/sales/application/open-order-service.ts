@@ -9,6 +9,7 @@ import { ProductRepository } from '../../products/infrastructure/product-reposit
 import { OpenOrderRepository, type NewOrderLine, type OrderLineRow } from '../infrastructure/open-order-repository';
 import { assertOpen, billLabel, staleBill } from '../domain/open-order';
 import { SaleService } from './sale-service';
+import { HardwareService } from './hardware-service';
 
 type TableInput = z.infer<typeof diningTableSchema>;
 type BulkInput = z.infer<typeof diningTableBulkSchema>;
@@ -122,6 +123,7 @@ export class OpenOrderService {
       id: order.id, locationId: order.locationId, tableId: order.tableId, tableName: order.tableName, name: order.name, label: billLabel(order), status: order.status,
       version: order.version, total: order.total, itemCount: order.itemCount, openedAt: order.createdAt.toISOString(), closedAt: order.closedAt?.toISOString() ?? null,
       cancelReason: order.cancelReason,
+      unsentToKitchen: order.status === 'open' ? await new HardwareService(this.scope).unsent(id, lines.map(kitchenItem)) : '0',
       lines: lines.map(lineView),
       products,
       sales: sales.map((s) => ({ ...s, completedAt: s.completedAt.toISOString() })),
@@ -163,6 +165,18 @@ export class OpenOrderService {
     return this.get(id);
   }
 
+  /** Send the items not yet sent to the kitchen and bar printers (and void ones taken off since). */
+  async send(id: string) {
+    const sent = await this.scope.db.transaction(async (tx) => {
+      const order = await this.repo(tx).findOrder(id, { lock: true });
+      if (!order) throw new NotFoundError('Bill');
+      assertOpen(order);
+      const lines = await this.repo(tx).lines(id);
+      return new HardwareService(this.scope).syncBill(tx, { locationId: order.locationId, openOrderId: id, saleId: null, label: billLabel(order) }, lines.map(kitchenItem));
+    });
+    return { ...(await this.get(id)), sent };
+  }
+
   /** The party moved: to another free table, or off tables under a name. */
   async move(id: string, input: { version: number; tableId: string | null; name?: string | null }) {
     await this.scope.db.transaction(async (tx) => {
@@ -183,6 +197,8 @@ export class OpenOrderService {
       const lines = await this.repo(tx).lines(id);
       if (lines.length && !input.reason) throw new BusinessRuleError('Say why the bill is cancelled: it still has items');
       await this.repo(tx).updateOrder(id, this.t.userId, { status: 'cancelled', closedAt: new Date(), cancelledBy: this.t.userId, cancelReason: input.reason ?? null });
+      // Items the kitchen was asked to make stop: a void ticket.
+      await new HardwareService(this.scope).syncBill(tx, { locationId: order.locationId, openOrderId: id, saleId: null, label: billLabel(order) }, [], { cancel: true });
       await audit(tx, this.scope, {
         action: 'open_order.cancelled', entityType: 'open_order', entityId: id,
         summary: `${billLabel(order)} cancelled${lines.length ? ` with ${lines.length} item line${lines.length === 1 ? '' : 's'}, ${order.total} ${this.t.organization.baseCurrency}: ${input.reason}` : ''}`,
@@ -243,6 +259,7 @@ const toRow = (l: LineInput): NewOrderLine => ({
   productId: l.productId, quantity: toQuantity(l.quantity), optionIds: l.options ?? [], note: l.note ?? null,
   discountAmount: toMoney(l.discountAmount ?? '0'), discountPercent: l.discountPercent ?? null,
 });
+const kitchenItem = (l: OrderLineRow) => ({ productId: l.productId, optionIds: l.optionIds, note: l.note, quantity: l.quantity });
 const lineView = (l: OrderLineRow) => ({
   id: l.id, productId: l.productId, quantity: l.quantity, options: l.optionIds, note: l.note, discountAmount: l.discountAmount,
   discountPercent: l.discountPercent === null ? null : dec(l.discountPercent).toString(),

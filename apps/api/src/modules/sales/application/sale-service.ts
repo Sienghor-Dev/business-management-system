@@ -21,6 +21,7 @@ import { SaleRepository } from '../infrastructure/sale-repository';
 import { OfflineSaleRepository, OfflineSnapshotRepository } from '../infrastructure/offline-sale-repository';
 import { OpenOrderRepository, type OrderLineRow, type OrderRow } from '../infrastructure/open-order-repository';
 import { assertOpen, billLabel, staleBill } from '../domain/open-order';
+import { HardwareService } from './hardware-service';
 
 const optionsOnFor = (t: ServiceScope['tenant']) => hasFeature(t, 'pos_advanced.options');
 
@@ -635,7 +636,17 @@ export class SaleService {
         })),
       );
       await repo.insertChange(sale.id, change.lines.map((l) => ({ currency: l.currency, amount: l.amount, exchangeRate: l.rate, amountBase: l.amountBase })));
-      if (bill) await this.settleBill(tx, bill);
+      // Kitchen tickets (Advanced POS hardware): a bill sends anything not yet sent, then what is paid is done;
+      // a counter sale sends its items. Offline sales print nothing (they reach the server later).
+      const kitchen = new HardwareService(this.scope);
+      if (bill) {
+        const item = (l: OrderLineRow, quantity = l.quantity) => ({ productId: l.productId, optionIds: l.optionIds, note: l.note, quantity });
+        await kitchen.syncBill(tx, { locationId: location.id, openOrderId: bill.order.id, saleId: sale.id, label: billLabel(bill.order) }, bill.lines.map((l) => item(l)), { paid: bill.take.map((t) => item(t.line, t.quantity)) });
+        await this.settleBill(tx, bill);
+      } else if (!offline) {
+        await kitchen.sendSale(tx, { locationId: location.id, openOrderId: null, saleId: sale.id, label: input.customerName ? `${saleNo} · ${input.customerName}` : saleNo },
+          input.lines.map((l) => ({ productId: l.productId, optionIds: optionsOnFor(this.t) ? (l.options ?? []) : [], note: optionsOnFor(this.t) ? (l.note ?? null) : null, quantity: toQuantity(l.quantity) })));
+      }
       if (flags.length) {
         await this.offlineRepo(tx).flag(sale.id, flags);
         await this.offlineRepo(tx).notifyReview();

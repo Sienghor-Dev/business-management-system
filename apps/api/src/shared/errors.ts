@@ -36,6 +36,7 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   option_groups_unique_name: 'An option group with this name already exists',
   dining_tables_unique_name: 'A table with this name already exists at this store',
   open_orders_one_per_table: 'This table already has an open bill',
+  kitchen_stations_unique_name: 'A station with this name already exists',
 };
 
 export function errorResponse(c: Context<AppEnv>, err: unknown) {
