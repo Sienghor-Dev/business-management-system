@@ -89,7 +89,7 @@ describe('migration 0017: packages for Cambodia', () => {
     expect(pro.sort()).toEqual(['crm.loyalty', 'pos_advanced.hardware', 'pos_advanced.offline', 'pos_advanced.options', 'pos_advanced.tables']);
     for (const old of ['finance', 'crm', 'pos_advanced']) for (const f of await features(old)) expect(business).toContain(f);
     const prices = await q<{ code: string; amount: string; interval: string }>(
-      `SELECT p.code, pp.amount::text AS amount, pp.interval FROM plan_prices pp JOIN plans p ON p.id = pp.plan_id WHERE p.code IN ('pro', 'business', 'multi_location') ORDER BY p.code, pp.interval`,
+      `SELECT p.code, pp.amount::text AS amount, pp.interval FROM plan_prices pp JOIN plans p ON p.id = pp.plan_id WHERE pp.currency = 'USD' AND p.code IN ('pro', 'business', 'multi_location') ORDER BY p.code, pp.interval`,
     );
     expect(prices.map((p) => `${p.code} ${Number(p.amount)}/${p.interval}`)).toEqual([
       'business 25/month', 'business 250/year', 'multi_location 12/month', 'multi_location 120/year', 'pro 9/month', 'pro 90/year',
@@ -119,5 +119,15 @@ describe('migration 0017: packages for Cambodia', () => {
     await run0017();
     expect(await q('SELECT count(*)::int AS n FROM subscription_events')).toEqual(before);
     expect(await planOf(ids.cafePos)).toBe('pos_advanced');
+  });
+
+  it('0018 adds riel prices beside the dollar prices, once', async () => {
+    const run0018 = () => client.exec(readFileSync(join(MIGRATIONS_FOLDER, '0018_riel_prices.sql'), 'utf8'));
+    await run0018();
+    await run0018();
+    const rows = await q<{ code: string; amount: string; interval: string }>(
+      `SELECT p.code, pp.amount::text AS amount, pp.interval FROM plan_prices pp JOIN plans p ON p.id = pp.plan_id WHERE pp.currency = 'KHR' AND p.code IN ('pro', 'business') ORDER BY p.code, pp.interval`,
+    );
+    expect(rows.map((r) => `${r.code} ${Number(r.amount)}/${r.interval}`)).toEqual(['business 100000/month', 'business 1000000/year', 'pro 36000/month', 'pro 360000/year']);
   });
 });

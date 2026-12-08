@@ -127,6 +127,13 @@
       "when": 1796704621836,
       "tag": "0017_cambodia_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796710324137,
+      "tag": "0018_riel_prices",
+      "breakpoints": true
     }
   ]
 }
