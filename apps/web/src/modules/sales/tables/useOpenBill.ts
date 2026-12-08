@@ -1,6 +1,6 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
-import { useToast } from '@bms/ui';
+import { formatQuantity, useToast } from '@bms/ui';
 import { ApiError, api, errorMessage } from '@/app/api';
 import { online } from '@/app/connectivity';
 import { useApiQuery } from '@/app/query';
@@ -179,6 +179,27 @@ export function useOpenBill<L>(opts: {
     }
   }
 
+  /**
+   * Send what the kitchen and bar have not had yet (Printers, Advanced POS); taken-off items print as a void.
+   * `quiet`: say nothing when there was nothing to send (leaving the bill).
+   */
+  async function send(opts: { quiet?: boolean } = {}) {
+    const b = bill.value;
+    if (!b || !(await flush())) return false;
+    try {
+      const r = (await api.post<{ data: OpenBill & { sent: { items: string; tickets: number } } }>(`/open-orders/${b.id}/send`)).data;
+      if (bill.value?.id === r.id) bill.value = { ...bill.value, unsentToKitchen: r.unsentToKitchen };
+      const n = Number(r.sent.items);
+      if (n) toast.success(`Sent to the kitchen: ${formatQuantity(r.sent.items)} item${n === 1 ? '' : 's'}`, b.label);
+      else if (r.sent.tickets) toast.success('Kitchen told about items taken off', b.label);
+      else if (!opts.quiet) toast.info('Nothing new to send', 'Everything on this bill has gone to the kitchen.');
+      return true;
+    } catch (e) {
+      if (!(await onConflict(e))) toast.error('Not sent to the kitchen', errorMessage(e));
+      return false;
+    }
+  }
+
   /** After a sale paid (part of) the bill: show what is left, or go back to a new sale. */
   async function afterPayment() {
     const b = bill.value;
@@ -189,5 +210,5 @@ export function useOpenBill<L>(opts: {
     refreshBills();
   }
 
-  return { tablesOn, tables, bills, billByTable, freeTables, bill, saving, saveFailed, dirty, busy, load, exit, open, move, cancel, flush, afterPayment, onConflict, refreshBills };
+  return { tablesOn, tables, bills, billByTable, freeTables, bill, saving, saveFailed, dirty, busy, load, exit, open, move, cancel, flush, send, afterPayment, onConflict, refreshBills };
 }

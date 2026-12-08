@@ -2,13 +2,13 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Minus, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, ShoppingCart, Split, Trash2, User, Utensils, X } from 'lucide-vue-next';
+import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, ChefHat, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Minus, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, ShoppingCart, Split, Trash2, User, Utensils, Vault, X } from 'lucide-vue-next';
 import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, UiTextarea, formatMoney, formatQuantity, useConfirm, useToast } from '@bms/ui';
 import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
 import { ApiError, api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Category, CustomerProfile, DiningTable, OpenBillLine, Product, QuoteLoyalty, SaleDetail, TillOptionGroup, TillOptions } from '@/app/types';
+import type { Category, CustomerProfile, DiningTable, KitchenStation, OpenBillLine, Product, QuoteLoyalty, SaleDetail, TillOptionGroup, TillOptions } from '@/app/types';
 import CustomerPicker, { type PickedCustomer } from '@/components/CustomerPicker.vue';
 import { online } from '@/app/connectivity';
 import { snapshot, snapshotAge, type OfflineProduct } from './offline/snapshot';
@@ -23,6 +23,8 @@ import { useOpenBill, type BillTarget } from './tables/useOpenBill';
 import TablesPane from './tables/TablesPane.vue';
 import BillTargetModal from './tables/BillTargetModal.vue';
 import PayPartModal from './tables/PayPartModal.vue';
+import { usePrinters } from '../hardware/printers';
+import OpenDrawerModal from '../hardware/OpenDrawerModal.vue';
 
 /** A manual discount is typed as an amount or a percentage; `discountAmount` holds whichever the mode says. */
 type DiscountMode = 'amount' | 'percent';
@@ -318,6 +320,24 @@ const idempotencyKey = ref('');
 const submitting = ref(false);
 const completed = ref<SaleDetail | null>(null);
 
+// Printers and cash drawer (Advanced POS): this device's receipt printer, drawer and kitchen stations.
+const printers = usePrinters();
+const drawerOpen = ref(false);
+const canOpenDrawer = computed(() => printers.drawerReady.value && session.can('drawer.open'));
+const kitchenStations = useApiQuery(['kitchen-stations'], () => api.get<{ data: KitchenStation[] }>('/kitchen-stations').then((r) => r.data), {
+  enabled: () => printers.on.value && online.value,
+});
+/** Bills send their items to kitchen and bar printers. */
+const kitchenOn = computed(() => printers.on.value && !!kitchenStations.data.value?.length);
+/** "Ask": after a sale, Print receipt comes first (Enter prints and starts the next sale). */
+const askPrint = computed(() => printers.receiptReady.value && printers.settings.value.autoPrint === 'ask');
+/** After a sale: print the receipt if this device always does, and open the drawer for cash. */
+function afterSale(print: (drawer: boolean) => Promise<boolean>, cash: boolean) {
+  if (!printers.receiptReady.value) return;
+  if (printers.settings.value.autoPrint === 'always') void print(cash);
+  else if (cash) void printers.openDrawer();
+}
+
 // Two cash currencies (Plan B): the day's rate, quoted dollar first ("1 USD = 4,100 ៛").
 const todayRate = useApiQuery(['exchange-rates', 'today'], () => api.get<{ data: TodayRate }>('/exchange-rates/today').then((r) => r.data));
 /** Offline after a reload, the rate comes from the saved catalogue (dollar first, as the server quotes it). */
@@ -428,6 +448,11 @@ function openCheckout() {
 }
 /** Print the offline receipt from the dialog (the server's printable receipt needs the sale to have synced). */
 function printOffline() {
+  if (printers.receiptReady.value && completedOffline.value) {
+    void printers.printOfflineReceipt(completedOffline.value);
+    if (askPrint.value) completedOffline.value = null;
+    return;
+  }
   const el = document.querySelector('.offline-receipt');
   const w = window.open('', '_blank', 'noopener=no,width=420,height=640');
   if (!el || !w) return;
@@ -437,6 +462,11 @@ function printOffline() {
   w.print();
 }
 function printReceipt(id: string) {
+  if (printers.receiptReady.value) {
+    void printers.printReceipt(id);
+    if (askPrint.value) completed.value = null;
+    return;
+  }
   window.open(`/sales/${id}/receipt?print=1`, '_blank', 'noopener');
 }
 function resetSale() {
@@ -537,8 +567,10 @@ async function doCancel() {
   }
 }
 function closeBill() {
-  void billing.flush().then((ok) => {
+  void billing.flush().then(async (ok) => {
     if (!ok) return;
+    // Leaving the bill sends what the kitchen has not had yet.
+    if (kitchenOn.value && Number(bill.value?.unsentToKitchen ?? 0) && !(await billing.send({ quiet: true }))) return;
     billing.exit();
     resetSale();
     view.value = 'tables';
@@ -573,6 +605,7 @@ async function saveOffline(payments: { method: string; amount: string; currency:
     body: { ...body, lines: body.lines.map((l, i) => ({ ...l, unitPrice: unitPrices[i] })), note: note.value || null, payments, ...extra, offline: { ref, soldAt, chargedTotal: t.total } },
   });
   completedOffline.value = receipt;
+  afterSale((drawer) => printers.printOfflineReceipt(receipt, { drawer }), payments.some((p) => p.method === 'cash'));
   checkoutOpen.value = false;
   resetSale();
 }
@@ -592,6 +625,7 @@ async function complete() {
       : quoteBody.value;
     const res = await api.post<{ data: SaleDetail }>('/sales', { ...body, redeemPoints, note: note.value || null, payments, ...extra }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
+    afterSale((drawer) => printers.printReceipt(res.data.id, { drawer }), payments.some((p) => p.method === 'cash'));
     checkoutOpen.value = false;
     const wasBill = !!bill.value;
     resetSale();
@@ -678,9 +712,10 @@ async function complete() {
       <header v-if="bill" class="cart__head cart__head--bill">
         <div class="bill-head">
           <h2><Receipt /> {{ bill.label }}</h2>
-          <span class="bill-head__state" :class="{ bad: billing.saveFailed.value }" role="status">{{ saveState }}<template v-if="Number(bill.paidSoFar)"> · {{ formatMoney(bill.paidSoFar, currency) }} paid</template></span>
+          <span class="bill-head__state" :class="{ bad: billing.saveFailed.value }" role="status">{{ saveState }}<template v-if="kitchenOn && Number(bill.unsentToKitchen) && !billing.dirty.value"> · {{ formatQuantity(bill.unsentToKitchen!) }} not sent to the kitchen</template><template v-if="Number(bill.paidSoFar)"> · {{ formatMoney(bill.paidSoFar, currency) }} paid</template></span>
         </div>
         <div class="bill-head__actions">
+          <UiButton v-if="kitchenOn" size="sm" variant="ghost" icon-only :icon="ChefHat" label="Send to the kitchen" :disabled="!online || !cart.length" @click="billing.send()" />
           <UiButton v-if="canOpenBills" size="sm" variant="ghost" icon-only :icon="ArrowRightLeft" label="Move bill" @click="targetMode = 'move'" />
           <UiButton size="sm" variant="ghost" icon-only :icon="Ban" label="Cancel bill" :disabled="!online" @click="startCancel" />
           <UiButton size="sm" variant="ghost" icon-only :icon="X" label="Close bill (it stays open)" @click="closeBill" />
@@ -688,7 +723,10 @@ async function complete() {
       </header>
       <header v-else class="cart__head">
         <h2><ShoppingCart /> Current sale</h2>
-        <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''; orderDiscountMode = 'amount'">Clear</UiButton>
+        <div class="bill-head__actions">
+          <UiButton v-if="canOpenDrawer" size="sm" variant="ghost" icon-only :icon="Vault" label="Open the cash drawer" :disabled="!online" @click="drawerOpen = true" />
+          <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''; orderDiscountMode = 'amount'">Clear</UiButton>
+        </div>
       </header>
       <div v-if="!online || pending.length" class="sync" :class="{ off: !online, locked: pending.some((q) => q.locked) }" role="status">
         <CloudOff v-if="!online" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" :class="{ spin: syncing }" />
@@ -862,8 +900,8 @@ async function complete() {
     <UiModal :open="!!completedOffline" title="Sale saved offline" :description="completedOffline?.ref" size="sm" @update:open="(v) => !v && (completedOffline = null)">
       <OfflineReceiptPanel v-if="completedOffline" :receipt="completedOffline" :business-name="session.organization?.name ?? ''" />
       <template #footer>
-        <UiButton :icon="Printer" @click="printOffline">Print receipt</UiButton>
-        <UiButton variant="primary" autofocus @click="completedOffline = null">New sale</UiButton>
+        <UiButton :variant="askPrint ? 'primary' : 'secondary'" :icon="Printer" :autofocus="askPrint || undefined" @click="printOffline">Print receipt</UiButton>
+        <UiButton :variant="askPrint ? 'secondary' : 'primary'" :autofocus="!askPrint || undefined" @click="completedOffline = null">New sale</UiButton>
       </template>
     </UiModal>
 
@@ -871,10 +909,11 @@ async function complete() {
       <ReceiptPanel v-if="completed" :sale-id="completed.id" compact />
       <template #footer>
         <UiButton @click="router.push(`/sales/${completed!.id}`)">View sale</UiButton>
-        <UiButton @click="printReceipt(completed!.id)">Print receipt</UiButton>
-        <UiButton variant="primary" autofocus @click="completed = null">New sale</UiButton>
+        <UiButton :variant="askPrint ? 'primary' : 'secondary'" :icon="Printer" :autofocus="askPrint || undefined" @click="printReceipt(completed!.id)">Print receipt</UiButton>
+        <UiButton :variant="askPrint ? 'secondary' : 'primary'" :autofocus="!askPrint || undefined" @click="completed = null">New sale</UiButton>
       </template>
     </UiModal>
+    <OpenDrawerModal v-model:open="drawerOpen" />
   </div>
 </template>
 

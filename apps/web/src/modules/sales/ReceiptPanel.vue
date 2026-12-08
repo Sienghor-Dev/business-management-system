@@ -5,9 +5,8 @@ import { dec, mul, sub } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { optionLabel } from './option-label';
-import type { SaleDetail, SaleLineOption } from '@/app/types';
+import type { ReceiptData as Receipt, SaleLineOption } from '@/app/types';
 
-interface Receipt { business: { name: string; legalName: string | null; address: string | null; phone: string | null; taxId: string | null }; header: string | null; footer: string; sale: SaleDetail; timezone: string }
 const props = defineProps<{ saleId: string; compact?: boolean }>();
 const q = useApiQuery(computed(() => ['sales', 'receipt', props.saleId]), () => api.get<{ data: Receipt }>(`/sales/${props.saleId}/receipt`).then((r) => r.data));
 const r = computed(() => q.data.value);

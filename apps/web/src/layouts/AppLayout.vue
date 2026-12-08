@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Bell, Building2, Check, ChevronsUpDown, CloudOff, LogOut, Monitor, Moon, Shield, Sun, User } from 'lucide-vue-next';
 import { useQueryClient } from '@tanstack/vue-query';
@@ -7,6 +7,7 @@ import { UiAvatar, UiDropdown, UiSidebar, UiTopNavigation, formatRelative, useCo
 import { online } from '@/app/connectivity';
 import { useOfflineSelling } from '@/modules/sales/offline/sync';
 import { pendingOnDevice } from '@/modules/sales/offline/queue';
+import { startKitchenPrinting } from '@/modules/hardware/printers';
 import { useSession } from '@/app/session';
 import { buildNavigation } from '@/app/navigation';
 import { colorMode } from '@/app/theme';
@@ -17,6 +18,8 @@ const session = useSession();
 const confirm = useConfirm();
 // Offline selling (Advanced POS): keep the till's catalogue fresh and send sales made offline.
 useOfflineSelling();
+// Kitchen and bar tickets print on this device if it has their printers (Advanced POS).
+onBeforeUnmount(startKitchenPrinting());
 const route = useRoute();
 const router = useRouter();
 const qc = useQueryClient();

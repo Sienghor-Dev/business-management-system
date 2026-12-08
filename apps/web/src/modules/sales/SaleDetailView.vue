@@ -2,7 +2,8 @@
 import { computed, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { Ban, Printer, Undo2 } from 'lucide-vue-next';
-import { UiAlert, UiButton, UiCard, UiCheckbox, UiDataTable, UiFormField, UiModal, UiNumberInput, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiTextarea, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
+import { usePrinters } from '../hardware/printers';
+import { UiAlert, UiButton, UiCard, UiCheckbox, UiDataTable, UiFormField, UiModal, UiNumberInput, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiTextarea, formatDateTime, formatMoney, formatQuantity, useConfirm, useToast } from '@bms/ui';
 import { dec, div, mul } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
@@ -47,7 +48,14 @@ const doRefund = useApiMutation(() => api.post(`/sales/${id.value}/refunds`, { r
   onSuccess: () => (refundOpen.value = false),
 });
 const methodLabel: Record<string, string> = { cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', qr: 'KHQR', credit: 'On account', other: 'Other' };
+const toast = useToast();
+const printers = usePrinters();
+/** On the receipt printer when this device has one (Advanced POS), otherwise the print dialog. */
 function print() {
+  if (printers.receiptReady.value) {
+    void printers.printReceipt(id.value).then((done) => done && toast.success('Receipt printed'));
+    return;
+  }
   window.open(`/sales/${id.value}/receipt?print=1`, '_blank', 'noopener');
 }
 const OFFLINE_FLAG: Record<string, string> = {

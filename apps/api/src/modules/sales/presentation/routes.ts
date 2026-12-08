@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { cancelledOrderListQuery, completeSaleSchema, diningTableBulkSchema, diningTableSchema, offlineIssueResolveSchema, openOrderCancelSchema, openOrderCreateSchema, openOrderLinesSchema, openOrderListQuery, openOrderMoveSchema, offlineReviewSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
+import { cancelledOrderListQuery, completeSaleSchema, diningTableBulkSchema, drawerOpenSchema, kitchenClaimSchema, kitchenStationSchema, kitchenTicketListQuery, diningTableSchema, offlineIssueResolveSchema, openOrderCancelSchema, openOrderCreateSchema, openOrderLinesSchema, openOrderListQuery, openOrderMoveSchema, offlineReviewSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
 import type { AppEnv } from '../../../config/env';
 import { requires, requiresFeature, scopeOf } from '../../../middleware/tenant';
 import { created, ok, pageMeta, paginated } from '../../../shared/response';
@@ -9,6 +9,7 @@ import { SaleQueries } from '../infrastructure/sale-queries';
 import { SaleService } from '../application/sale-service';
 import { PromotionService } from '../application/promotion-service';
 import { OpenOrderService, TableService } from '../application/open-order-service';
+import { HardwareService } from '../application/hardware-service';
 
 const idParam = z.object({ id: uuid });
 type C = Parameters<typeof scopeOf>[0];
@@ -19,6 +20,9 @@ const tablesOf = (c: C) => new TableService(scopeOf(c));
 const bills = (c: C) => new OpenOrderService(scopeOf(c));
 /** Tables and open bills (Advanced POS). Paying, listing and cancelling bills stay open after the add-on lapses. */
 const tablesOn = requiresFeature('pos_advanced.tables');
+const hardware = (c: C) => new HardwareService(scopeOf(c));
+/** Printers and cash drawer (Advanced POS). */
+const hardwareOn = requiresFeature('pos_advanced.hardware');
 
 export const salesRoutes = new Hono<AppEnv>()
   .get('/tables', requires('sales.create', 'tables.manage'), tablesOn, validate('query', openOrderListQuery), async (c) => ok(c, await tablesOf(c).list(c.req.valid('query').locationId)))
@@ -40,6 +44,17 @@ export const salesRoutes = new Hono<AppEnv>()
   .post('/open-orders/:id/move', requires('sales.create'), tablesOn, validate('param', idParam), validate('json', openOrderMoveSchema), async (c) =>
     ok(c, await bills(c).move(c.req.valid('param').id, c.req.valid('json'))),
   )
+  .post('/open-orders/:id/send', requires('sales.create'), hardwareOn, validate('param', idParam), async (c) => ok(c, await bills(c).send(c.req.valid('param').id)))
+  .get('/kitchen-stations', requires('sales.create', 'printers.manage'), hardwareOn, async (c) => ok(c, await hardware(c).stations()))
+  .post('/kitchen-stations', requires('printers.manage'), validate('json', kitchenStationSchema), async (c) => created(c, await hardware(c).createStation(c.req.valid('json'))))
+  .put('/kitchen-stations/:id', requires('printers.manage'), validate('param', idParam), validate('json', kitchenStationSchema), async (c) =>
+    ok(c, await hardware(c).updateStation(c.req.valid('param').id, c.req.valid('json'))),
+  )
+  .delete('/kitchen-stations/:id', requires('printers.manage'), validate('param', idParam), async (c) => ok(c, await hardware(c).removeStation(c.req.valid('param').id)))
+  .get('/kitchen-tickets', requires('sales.create'), hardwareOn, validate('query', kitchenTicketListQuery), async (c) => ok(c, await hardware(c).listTickets(c.req.valid('query'))))
+  .post('/kitchen-tickets/claim', requires('sales.create'), hardwareOn, validate('json', kitchenClaimSchema), async (c) => ok(c, await hardware(c).claim(c.req.valid('json'))))
+  .post('/kitchen-tickets/:id/reprint', requires('sales.create'), hardwareOn, validate('param', idParam), async (c) => ok(c, await hardware(c).reprint(c.req.valid('param').id)))
+  .post('/cash-drawer/open', requires('drawer.open'), validate('json', drawerOpenSchema), async (c) => ok(c, await hardware(c).openDrawer(c.req.valid('json').reason)))
   .post('/open-orders/:id/cancel', requires('sales.create'), validate('param', idParam), validate('json', openOrderCancelSchema), async (c) =>
     ok(c, await bills(c).cancel(c.req.valid('param').id, c.req.valid('json'))),
   )

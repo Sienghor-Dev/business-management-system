@@ -1,4 +1,4 @@
-import { type AnyPgColumn, date, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, bigserial, date, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, boolean } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { createdAt, fxRate, money, percent, pk, quantity, tstz, updatedAt } from './_helpers';
 import { user } from './identity';
@@ -382,6 +382,11 @@ export const openOrders = pgTable(
     closedAt: tstz(),
     cancelledBy: text().references(() => user.id),
     cancelReason: text(),
+    /**
+     * Kitchen tickets (Advanced POS hardware): per item (product, options, note) how many were sent to the
+     * kitchen and not yet paid. Sending prints the difference with the bill's items.
+     */
+    kitchenSent: jsonb().$type<Record<string, string>>().notNull().default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -419,3 +424,62 @@ export const openOrderLines = pgTable(
   (t) => [index().on(t.orderId, t.sortOrder)],
 );
 
+
+/** A kitchen or bar station (Advanced POS hardware): the product categories it makes. */
+export const kitchenStations = pgTable(
+  'kitchen_stations',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    categoryIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
+    sortOrder: integer().notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('kitchen_stations_unique_name').on(t.organizationId, sql`lower(${t.name})`)],
+);
+
+/** A ticket item as printed: what was ordered (or taken off, on a void ticket). */
+export interface KitchenTicketItem { key: string; productId: string; name: string; options: string[]; note: string | null; quantity: string }
+
+/**
+ * A ticket for a station: items of a bill (or of a counter sale) to make, or to stop making (`void`).
+ * Tickets wait until a device with the station's printer collects and prints them.
+ */
+export const kitchenTickets = pgTable(
+  'kitchen_tickets',
+  {
+    id: pk(),
+    /** Order of creation (tickets made together share a timestamp). */
+    seq: bigserial({ mode: 'number' }).notNull(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    locationId: uuid()
+      .notNull()
+      .references(() => locations.id),
+    stationId: uuid().references(() => kitchenStations.id, { onDelete: 'set null' }),
+    stationName: text().notNull(),
+    openOrderId: uuid().references(() => openOrders.id),
+    saleId: uuid().references(() => sales.id),
+    /** "Table 5", "Dara", "SAL-000123". */
+    label: text().notNull(),
+    kind: text().$type<'order' | 'void'>().notNull().default('order'),
+    items: jsonb().$type<KitchenTicketItem[]>().notNull(),
+    status: text().$type<'pending' | 'printed'>().notNull().default('pending'),
+    printedAt: tstz(),
+    printedBy: text().references(() => user.id),
+    createdBy: text()
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index().on(t.organizationId, t.status, t.stationId),
+    index().on(t.organizationId, t.createdAt),
+    index().on(t.openOrderId),
+  ],
+);

@@ -208,3 +208,16 @@ export const openOrderMoveSchema = z.object({ version: z.coerce.number().int().m
 export const openOrderCancelSchema = z.object({ version: z.coerce.number().int().min(1), reason: optionalText(300) });
 export const openOrderListQuery = z.object({ locationId: uuid.optional() });
 export const cancelledOrderListQuery = paginationQuery.extend({ from: isoDate.optional(), to: isoDate.optional() });
+
+// Printers and cash drawer (Advanced POS).
+/** A kitchen or bar station: the product categories whose items print on its tickets. */
+export const kitchenStationSchema = z.object({
+  name: requiredText(40),
+  categoryIds: z.array(uuid).max(200).default([]),
+  sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
+});
+/** A device collects the waiting tickets of the stations it prints for. */
+export const kitchenClaimSchema = z.object({ stationIds: z.array(uuid).min(1).max(20), locationId: uuid.optional() });
+export const kitchenTicketListQuery = z.object({ date: isoDate.optional(), stationId: uuid.optional(), locationId: uuid.optional() });
+/** Opening the drawer without a sale needs a reason (logged). */
+export const drawerOpenSchema = z.object({ reason: requiredText(200) });
