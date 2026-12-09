@@ -54,11 +54,13 @@ async function submit() {
     <RouterLink to="/forgot-password" class="forgot">Forgot password?</RouterLink>
     <UiButton type="submit" variant="primary" size="lg" block :loading="loading" :disabled="!email || !password">Sign in</UiButton>
     <p class="muted center">New here? <RouterLink to="/register">Create a free business account</RouterLink></p>
+    <p class="muted center small"><RouterLink to="/about">About</RouterLink> · <RouterLink to="/privacy">Privacy</RouterLink></p>
   </form>
 </template>
 <style scoped>
 .title { font-size: var(--text-2xl); letter-spacing: -0.03em; margin-bottom: 4px; }
 .center { text-align: center; }
+.small { font-size: var(--text-sm); }
 .or { display: flex; align-items: center; gap: var(--space-3); margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
 .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 .forgot { align-self: flex-end; font-size: var(--text-sm); margin-top: calc(-1 * var(--space-3)); }
