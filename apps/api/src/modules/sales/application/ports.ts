@@ -1,3 +1,4 @@
+import type { TelegramApi } from '../../../shared/telegram';
 import type { DbExecutor } from '@bms/database';
 import type { ServiceScope } from '../../../shared/context';
 
@@ -48,6 +49,16 @@ export const registerCustomerDirectory = (d: CustomerDirectory) => {
   customers = d;
 };
 export const getCustomerDirectory = () => customers;
+
+/** Messages to customers — implemented by CRM (Telegram). */
+export interface CustomerMessenger {
+  sendTo(scope: ServiceScope, deps: { telegram: TelegramApi; serverSecret: string; appUrl: string }, customerId: string, text: string, label: string): Promise<{ sent: boolean }>;
+}
+let messenger: CustomerMessenger | null = null;
+export const registerCustomerMessenger = (m: CustomerMessenger) => {
+  messenger = m;
+};
+export const getCustomerMessenger = () => messenger;
 
 let loyalty: LoyaltyProgram | null = null;
 export const registerLoyaltyProgram = (p: LoyaltyProgram) => {

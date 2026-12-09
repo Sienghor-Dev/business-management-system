@@ -91,13 +91,16 @@ export interface Permission { code: string; feature: string; group: string; desc
 export interface Customer {
   id: string; code: string | null; name: string; phone: string | null; email: string | null; taxId: string | null; address: string | null;
   creditLimit: string | null; paymentTermsDays: number; active: boolean; birthday: string | null; tags: string[]; notes: string | null; loyaltyPoints: number;
+  /** Joined the business's Telegram bot (Pro). */
+  telegramLinked?: boolean;
 }
 export interface CustomerListItem {
   id: string; code: string | null; name: string; phone: string | null; email: string | null; tags: string[]; active: boolean; loyaltyPoints: number;
-  visits: number; totalSpent: string; lastVisit: string | null; balanceDue: string;
+  visits: number; totalSpent: string; lastVisit: string | null; balanceDue: string; telegramLinked?: boolean;
 }
 export interface CustomerProfile {
   customer: Customer;
+  groups?: { id: string; name: string }[];
   stats: { visits: number; totalSpent: string; averageBasket: string; firstVisit: string | null; lastVisit: string | null; balanceDue?: string };
   topProducts: { productId: string; name: string; quantity: string; amount: string }[];
   loyalty: { enabled: boolean; points: number; pointValue: string } | null;
@@ -124,3 +127,14 @@ export interface KitchenTicket {
 /** Recipes (Pro): an ingredient line as the API returns it. */
 export interface RecipeLine { ingredientId: string; name: string; sku: string; unitCode: string | null; quantity: string; onHand: string; averageCost?: string; cost?: string }
 export interface Recipe { productId: string; lines: RecipeLine[]; usedAsIngredient: boolean; cost?: string }
+
+/** Customer groups (free with profiles). */
+export interface CustomerGroup { id: string; name: string; description: string | null; memberCount: number; telegramCount: number }
+/** The business's Telegram bot (Pro). */
+export interface TelegramStatus { connected: boolean; username: string | null; joinLink: string | null; linkedCount: number; connectedAt?: string }
+/** A Telegram message to customers, and how sending it went. */
+export interface CustomerMessage {
+  id: string; body: string; audience: { kind: 'all' | 'group' | 'customer'; label: string }; status: 'sending' | 'sent';
+  total: number; sent: number; failed: number; createdAt: string; finishedAt: string | null;
+  pending?: number; retryAfter?: number | null; failures?: { customerId: string; name: string; error: string | null }[];
+}

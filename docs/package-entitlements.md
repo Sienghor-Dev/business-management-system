@@ -59,6 +59,7 @@ Three plans (migration `0019`, rules in `docs/plans/three-plans.md`): **Free**, 
 | pos_advanced.hardware (USB receipt printer, cash drawer, kitchen tickets or kitchen screen, customer screen, labels, scale) | | ✓ | ✓ | |
 | pos_advanced.recipes (recipes and option ingredients; selling uses up ingredients) | | ✓ | ✓ | |
 | crm.loyalty (points earned and spent at the till) | | ✓ | ✓ | |
+| crm.messaging (Telegram: the business's own bot, messages to all, a group or one customer, receipts) | | ✓ | ✓ | |
 | finance.purchasing / costing / expenses / ledger / cash_bank / cash_closing / closing / receivables / reports | | ✓ | ✓ | |
 | tax.engine / tax.reports | | ✓ | ✓ | |
 | payroll.core | | ✓ | ✓ | ✓ |
@@ -84,6 +85,8 @@ Printers and cash drawer are the fourth piece (`pos_advanced.hardware`). Migrati
 Promotions on options and tax by option are part of `pos_advanced.options` (migration `0022`). Rules: `docs/plans/option-extras.md`.
 
 Restaurant extras (floor plan, merging bills, split evenly, service charge, tips) are part of `pos_advanced.tables` (migration `0021` updates its description; no new feature). Rules: `docs/plans/restaurant-extras.md`.
+
+Customer groups and Telegram messages (migration `0025`): **groups** are part of the free customer profiles (`crm.customers`; changing them needs `customers.manage`). **Telegram** is `crm.messaging` in Pro and Multi-branch, with the permission `customers.message` (Manager, Admin). When the plan ends the bot stays connected and customers stay linked, but nothing can be sent. Rules: `docs/plans/crm-groups-telegram.md`.
 
 Recipes and ingredients (`pos_advanced.recipes`) came after the three plans: migration `0020` adds the feature to Pro and Multi-branch and `recipes.manage` (Manager, Admin). Recipes keep working when the plan ends (sales still use up ingredients, so stock stays right); only changing them needs the feature. Rules: `docs/plans/recipes.md`.
 

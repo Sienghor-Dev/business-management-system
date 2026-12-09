@@ -35,6 +35,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/sales/:id/receipt', component: () => import('@/modules/sales/ReceiptView.vue'), meta: { permission: ['sales.view', 'sales.view_all'], layout: 'bare', title: 'Receipt' } },
 
   { path: '/customers', component: () => import('@/modules/crm/CustomersView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customers' } },
+  { path: '/customers/telegram', component: () => import('@/modules/crm/TelegramView.vue'), meta: { permission: ['customers.message'], feature: 'crm.messaging', title: 'Telegram' } },
   { path: '/customers/:id', component: () => import('@/modules/crm/CustomerDetailView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customer' } },
   { path: '/products', component: () => import('@/modules/products/ProductsView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Products' } },
   { path: '/products/:id', component: () => import('@/modules/products/ProductDetailView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Product' } },

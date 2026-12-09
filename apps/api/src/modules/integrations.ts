@@ -1,7 +1,8 @@
 import { subscribe } from '../shared/events';
 import { CashSessionRepository } from './cash/infrastructure/cash-session-repository';
 import { ensureSessionDrawers } from './cash/application/cash-session-service';
-import { registerCashSessionLocator, registerCustomerDirectory, registerLoyaltyProgram, registerSaleTaxResolver } from './sales/application/ports';
+import { registerCashSessionLocator, registerCustomerDirectory, registerCustomerMessenger, registerLoyaltyProgram, registerSaleTaxResolver } from './sales/application/ports';
+import { MessagingService } from './crm/application/messaging-service';
 import { customerDirectory } from './crm/application/customer-service';
 import { loyaltyHandlers, loyaltyProgram } from './crm/application/loyalty-service';
 import { saleTaxResolver } from './tax/infrastructure/tax-rate-resolver';
@@ -54,6 +55,7 @@ export function registerModuleIntegrations() {
   registerSaleTaxResolver(saleTaxResolver);
   registerLoyaltyProgram(loyaltyProgram);
   registerCustomerDirectory(customerDirectory);
+  registerCustomerMessenger({ sendTo: (scope, deps, customerId, text, label) => new MessagingService(scope, deps).sendTo(customerId, text, label) });
   registerCashSessionLocator({
     openSessionFor: async (tx, scope) => {
       const id = await new CashSessionRepository(tx, scope.tenant.organizationId).openSessionIdFor(scope.tenant.userId);

@@ -13,7 +13,8 @@ interface RouteEntry {
 }
 
 /** Endpoints reachable without a business context. */
-const PUBLIC = new Set(['/api/v1/health', '/api/v1/registration', '/api/v1/openapi.json']);
+/** Telegram's webhook is public too: it is checked with the bot's secret header, not a session. */
+const PUBLIC = new Set(['/api/v1/health', '/api/v1/registration', '/api/v1/openapi.json', '/api/v1/telegram/webhook/:orgId']);
 const NO_TENANT = [/^\/api\/v1\/(me|organizations|platform|auth)(\/|$)/];
 const FEATURE_OF = new Map(PERMISSIONS.map((p) => [p.code, p.feature]));
 

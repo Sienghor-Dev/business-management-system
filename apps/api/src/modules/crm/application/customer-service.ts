@@ -4,6 +4,7 @@ import { audit, diff } from '../../../shared/audit';
 import { can, hasFeature, type ServiceScope } from '../../../shared/context';
 import { toCsv } from '../../products/domain/csv';
 import { CrmRepository, type CustomerValues } from '../infrastructure/crm-repository';
+import { GroupRepository } from '../infrastructure/group-repository';
 import { CUSTOMER_CSV_COLUMNS, parseCustomerCsv, phoneKey } from '../domain/customer-csv';
 
 type CustomerInput = Partial<CustomerValues> & { name?: string };
@@ -35,8 +36,11 @@ export class CrmCustomerService {
     const [stats, topProducts] = await Promise.all([this.repo().stats(id), this.repo().topProducts(id)]);
     const t = this.scope.tenant;
     const loyalty = hasFeature(t, 'crm.loyalty', 'read') ? await this.repo().settings() : null;
+    const { telegramChatId, telegramLinkCode: _code, ...rest } = customer;
+    void _code;
     return {
-      customer,
+      customer: { ...rest, telegramLinked: !!telegramChatId },
+      groups: await new GroupRepository(this.scope.db, t.organizationId).groupsOf(id),
       stats: hasFeature(t, 'finance.receivables', 'read') ? stats : { ...stats, balanceDue: undefined },
       topProducts,
       loyalty: loyalty ? { enabled: loyalty.enabled, points: customer.loyaltyPoints, pointValue: loyalty.pointValue } : null,

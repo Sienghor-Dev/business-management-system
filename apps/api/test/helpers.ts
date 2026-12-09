@@ -1,3 +1,4 @@
+import type { TelegramApi } from '../src/shared/telegram';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -90,11 +91,11 @@ export interface TestContext {
 let counter = 0;
 export const PASSWORD = 'correct-horse-battery-staple';
 
-export async function setupTestApp(): Promise<TestContext> {
+export async function setupTestApp(opts: { telegram?: TelegramApi } = {}): Promise<TestContext> {
   const t = await createTestDatabase();
   const storage = new MemoryStorage();
   const email = new MemoryEmailSender();
-  const app = createApp({ db: t.db, storage, email });
+  const app = createApp({ db: t.db, storage, email, telegram: opts.telegram });
   const ctx: TestContext = {
     storage,
     email,

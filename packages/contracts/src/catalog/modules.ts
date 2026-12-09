@@ -116,11 +116,12 @@ export const MODULES = [
   {
     code: 'crm',
     name: 'CRM & Customers',
-    description: 'Customer profiles, purchase history and loyalty points.',
+    description: 'Customer profiles and groups, purchase history, loyalty points and Telegram messages.',
     status: 'available',
     features: [
       { code: 'crm.customers', name: 'Customer profiles', description: 'Customer profiles, purchase history and finding customers at the till.' },
       { code: 'crm.loyalty', name: 'Loyalty points', description: 'Customers earn points on purchases and redeem them at the till.' },
+      { code: 'crm.messaging', name: 'Telegram messages', description: "Customers join the business's Telegram bot; send them news, offers and receipts, to everyone or a group." },
     ],
   },
   {

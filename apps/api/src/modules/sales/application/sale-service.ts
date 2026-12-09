@@ -18,7 +18,9 @@ import { ingredientShare } from '../domain/refund-apportionment';
 import { convertWith, lookupExchangeRate, type FoundRate } from '../../currency/infrastructure/exchange-rates';
 import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
-import { getCashSessionLocator, getCustomerDirectory, getLoyaltyProgram, getSaleTaxResolver } from './ports';
+import { getCashSessionLocator, getCustomerDirectory, getCustomerMessenger, getLoyaltyProgram, getSaleTaxResolver } from './ports';
+import { receiptText } from '../domain/receipt-text';
+import type { TelegramApi } from '../../../shared/telegram';
 import { SaleRepository } from '../infrastructure/sale-repository';
 import { OfflineSaleRepository, OfflineSnapshotRepository } from '../infrastructure/offline-sale-repository';
 import { OpenOrderRepository, type OrderLineRow, type OrderRow } from '../infrastructure/open-order-repository';
@@ -1020,6 +1022,15 @@ export class SaleService {
   }
 
   /** Data for a printable receipt. */
+  /** Send the receipt to the sale's customer on Telegram (CRM messages). */
+  async telegramReceipt(id: string, deps: { telegram: TelegramApi; serverSecret: string; appUrl: string }) {
+    const r = await this.receipt(id);
+    if (!r.sale.customerId) throw new BusinessRuleError('This sale has no customer to send the receipt to');
+    const m = getCustomerMessenger();
+    if (!m) throw new BusinessRuleError('Telegram messages are not available');
+    return m.sendTo(this.scope, deps, r.sale.customerId, receiptText(r), `Receipt ${r.sale.saleNo}`);
+  }
+
   async receipt(id: string) {
     const sale = await this.get(id);
     const { org, settings } = await this.repo().receiptSettings();

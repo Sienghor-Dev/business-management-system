@@ -97,6 +97,9 @@ export const salesRoutes = new Hono<AppEnv>()
   )
   .get('/sales/:id', requires('sales.view', 'sales.view_all'), validate('param', idParam), async (c) => ok(c, await sales(c).get(c.req.valid('param').id)))
   .get('/sales/:id/receipt', requires('sales.view', 'sales.view_all'), validate('param', idParam), async (c) => ok(c, await sales(c).receipt(c.req.valid('param').id)))
+  .post('/sales/:id/telegram-receipt', requires('sales.view', 'sales.view_all'), requiresFeature('crm.messaging'), validate('param', idParam), async (c) =>
+    ok(c, await sales(c).telegramReceipt(c.req.valid('param').id, { telegram: c.get('telegram'), serverSecret: c.env.BETTER_AUTH_SECRET, appUrl: c.env.APP_URL })),
+  )
   .post('/sales/:id/void', requires('sales.void'), validate('param', idParam), validate('json', voidSaleSchema), async (c) =>
     ok(c, await sales(c).void(c.req.valid('param').id, c.req.valid('json').reason, { at: c.req.valid('json').offline?.at })),
   )

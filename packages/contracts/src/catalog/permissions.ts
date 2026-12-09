@@ -95,6 +95,7 @@ export const PERMISSIONS = [
   p('customers.create', 'crm.customers', 'Customers', 'Add a customer at the till'),
   p('customers.manage', 'crm.customers', 'Customers', 'Add, edit and import customers; receive customer payments (with Finance)'),
   p('loyalty.manage', 'crm.loyalty', 'Customers', 'Set loyalty rules and adjust customer points'),
+  p('customers.message', 'crm.messaging', 'Customers', "Send Telegram messages and receipts to customers, and connect the business's Telegram bot"),
   // Tax
   p('tax.view', 'tax.engine', 'Tax', 'View tax configuration'),
   p('tax.manage', 'tax.engine', 'Tax', 'Change tax codes, rates and profiles'),
@@ -150,7 +151,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'sales.view', 'sales.view_all', 'sales.create', 'sales.discount', 'sales.void', 'sales.refund', 'sales.offline_review', 'options.manage', 'recipes.manage', 'tables.manage', 'drawer.open', 'printers.manage', 'kitchen.display', 'promotions.view', 'promotions.manage',
       'reports.inventory', 'reports.sales',
       'suppliers.view', 'purchases.view', 'expenses.view', 'expenses.approve', 'cash.view',
-      'cash_sessions.operate', 'cash_sessions.approve', 'customers.view', 'customers.create', 'customers.manage', 'loyalty.manage', 'finance_reports.view',
+      'cash_sessions.operate', 'cash_sessions.approve', 'customers.view', 'customers.create', 'customers.manage', 'loyalty.manage', 'customers.message', 'finance_reports.view',
     ],
   },
   {
