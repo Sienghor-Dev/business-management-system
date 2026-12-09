@@ -13,8 +13,8 @@ export interface OfflineProduct {
   optionGroupIds?: string[];
 }
 export interface OfflinePromotion {
-  id: string; name: string; discountType: 'percent' | 'amount'; discountValue: string; appliesTo: 'all' | 'products' | 'categories'; endsOn: string | null;
-  productIds: string[]; categoryIds: string[]; remainingUnits: string | null; maxUnitsPerSale: string | null;
+  id: string; name: string; discountType: 'percent' | 'amount'; discountValue: string; appliesTo: 'all' | 'products' | 'categories' | 'options'; endsOn: string | null;
+  productIds: string[]; categoryIds: string[]; optionIds?: string[]; remainingUnits: string | null; maxUnitsPerSale: string | null;
 }
 export interface OfflineSnapshot {
   generatedAt: string; businessDate: string; currency: string; timezone: string; pricesIncludeTax: boolean;

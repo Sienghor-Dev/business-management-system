@@ -116,3 +116,6 @@ Products made to order have a recipe (Latte = 18 g beans + 0.2 L milk + 1 cup) a
 
 ## Restaurant extras ✅ (branch `feature-backlog`)
 Tables laid out on a **floor plan** per area (drag or arrow keys, size, square or round, seats) and drawn that way at the till; **merge** one bill into another (same dishes combine, kitchen state kept); **split evenly** at payment, guest by guest, any method each, one sale with every payment; a **service charge** percentage on bills or every sale, as its own taxed sale line (managers can take it off); **tips** at payment, owed to staff (account 2410), shown in the Cashiers report and on receipts. Inside Pro feature `pos_advanced.tables`, migration `0021`. Plan: `docs/plans/restaurant-extras.md`.
+
+## Item-option extras ✅ (branch `feature-backlog`)
+**Promotions on options**: a promotion can apply to item options, taking its discount off the price they add ("free pearls" = 100% off Pearls); still one promotion per item, the best. **Tax by option**: an option can tax the item with another code (Take away zero-rated); two options setting different codes are refused. Both priced identically offline. Inside Pro feature `pos_advanced.options`, migration `0022`. Plan: `docs/plans/option-extras.md`.

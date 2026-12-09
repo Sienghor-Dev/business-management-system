@@ -97,9 +97,11 @@ export const promotionSchema = z
     description: optionalText(500),
     discountType: z.enum(['percent', 'amount']),
     discountValue: positiveMoney,
-    appliesTo: z.enum(['all', 'products', 'categories']).default('products'),
+    appliesTo: z.enum(['all', 'products', 'categories', 'options']).default('products'),
     productIds: z.array(uuid).max(500).default([]),
     categoryIds: z.array(uuid).max(200).default([]),
+    /** Item options (Pro): the discount comes off the price these options add ("free topping"). */
+    optionIds: z.array(uuid).max(200).default([]),
     startsOn: isoDate.optional().nullable(),
     endsOn: isoDate.optional().nullable(),
     maxTotalUnits: positiveQuantity.optional().nullable(),
@@ -111,6 +113,7 @@ export const promotionSchema = z
     if (v.startsOn && v.endsOn && v.endsOn < v.startsOn) ctx.addIssue({ code: 'custom', path: ['endsOn'], message: 'Ends before it starts' });
     if (v.appliesTo === 'products' && !v.productIds.length) ctx.addIssue({ code: 'custom', path: ['productIds'], message: 'Choose at least one product' });
     if (v.appliesTo === 'categories' && !v.categoryIds.length) ctx.addIssue({ code: 'custom', path: ['categoryIds'], message: 'Choose at least one category' });
+    if (v.appliesTo === 'options' && !v.optionIds.length) ctx.addIssue({ code: 'custom', path: ['optionIds'], message: 'Choose at least one option' });
   });
 export type PromotionInput = z.infer<typeof promotionSchema>;
 export const promotionStatusSchema = z.object({ status: z.enum(['active', 'paused', 'archived']) });
@@ -156,6 +159,8 @@ export const optionGroupSchema = z
           priceDelta: signedMoney.default('0'),
           isDefault: z.boolean().default(false),
           active: z.boolean().default(true),
+          /** Tax the item with this code when the option is chosen (e.g. "Take away"); none = the item's own. */
+          taxCodeId: uuid.nullable().optional(),
         }),
       )
       .min(1, 'Add at least one option')

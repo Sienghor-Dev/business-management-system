@@ -18,6 +18,13 @@ export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], or
   });
   // Item options: the chosen options' price changes are part of the unit price, as on the server.
   const optionPrice = new Map((snap.optionGroups ?? []).flatMap((g) => g.options.map((o) => [o.id, o.priceDelta] as const)));
+  const optionTax = new Map((snap.optionGroups ?? []).flatMap((g) => g.options.filter((o) => o.taxCodeId).map((o) => [o.id, { code: o.taxCodeId!, rate: o.taxRate ?? '0' }] as const)));
+  // An option that taxes the item with another code (e.g. "Take away") sets the line's rate, as on the server.
+  const taxRates = lines.map((l, i) => {
+    const codes = new Map((l.options ?? []).flatMap((id) => (optionTax.has(id) ? [[optionTax.get(id)!.code, optionTax.get(id)!.rate] as const] : [])));
+    if (codes.size > 1) throw new Error(`The options chosen for "${products[i]!.name}" set different taxes`);
+    return codes.size ? [...codes.values()][0]! : products[i]!.taxRate;
+  });
   const unitPrices = lines.map((l, i) => {
     const extra = (l.options ?? []).reduce((s, id) => {
       const d = optionPrice.get(id);
@@ -29,17 +36,18 @@ export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], or
   const today = toBusinessDate(new Date(), snap.timezone);
   const promotions: ActivePromotion[] = snap.promotions
     .filter((p) => !p.endsOn || p.endsOn >= today)
-    .map((p) => ({ ...p, productIds: new Set(p.productIds), categoryIds: new Set(p.categoryIds) }));
+    .map((p) => ({ ...p, productIds: new Set(p.productIds), categoryIds: new Set(p.categoryIds), optionIds: new Set(p.optionIds ?? []) }));
   const cart = discountCart(
     lines.map((l, i) => ({
       productId: l.productId, parentId: products[i]!.parentId, categoryId: products[i]!.promoCategoryId, quantity: l.quantity,
       unitPrice: unitPrices[i]!, discountAmount: l.discountAmount ?? '0', discountPercent: l.discountPercent,
+      options: (l.options ?? []).map((id) => ({ id, priceDelta: optionPrice.get(id)! })),
     })),
     promotions,
     { orderDiscount: order.orderDiscount, orderDiscountPercent: order.orderDiscountPercent, decimals },
   );
   const totals = calculateSale(
-    lines.map((l, i) => ({ productId: l.productId, quantity: l.quantity, unitPrice: unitPrices[i]!, lineDiscount: cart.lineDiscounts[i]!, taxRate: products[i]!.taxRate })),
+    lines.map((l, i) => ({ productId: l.productId, quantity: l.quantity, unitPrice: unitPrices[i]!, lineDiscount: cart.lineDiscounts[i]!, taxRate: taxRates[i]! })),
     cart.orderDiscount,
     { pricesIncludeTax: snap.pricesIncludeTax, decimals },
   );

@@ -193,8 +193,8 @@ export const promotions = pgTable(
     /** percent: discountValue is a percentage of the unit price; amount: off each unit, in base currency. */
     discountType: text().$type<'percent' | 'amount'>().notNull(),
     discountValue: money().notNull(),
-    /** all: every product; otherwise the products / categories in promotion_targets. */
-    appliesTo: text().$type<'all' | 'products' | 'categories'>().notNull().default('products'),
+    /** all: every product; otherwise the products / categories / options in promotion_targets (options: off the options' price). */
+    appliesTo: text().$type<'all' | 'products' | 'categories' | 'options'>().notNull().default('products'),
     startsOn: date(),
     endsOn: date(),
     /** Total discounted units across all sales; NULL = unlimited. */
@@ -222,8 +222,10 @@ export const promotionTargets = pgTable(
       .references(() => promotions.id, { onDelete: 'cascade' }),
     productId: uuid().references(() => products.id),
     categoryId: uuid().references(() => categories.id),
+    /** A removed option leaves the promotion. */
+    optionId: uuid().references(() => options.id, { onDelete: 'cascade' }),
   },
-  (t) => [index().on(t.promotionId), index().on(t.organizationId, t.productId), index().on(t.organizationId, t.categoryId)],
+  (t) => [index().on(t.promotionId), index().on(t.organizationId, t.productId), index().on(t.organizationId, t.categoryId), index().on(t.optionId)],
 );
 
 export const salePayments = pgTable(

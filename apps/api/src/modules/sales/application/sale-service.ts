@@ -101,6 +101,7 @@ export class SaleService {
       id: r.id, name: r.name, discountType: r.discountType, discountValue: r.discountValue, appliesTo: r.appliesTo,
       productIds: new Set(targets.filter((t) => t.promotionId === r.id && t.productId).map((t) => t.productId!)),
       categoryIds: new Set(targets.filter((t) => t.promotionId === r.id && t.categoryId).map((t) => t.categoryId!)),
+      optionIds: new Set(targets.filter((t) => t.promotionId === r.id && t.optionId).map((t) => t.optionId!)),
       remainingUnits: r.maxTotalUnits === null ? null : sub(r.maxTotalUnits, r.unitsUsed).toString(),
       maxUnitsPerSale: r.maxUnitsPerSale,
     }));
@@ -172,6 +173,7 @@ export class SaleService {
       input.lines.map((l, i) => ({
         productId: l.productId, parentId: products[i]!.parentId, quantity: l.quantity, unitPrice: unitPrices[i]!, discountAmount: l.discountAmount, discountPercent: l.discountPercent,
         categoryId: products[i]!.categoryId ?? (products[i]!.parentId ? (parentCategory.get(products[i]!.parentId!) ?? null) : null),
+        options: lineOptions[i]!.map((o) => ({ id: o.optionId, priceDelta: o.priceDelta })),
       })),
       await this.activePromotions(tx, businessDate, !!opts.lockPromotions),
       { orderDiscount: input.orderDiscount, orderDiscountPercent: input.orderDiscountPercent, decimals },
@@ -183,13 +185,19 @@ export class SaleService {
     const amountLeft = dec(cart.amountLeft);
     const loyalty = await this.loyaltyFor(tx, input, amountLeft, decimals, { lock: !!opts.lockLoyalty, clamp: !!opts.clampPoints });
 
+    // Tax per line: the item's own code, or the code of a chosen option that sets one (e.g. "Take away").
+    const lineTaxCodes = products.map((p, i) => {
+      const set = [...new Set(lineOptions[i]!.map((o) => o.taxCodeId).filter((x): x is string => !!x))];
+      if (set.length > 1) throw new BusinessRuleError(`The options chosen for "${p.name}" set different taxes`);
+      return set[0] ?? p.taxCodeId;
+    });
     let pricesIncludeTax = false;
-    let taxes = new Map<string, { taxCodeId: string | null; rate: string }>();
+    const lineTaxes: { taxCodeId: string | null; rate: string }[] = products.map(() => ({ taxCodeId: null, rate: '0' }));
     const resolver = getSaleTaxResolver();
     if (resolver && hasFeature(this.t, 'tax.engine')) {
-      const r = await resolver.resolve(tx, this.scope, products.map((p) => ({ id: p.id, taxCodeId: p.taxCodeId })), businessDate);
+      const r = await resolver.resolve(tx, this.scope, products.map((_, i) => ({ id: String(i), taxCodeId: lineTaxCodes[i]! })), businessDate);
       pricesIncludeTax = r.pricesIncludeTax;
-      taxes = r.byProduct;
+      products.forEach((_, i) => (lineTaxes[i] = r.byProduct.get(String(i)) ?? lineTaxes[i]!));
     }
     let totals = calculateSale(
       input.lines.map((l, i) => ({
@@ -197,7 +205,7 @@ export class SaleService {
         quantity: l.quantity,
         unitPrice: unitPrices[i]!,
         lineDiscount: lineDiscounts[i]!,
-        taxRate: taxes.get(l.productId)?.rate ?? '0',
+        taxRate: lineTaxes[i]!.rate,
       })),
       dec(orderDiscount).plus(loyalty.discount).plus(opts.extraDiscount ?? 0).toFixed(4),
       { pricesIncludeTax, decimals },
@@ -213,7 +221,7 @@ export class SaleService {
         const product = await this.repo(tx).serviceChargeProduct();
         let tax = { taxCodeId: null as string | null, rate: '0' };
         if (resolver && hasFeature(this.t, 'tax.engine')) tax = (await resolver.resolve(tx, this.scope, [{ id: product.id, taxCodeId: product.taxCodeId }], businessDate)).byProduct.get(product.id) ?? tax;
-        taxes.set(product.id, tax);
+        lineTaxes.push(tax);
         totals = calculateSale(
           [
             ...totals.lines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, lineDiscount: l.discountAmount, taxRate: l.taxRate })),
@@ -234,7 +242,7 @@ export class SaleService {
     const second = await this.secondCurrency(tx, businessDate);
     const earn = loyalty.rules && input.customerId ? pointsEarned(totals.total, loyalty.rules) : 0;
     const options = lineOptions.map((os, i) => ({ chosen: os, total: toMoney(optionTotals[i]!), note: input.lines[i]?.note ?? null }));
-    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals, options, priceChanged, businessDate, serviceCharge, loyalty: { ...loyalty, earn } };
+    return { totals, products, currency, decimals, pricesIncludeTax, lineTaxes, promos, manual, orderDiscount, second, originals, options, priceChanged, businessDate, serviceCharge, loyalty: { ...loyalty, earn } };
   }
 
   /**
@@ -392,11 +400,15 @@ export class SaleService {
       return [{ ...p, listPrice, taxRate: taxes.get(p.id)?.rate ?? '0', optionGroupIds: [] as string[] }];
     });
     // Item options (Advanced POS): active groups with their active options, and which products offer them.
-    let optionGroups: Awaited<ReturnType<OptionService['forTill']>>['groups'] = [];
+    type TillGroup = Awaited<ReturnType<OptionService['forTill']>>['groups'][number];
+    let optionGroups: (Omit<TillGroup, 'options'> & { options: (TillGroup['options'][number] & { taxRate: string | null })[] })[] = [];
     if (hasFeature(this.t, 'pos_advanced.options')) {
       const till = await new OptionService(this.scope).forTill(products.map((p) => p.id));
-      optionGroups = till.groups;
       for (const p of products) p.optionGroupIds = till.byProduct[p.id] ?? [];
+      // An option that taxes the item with another code carries that code's rate today.
+      const taxed = till.groups.flatMap((g) => g.options.filter((o) => o.taxCodeId).map((o) => ({ id: o.id, taxCodeId: o.taxCodeId })));
+      const rates = resolver && hasFeature(this.t, 'tax.engine') && taxed.length ? (await resolver.resolve(db, this.scope, taxed, businessDate)).byProduct : new Map<string, { rate: string }>();
+      optionGroups = till.groups.map((g) => ({ ...g, options: g.options.map((o) => ({ ...o, taxRate: o.taxCodeId ? (rates.get(o.id)?.rate ?? '0') : null })) }));
     }
     const promoRepo = new PromotionRepository(db, this.t.organizationId);
     const promoRows = await promoRepo.activeOn(businessDate);
@@ -405,6 +417,7 @@ export class SaleService {
       id: r.id, name: r.name, discountType: r.discountType, discountValue: r.discountValue, appliesTo: r.appliesTo, endsOn: r.endsOn,
       productIds: targets.filter((t) => t.promotionId === r.id && t.productId).map((t) => t.productId!),
       categoryIds: targets.filter((t) => t.promotionId === r.id && t.categoryId).map((t) => t.categoryId!),
+      optionIds: targets.filter((t) => t.promotionId === r.id && t.optionId).map((t) => t.optionId!),
       remainingUnits: r.maxTotalUnits === null ? null : sub(r.maxTotalUnits, r.unitsUsed).toString(),
       maxUnitsPerSale: r.maxUnitsPerSale,
     }));
@@ -680,7 +693,7 @@ export class SaleService {
           quantity: toQuantity(l.quantity),
           unitPrice: toMoney(l.unitPrice),
           discountAmount: l.discountAmount,
-          taxCodeId: priced.taxes.get(l.productId)?.taxCodeId ?? null,
+          taxCodeId: priced.lineTaxes[i]?.taxCodeId ?? null,
           taxRate: l.taxRate,
           taxAmount: l.taxAmount,
           netAmount: l.netAmount,

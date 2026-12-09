@@ -155,6 +155,13 @@
       "when": 1796829515092,
       "tag": "0021_restaurant_extras",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796831009779,
+      "tag": "0022_option_promotions_tax",
+      "breakpoints": true
     }
   ]
 }

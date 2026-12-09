@@ -126,6 +126,8 @@ export const options = pgTable(
     isDefault: boolean().notNull().default(false),
     active: boolean().notNull().default(true),
     sortOrder: integer().notNull().default(0),
+    /** When chosen, the item is taxed with this code instead of its own (e.g. "Take away"). */
+    taxCodeId: uuid().references(() => taxCodes.id),
   },
   (t) => [index().on(t.groupId)],
 );

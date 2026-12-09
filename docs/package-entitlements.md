@@ -54,7 +54,7 @@ Three plans (migration `0019`, rules in `docs/plans/three-plans.md`): **Free**, 
 | reports.basic | ✓ | | | |
 | crm.customers (profiles, purchase history, CSV import/export, customer at the till) | ✓ | | | |
 | pos_advanced.offline (sell without internet; sales sync later) | | ✓ | ✓ | |
-| pos_advanced.options (item options such as size and toppings, a note per item, options report) | | ✓ | ✓ | |
+| pos_advanced.options (item options such as size and toppings, a note per item, options report, promotions on options, tax by option) | | ✓ | ✓ | |
 | pos_advanced.tables (tables by area and on a floor plan, open bills shared across devices, pay a bill whole, by item or split evenly, merge bills, service charge and tips) | | ✓ | ✓ | |
 | pos_advanced.hardware (USB receipt printer, cash drawer, kitchen and bar tickets) | | ✓ | ✓ | |
 | pos_advanced.recipes (recipes and option ingredients; selling uses up ingredients) | | ✓ | ✓ | |
@@ -80,6 +80,8 @@ Item options are the second piece (`pos_advanced.options`). Migration `0014` add
 Tables and open bills are the third piece (`pos_advanced.tables`). Migration `0015` adds the feature to the existing Advanced POS plan and `tables.manage` (Admin and Manager roles). Anyone who can sell (`sales.create`) opens, adds to, moves, pays and cancels bills. When the add-on ends, bills already open can still be listed, paid (items at their own price, without options) and cancelled; new bills cannot be opened or changed. Rules: `docs/plans/tables-open-orders.md`.
 
 Printers and cash drawer are the fourth piece (`pos_advanced.hardware`). Migration `0016` adds the feature to the existing Advanced POS plan, `drawer.open` (Cashier, Manager, Admin: open the drawer without a sale, logged with a reason) and `printers.manage` (Manager, Admin: kitchen and bar stations). Anyone who can sell sends bills to the kitchen and sees today's tickets. When the add-on ends the till prints with the print dialog again, no tickets are made, and the drawer cannot be opened without a sale. Rules: `docs/plans/printers-drawers.md`.
+
+Promotions on options and tax by option are part of `pos_advanced.options` (migration `0022`). Rules: `docs/plans/option-extras.md`.
 
 Restaurant extras (floor plan, merging bills, split evenly, service charge, tips) are part of `pos_advanced.tables` (migration `0021` updates its description; no new feature). Rules: `docs/plans/restaurant-extras.md`.
 

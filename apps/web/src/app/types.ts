@@ -35,10 +35,14 @@ export interface SaleLineOption { optionId: string | null; groupName: string; op
 /** Item options (Advanced POS): a group of choices as managed in Products → Item options. */
 export interface OptionGroup {
   id: string; name: string; minSelect: number; maxSelect: number; active: boolean; productCount: number;
-  options: { id: string; groupId: string; name: string; priceDelta: string; isDefault: boolean; active: boolean; sortOrder: number }[];
+  options: { id: string; groupId: string; name: string; priceDelta: string; isDefault: boolean; active: boolean; sortOrder: number; taxCodeId?: string | null }[];
 }
 /** What the till offers: active groups with active options, and the groups each product offers in order. */
-export interface TillOptionGroup { id: string; name: string; minSelect: number; maxSelect: number; options: { id: string; name: string; priceDelta: string; isDefault: boolean }[] }
+export interface TillOptionGroup {
+  id: string; name: string; minSelect: number; maxSelect: number;
+  /** taxCodeId: the option taxes the item with this code; taxRate (offline catalogue): that code's rate today. */
+  options: { id: string; name: string; priceDelta: string; isDefault: boolean; taxCodeId?: string | null; taxRate?: string | null }[];
+}
 export interface TillOptions { groups: TillOptionGroup[]; byProduct: Record<string, string[]> }
 /** Tables and open bills (Advanced POS). */
 export interface DiningTable {

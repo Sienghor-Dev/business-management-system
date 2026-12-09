@@ -1,7 +1,7 @@
 import type { PromotionInput } from '@bms/contracts';
-import { BusinessRuleError, NotFoundError, dec, toBusinessDate } from '@bms/shared';
+import { BusinessRuleError, FeatureLockedError, NotFoundError, dec, toBusinessDate } from '@bms/shared';
 import { audit } from '../../../shared/audit';
-import type { ServiceScope } from '../../../shared/context';
+import { hasFeature, type ServiceScope } from '../../../shared/context';
 import { PromotionRepository } from '../infrastructure/promotion-repository';
 
 /** Where a promotion stands today, for lists and the POS. */
@@ -40,11 +40,15 @@ export class PromotionService {
   private async checkTargets(repo: PromotionRepository, input: PromotionInput) {
     const productIds = input.appliesTo === 'products' ? [...new Set(input.productIds)] : [];
     const categoryIds = input.appliesTo === 'categories' ? [...new Set(input.categoryIds)] : [];
-    const [products, categories] = await Promise.all([repo.existingProducts(productIds), repo.existingCategories(categoryIds)]);
+    const optionIds = input.appliesTo === 'options' ? [...new Set(input.optionIds)] : [];
+    // Promotions on options ("free topping") belong to item options (Pro).
+    if (optionIds.length && !hasFeature(this.scope.tenant, 'pos_advanced.options')) throw new FeatureLockedError('Item options');
+    const [products, categories, opts] = await Promise.all([repo.existingProducts(productIds), repo.existingCategories(categoryIds), repo.existingOptions(optionIds)]);
     // Ids from another business are simply "not found" (tenant isolation).
     if (productIds.some((id) => !products.has(id))) throw new NotFoundError('Product');
     if (categoryIds.some((id) => !categories.has(id))) throw new NotFoundError('Category');
-    return { productIds, categoryIds };
+    if (optionIds.some((id) => !opts.has(id))) throw new NotFoundError('Option');
+    return { productIds, categoryIds, optionIds };
   }
 
   private values(input: PromotionInput) {
@@ -60,7 +64,7 @@ export class PromotionService {
       const repo = this.repo(tx);
       const targets = await this.checkTargets(repo, input);
       const row = await repo.insert({ ...this.values(input), createdBy: this.scope.tenant.userId });
-      await repo.replaceTargets(row.id, targets.productIds, targets.categoryIds);
+      await repo.replaceTargets(row.id, targets.productIds, targets.categoryIds, targets.optionIds);
       await audit(tx, this.scope, { action: 'promotion.created', entityType: 'promotion', entityId: row.id, summary: `Promotion "${input.name}" created`, changes: input as unknown as Record<string, unknown> });
       return row.id;
     });
@@ -77,7 +81,7 @@ export class PromotionService {
       }
       const targets = await this.checkTargets(repo, input);
       await repo.update(id, this.values(input));
-      await repo.replaceTargets(id, targets.productIds, targets.categoryIds);
+      await repo.replaceTargets(id, targets.productIds, targets.categoryIds, targets.optionIds);
       await audit(tx, this.scope, { action: 'promotion.updated', entityType: 'promotion', entityId: id, summary: `Promotion "${input.name}" updated`, changes: input as unknown as Record<string, unknown> });
     });
     return this.get(id);
