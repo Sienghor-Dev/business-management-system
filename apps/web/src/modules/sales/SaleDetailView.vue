@@ -63,6 +63,8 @@ const OFFLINE_FLAG: Record<string, string> = {
   price_changed: 'a price changed while offline',
   total_differs: 'the total differs from what the till charged',
   register_closed: 'the register was closed before it synced',
+  points_short: 'the customer no longer had the points used',
+  void_failed: 'it was voided on the till but could not be voided when it synced',
 };
 </script>
 <template>

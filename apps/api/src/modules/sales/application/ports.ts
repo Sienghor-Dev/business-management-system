@@ -35,6 +35,20 @@ export interface LoyaltyProgram {
   /** The customer's points; `lock` holds the customer row until the sale's transaction ends. */
   balance(tx: DbExecutor, scope: ServiceScope, customerId: string, opts: { lock: boolean }): Promise<number | null>;
 }
+/** Customers — implemented by CRM: one added on a till while offline, created when its sale arrives. */
+export interface CustomerDirectory {
+  /**
+   * The customer for an offline-added one: the existing customer with that id, else the one who already has
+   * the phone number, else a new customer under that id.
+   */
+  ensure(tx: DbExecutor, scope: ServiceScope, c: { id: string; name: string; phone: string | null }): Promise<{ id: string; name: string; created: boolean }>;
+}
+let customers: CustomerDirectory | null = null;
+export const registerCustomerDirectory = (d: CustomerDirectory) => {
+  customers = d;
+};
+export const getCustomerDirectory = () => customers;
+
 let loyalty: LoyaltyProgram | null = null;
 export const registerLoyaltyProgram = (p: LoyaltyProgram) => {
   loyalty = p;

@@ -18,7 +18,7 @@ import { ingredientShare } from '../domain/refund-apportionment';
 import { convertWith, lookupExchangeRate, type FoundRate } from '../../currency/infrastructure/exchange-rates';
 import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
-import { getCashSessionLocator, getLoyaltyProgram, getSaleTaxResolver } from './ports';
+import { getCashSessionLocator, getCustomerDirectory, getLoyaltyProgram, getSaleTaxResolver } from './ports';
 import { SaleRepository } from '../infrastructure/sale-repository';
 import { OfflineSaleRepository, OfflineSnapshotRepository } from '../infrastructure/offline-sale-repository';
 import { OpenOrderRepository, type OrderLineRow, type OrderRow } from '../infrastructure/open-order-repository';
@@ -34,6 +34,11 @@ const inSecond = (amount: ReturnType<typeof dec>, currency: string) => roundCash
 const OFFLINE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 /** A device clock a little ahead of the server's is tolerated. */
 const OFFLINE_CLOCK_SKEW_MS = 10 * 60 * 1000;
+/** A void or refund done offline is refused when its time is in the future or more than 3 days ago, like a sale. */
+function assertOfflineTime(at: Date, what: string) {
+  if (at.getTime() > Date.now() + OFFLINE_CLOCK_SKEW_MS) throw new BusinessRuleError(`The ${what}'s time is in the future: check the device's clock`);
+  if (Date.now() - at.getTime() > OFFLINE_MAX_AGE_MS) throw new BusinessRuleError(`The ${what} is more than 3 days old`);
+}
 /** The server has kept an offline sale it could not record; the till can let go of it. */
 const refused = (issueId: string, reason: string) => new BusinessRuleError(`Offline sale kept for a manager to review: ${reason}`, { issueId, reason }, 'OFFLINE_SALE_REFUSED');
 
@@ -183,7 +188,7 @@ export class SaleService {
     // Loyalty (CRM): points used on this sale become an order discount worth points × point value. They are
     // the customer's own credit, so a cashier may use them without the discount permission.
     const amountLeft = dec(cart.amountLeft);
-    const loyalty = await this.loyaltyFor(tx, input, amountLeft, decimals, { lock: !!opts.lockLoyalty, clamp: !!opts.clampPoints });
+    const loyalty = await this.loyaltyFor(tx, input, amountLeft, decimals, { lock: !!opts.lockLoyalty, clamp: !!opts.clampPoints, offline: !!opts.offline });
 
     // Tax per line: the item's own code, or the code of a chosen option that sets one (e.g. "Take away").
     const lineTaxCodes = products.map((p, i) => {
@@ -268,13 +273,15 @@ export class SaleService {
    * many of the requested points as it can, so the till can ask for "all my points"; a sale must ask for
    * exactly what is allowed — the till sends what its fresh quote applied.
    */
-  private async loyaltyFor(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, amountLeft: ReturnType<typeof dec>, decimals: number, opts: { lock: boolean; clamp: boolean }) {
+  private async loyaltyFor(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, amountLeft: ReturnType<typeof dec>, decimals: number, opts: { lock: boolean; clamp: boolean; offline?: boolean }) {
     const program = getLoyaltyProgram();
     const rules = input.customerId && program ? await program.rules(tx, this.scope) : null;
     const balance = rules && input.customerId ? await program!.balance(tx, this.scope, input.customerId, { lock: opts.lock }) : null;
     const maxRedeem = rules && balance !== null ? maxRedeemablePoints(balance, amountLeft, rules) : 0;
     const requested = input.redeemPoints ?? 0;
-    const redeem = opts.clamp ? (rules && Math.min(requested, maxRedeem) >= Math.max(1, rules.minRedeemPoints) ? Math.min(requested, maxRedeem) : 0) : requested;
+    // A quote uses as many as allowed; an offline sale uses what the customer still has (they may have used
+    // points elsewhere since the till's copy was saved): the rest of that discount is covered and flagged.
+    const redeem = opts.clamp || opts.offline ? (rules && Math.min(requested, maxRedeem) >= Math.max(1, rules.minRedeemPoints) ? Math.min(requested, maxRedeem) : 0) : requested;
     if (redeem > 0) {
       if (!input.customerId) throw new BusinessRuleError('Choose the customer whose points are used');
       if (!hasFeature(this.t, 'crm.loyalty')) throw new FeatureLockedError('Loyalty points');
@@ -285,7 +292,7 @@ export class SaleService {
       if (redeem > maxRedeem) throw new BusinessRuleError(`At most ${maxRedeem} points can be used on this sale`);
     }
     const discount = redeem && rules ? toMoney(redemptionValue(redeem, rules, decimals)) : '0.0000';
-    return { rules, balance, maxRedeem, redeem, discount };
+    return { rules, balance, maxRedeem, redeem, discount, short: redeem < requested };
   }
 
   async complete(input: CompleteSaleInput, idempotencyKey?: string | null) {
@@ -320,7 +327,7 @@ export class SaleService {
   private async completeOffline(input: CompleteSaleInput & { offline: OfflineSaleInfo }, idempotencyKey?: string | null) {
     if (!idempotencyKey) throw new BusinessRuleError('An offline sale must be sent with its Idempotency-Key');
     const existing = await this.repo().findByIdempotencyKey(idempotencyKey);
-    if (existing) return { ...(await this.get(existing.id)), replayed: true };
+    if (existing) return this.afterOffline(existing.id, input.offline, true);
     const offline = this.offlineRepo();
     const known = await offline.findIssueByKey(idempotencyKey);
     if (known) throw refused(known.id, known.reason);
@@ -336,12 +343,12 @@ export class SaleService {
     if (!reason) {
       try {
         const saleId = await this.insertSale(input, idempotencyKey, soldAt);
-        return { ...(await this.get(saleId)), replayed: false };
+        return this.afterOffline(saleId, input.offline, false);
       } catch (err) {
         const pg = findPgError(err);
         if (pg?.code === '23505' && (pg.constraint_name ?? pg.constraint) === 'sales_idempotency') {
           const winner = await this.repo().findByIdempotencyKey(idempotencyKey);
-          if (winner) return { ...(await this.get(winner.id)), replayed: true };
+          if (winner) return this.afterOffline(winner.id, input.offline, true);
         }
         if (!(err instanceof AppError)) throw err;
         reason = err.message;
@@ -364,6 +371,35 @@ export class SaleService {
       return row;
     });
     throw refused(issue.id, issue.reason);
+  }
+
+  /**
+   * An offline sale the cashier voided on the device before it was sent is voided as of that moment. If it
+   * cannot be (no void permission, a refund since …), the sale stays and is flagged for a manager.
+   */
+  private async afterOffline(saleId: string, info: OfflineSaleInfo, replayed: boolean) {
+    if (info.voided) {
+      let failed = !can(this.t, 'sales.void');
+      if (!failed) {
+        try {
+          await this.void(saleId, info.voided.reason, { at: info.voided.at });
+        } catch (err) {
+          if (!(err instanceof AppError)) throw err;
+          failed = true;
+        }
+      }
+      if (failed) {
+        await this.scope.db.transaction(async (tx) => {
+          const sale = await this.lockSale(tx, saleId);
+          const flags = sale.offlineFlags ?? [];
+          if (!flags.includes('void_failed')) {
+            await this.offlineRepo(tx).flag(saleId, [...flags, 'void_failed']);
+            await this.offlineRepo(tx).notifyReview();
+          }
+        });
+      }
+    }
+    return { ...(await this.get(saleId)), replayed };
   }
 
   private offlineRepo(db: DbExecutor = this.scope.db) {
@@ -423,9 +459,12 @@ export class SaleService {
     }));
     const second = await this.secondCurrency(db, businessDate);
     const customers = hasFeature(this.t, 'crm.customers') && can(this.t, 'customers.view') ? await snap.customers() : [];
+    // Points can be used offline from the saved balances, priced with these rules.
+    const program = getLoyaltyProgram();
+    const loyalty = customers.length && program && hasFeature(this.t, 'crm.loyalty') ? await program.rules(db, this.scope) : null;
     return {
       generatedAt: new Date().toISOString(), businessDate, currency, timezone: this.t.organization.timezone, pricesIncludeTax,
-      products, categories, promotions, customers, optionGroups,
+      products, categories, promotions, customers, optionGroups, loyalty,
       second: { currency: second.currency, rate: second.rate, perBase: second.perBase, rateDate: second.rateDate },
     };
   }
@@ -537,15 +576,25 @@ export class SaleService {
     const orgId = this.t.organizationId;
     const offline = saleInput.offline;
     return this.scope.db.transaction(async (tx) => {
-      const { input, bill } = await this.withOpenOrder(tx, saleInput, true);
+      const opened = await this.withOpenOrder(tx, saleInput, true);
+      const bill = opened.bill;
+      let input = opened.input;
+      // A customer added on the till while offline arrives with the sale (or is matched by phone).
+      if (input.newCustomer) {
+        if (!offline) throw new BusinessRuleError('Add the customer first: new customers come with offline sales only');
+        if (!hasFeature(this.t, 'crm.customers')) throw new FeatureLockedError('Customer profiles');
+        if (!can(this.t, 'customers.create') && !can(this.t, 'customers.manage')) throw new ForbiddenError('Adding customers requires the "customers.create" permission');
+        const c = await getCustomerDirectory()!.ensure(tx, this.scope, { id: input.newCustomer.id, name: input.newCustomer.name, phone: input.newCustomer.phone ?? null });
+        input = { ...input, customerId: c.id };
+      }
       const location = await resolveLocation(tx, orgId, bill ? bill.order.locationId : input.locationId);
-      if (offline && (input.redeemPoints ?? 0) > 0) throw new BusinessRuleError('Loyalty points cannot be used offline');
       let priced = await this.price(tx, input, { lockPromotions: true, lockLoyalty: true, at: soldAt, offline: !!offline });
       // Offline: the customer paid what the till showed. If the server's total is higher (a promotion ran
       // out or changed while the till was offline), the difference becomes a discount; either way it is flagged.
       const flags: string[] = [];
       if (offline) {
         if (priced.priceChanged) flags.push('price_changed');
+        if (priced.loyalty.short) flags.push('points_short');
         if (!dec(priced.totals.total).eq(offline.chargedTotal)) {
           flags.push('total_differs');
           const over = sub(priced.totals.total, offline.chargedTotal);
@@ -590,7 +639,6 @@ export class SaleService {
       const defaultChange = currency === 'KHR' || (second.currency === 'KHR' && second.rate) ? 'KHR' : currency;
       const change = makeChange(applied.change, { base: currency, second: second.currency, secondRate: second.rate, secondPerBase: second.perBase, changeIn: input.changeIn ?? defaultChange });
       if (gt(applied.balanceDue, 0)) {
-        if (offline) throw new BusinessRuleError('Pay later is not available offline, and the payments do not cover the total');
         if (!hasFeature(this.t, 'finance.receivables')) throw new FeatureLockedError('Customers & receivables');
         if (!input.customerId) throw new BusinessRuleError('Select a customer for a credit sale');
       }
@@ -760,16 +808,20 @@ export class SaleService {
   }
 
   /** Void (cancel) a sale on its business day: full reversal of stock, never a delete. */
-  async void(id: string, reason: string) {
+  /** `at`: voided on a till while offline, sent later (same rules, as of that moment; sending it again is harmless). */
+  async void(id: string, reason: string, opts: { at?: string } = {}) {
+    const at = opts.at ? new Date(opts.at) : null;
+    if (at) assertOfflineTime(at, 'void');
     await this.scope.db.transaction(async (tx) => {
       const sale = await this.lockSale(tx, id);
+      if (at && sale.status === 'voided') return;
       if (sale.status !== 'completed') throw new ConflictError('This sale has already been voided');
       if (gt(sale.refundedTotal, 0)) throw new BusinessRuleError('Sales with refunds cannot be voided; refund the remaining items instead');
       // Customer payments are separate documents with their own journal entries; a void would strand them (F-08).
       if (gt(sale.amountPaid, await this.repo(tx).paidAtSale(id))) {
         throw new BusinessRuleError('The customer has already paid part of this credit sale. Refund the items instead of voiding the sale.');
       }
-      const today = toBusinessDate(new Date(), this.t.organization.timezone);
+      const today = toBusinessDate(at ?? new Date(), this.t.organization.timezone);
       if (sale.businessDate !== today) throw new BusinessRuleError('Only sales from today can be voided. Use a refund for earlier sales.');
       if (sale.cashierId !== this.t.userId && !can(this.t, 'sales.view_all')) throw new ForbiddenError("You cannot void another cashier's sale");
       const lines = await this.repo(tx).lines(id);
@@ -805,7 +857,7 @@ export class SaleService {
           referenceNo: sale.saleNo,
         }))],
       );
-      await this.repo(tx).update(id, { status: 'voided', voidedAt: new Date(), voidedBy: this.t.userId, voidReason: reason });
+      await this.repo(tx).update(id, { status: 'voided', voidedAt: at ?? new Date(), voidedBy: this.t.userId, voidReason: reason });
       await audit(tx, this.scope, { action: 'sale.voided', entityType: 'sale', entityId: id, summary: `Sale ${sale.saleNo} voided: ${reason}` });
       await publish(tx, this.scope, 'sale.voided', { saleId: id });
     });
@@ -813,8 +865,30 @@ export class SaleService {
   }
 
   /** Return items from a completed sale; optionally restock them at their original cost. */
-  async refund(id: string, input: { reason: string; restock: boolean; method: string; lines: { saleLineId: string; quantity: string }[] }) {
-    const refundId = await this.scope.db.transaction(async (tx) => {
+  async refund(id: string, input: { reason: string; restock: boolean; method: string; lines: { saleLineId: string; quantity: string }[]; offline?: { at: string } }, idempotencyKey?: string | null) {
+    // The same key again (a lost answer, or a refund made offline sent twice) is the same refund.
+    if (idempotencyKey) {
+      const known = await this.repo().findRefundByKey(idempotencyKey);
+      if (known) return known;
+    }
+    const at = input.offline ? new Date(input.offline.at) : null;
+    if (at) assertOfflineTime(at, 'refund');
+    let refundId: string;
+    try {
+      refundId = await this.insertRefund(id, input, at, idempotencyKey ?? null);
+    } catch (err) {
+      const pg = findPgError(err);
+      if (idempotencyKey && pg?.code === '23505' && (pg.constraint_name ?? pg.constraint) === 'sale_refunds_idempotency') {
+        const winner = await this.repo().findRefundByKey(idempotencyKey);
+        if (winner) return winner;
+      }
+      throw err;
+    }
+    return (await this.repo().findRefund(refundId))!;
+  }
+
+  private insertRefund(id: string, input: { reason: string; restock: boolean; method: string; lines: { saleLineId: string; quantity: string }[] }, at: Date | null, idempotencyKey: string | null) {
+    return this.scope.db.transaction(async (tx) => {
       const sale = await this.lockSale(tx, id);
       if (sale.status !== 'completed') throw new BusinessRuleError('Voided sales cannot be refunded');
       if (input.method === 'credit') throw new BusinessRuleError('Choose how the refund is paid out');
@@ -846,7 +920,12 @@ export class SaleService {
       if (payout.gt(dec(sale.amountPaid).minus(alreadyPaidOut))) throw new BusinessRuleError('Refund exceeds the amount the customer has paid on this sale');
       const refundNo = await nextDocumentNumber(tx, this.t.organizationId, 'refund');
       const locator = getCashSessionLocator();
-      const cashSessionId = locator && input.method === 'cash' && payout.gt(0) && hasFeature(this.t, 'finance.cash_closing') ? await locator.openSessionFor(tx, this.scope) : null;
+      // Cash paid out goes to the register open now; one done offline, to the register open then (if still open).
+      let cashSessionId: string | null = null;
+      if (locator && input.method === 'cash' && payout.gt(0) && hasFeature(this.t, 'finance.cash_closing')) {
+        const then = at ? await locator.sessionAt(tx, this.scope, at) : null;
+        cashSessionId = at ? (then?.open ? then.id : null) : await locator.openSessionFor(tx, this.scope);
+      }
       const refund = await repo.insertRefund(
         {
           saleId: id,
@@ -860,7 +939,9 @@ export class SaleService {
           receivableCredit: toMoney(receivableCredit),
           costTotal: toMoney(sum(computed.map((c) => c.cost))),
           cashSessionId,
-          businessDate: toBusinessDate(new Date(), this.t.organization.timezone),
+          businessDate: toBusinessDate(at ?? new Date(), this.t.organization.timezone),
+          idempotencyKey,
+          refundedOfflineAt: at,
           createdBy: this.t.userId,
         },
         computed.map((c) => ({
@@ -905,7 +986,6 @@ export class SaleService {
       await publish(tx, this.scope, 'sale.refunded', { saleId: id, refundId: refund.id });
       return refund.id;
     });
-    return (await this.repo().findRefund(refundId))!;
   }
 
   async get(id: string) {

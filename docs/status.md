@@ -119,3 +119,6 @@ Tables laid out on a **floor plan** per area (drag or arrow keys, size, square o
 
 ## Item-option extras ✅ (branch `feature-backlog`)
 **Promotions on options**: a promotion can apply to item options, taking its discount off the price they add ("free pearls" = 100% off Pearls); still one promotion per item, the best. **Tax by option**: an option can tax the item with another code (Take away zero-rated); two options setting different codes are refused. Both priced identically offline. Inside Pro feature `pos_advanced.options`, migration `0022`. Plan: `docs/plans/option-extras.md`.
+
+## More offline ✅ (branch `feature-backlog`)
+Offline the till now also **adds new customers** (created with their first sale, or matched by phone), sells on **pay later**, uses **loyalty points** (priced from the saved balance; points gone meanwhile become a flagged discount), **voids** a sale still waiting or one already recorded today, **refunds** from today's recorded sales (once per key, dated when done), and keeps **editing the open bill** (saved on reconnect; changes merged onto a newer copy instead of lost). Inside Pro feature `pos_advanced.offline`, migration `0023`. Plan: `docs/plans/offline-more.md`.

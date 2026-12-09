@@ -6,6 +6,7 @@ import { online } from '@/app/connectivity';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { DiningTable, OpenBill, OpenBillLine, OpenBillSummary, Product } from '@/app/types';
+import { rebaseLines } from './rebase';
 
 /** An item as the bill stores it (the till's cart line without its product details). */
 export interface BillLineBody { productId: string; quantity: string; discountAmount?: string; discountPercent?: string; options?: string[]; note?: string }
@@ -26,6 +27,8 @@ export function useOpenBill<L>(opts: {
   body: ComputedRef<BillLineBody[]>;
   /** A cart line for a bill item. */
   toLine: (line: OpenBillLine, product: Product) => L;
+  /** The same cart line at another quantity (merging this till's changes onto a newer copy of the bill). */
+  withQuantity: (line: L, quantity: string) => L;
 }) {
   const session = useSession();
   const toast = useToast();
@@ -89,8 +92,20 @@ export function useOpenBill<L>(opts: {
     if (!(e instanceof ApiError) || e.status !== 409 || !reason) return false;
     const id = bill.value?.id;
     if (reason === 'stale_bill' && id) {
-      toast.warning('Bill updated on another device', 'It has been reloaded. Check it and make your change again.');
-      await load(id);
+      // Changes made here (offline, or while another device saved) go on top of the bill as it is now.
+      const base = lastSaved ? (JSON.parse(lastSaved) as BillLineBody[]) : [];
+      const local = opts.body.value.map((l) => ({ ...l }));
+      const localCart = [...opts.cart.value];
+      if (!(await load(id))) return true;
+      const plan = rebaseLines(base, local, opts.body.value);
+      const serverCart = [...opts.cart.value];
+      opts.cart.value = plan.map((p) => opts.withQuantity(p.from === 'server' ? serverCart[p.index]! : localCart[p.index]!, p.quantity));
+      if (dirty.value) {
+        toast.info('Bill updated on another device', 'Your changes were added to it. Check the bill.');
+        schedule();
+      } else {
+        toast.warning('Bill updated on another device', 'It has been reloaded.');
+      }
     } else {
       toast.warning(errorMessage(e), 'Back to a new sale.');
       exit();
@@ -127,6 +142,13 @@ export function useOpenBill<L>(opts: {
     timer = setTimeout(() => void save(), SAVE_DELAY_MS);
   }
   watch(opts.body, () => dirty.value && online.value && schedule(), { deep: true });
+  // Offline, the bill keeps changing on this till; the changes are saved when the connection returns.
+  watch(online, (on) => {
+    if (on && dirty.value) {
+      saveFailed.value = false;
+      schedule();
+    }
+  });
   /** Save now (before paying, moving, …); false if it could not be saved. */
   async function flush() {
     clearTimeout(timer);

@@ -162,6 +162,13 @@
       "when": 1796831009779,
       "tag": "0022_option_promotions_tax",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796831636921,
+      "tag": "0023_offline_returns",
+      "breakpoints": true
     }
   ]
 }

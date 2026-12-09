@@ -61,7 +61,8 @@ server answers 402 and the till keeps the sale until it is renewed.
 ## Not in this piece
 
 Tables, item options/add-ons, receipt printers and cash drawers, offline refunds/voids, offline new
-customers. Each is a separate, smaller piece afterwards.
+customers. Each is a separate, smaller piece afterwards (refunds, voids, new customers, pay later, points and
+open-bill edits offline: docs/plans/offline-more.md).
 
 ## Tests
 

@@ -1,7 +1,8 @@
 import { subscribe } from '../shared/events';
 import { CashSessionRepository } from './cash/infrastructure/cash-session-repository';
 import { ensureSessionDrawers } from './cash/application/cash-session-service';
-import { registerCashSessionLocator, registerLoyaltyProgram, registerSaleTaxResolver } from './sales/application/ports';
+import { registerCashSessionLocator, registerCustomerDirectory, registerLoyaltyProgram, registerSaleTaxResolver } from './sales/application/ports';
+import { customerDirectory } from './crm/application/customer-service';
 import { loyaltyHandlers, loyaltyProgram } from './crm/application/loyalty-service';
 import { saleTaxResolver } from './tax/infrastructure/tax-rate-resolver';
 import { postSaleCompleted, postSaleRefunded, postSaleVoided, postStockValueChange } from './finance/application/operational-postings';
@@ -52,6 +53,7 @@ export function registerModuleIntegrations() {
 
   registerSaleTaxResolver(saleTaxResolver);
   registerLoyaltyProgram(loyaltyProgram);
+  registerCustomerDirectory(customerDirectory);
   registerCashSessionLocator({
     openSessionFor: async (tx, scope) => {
       const id = await new CashSessionRepository(tx, scope.tenant.organizationId).openSessionIdFor(scope.tenant.userId);

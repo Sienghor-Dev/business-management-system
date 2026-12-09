@@ -137,6 +137,11 @@ export class SaleRepository extends TenantRepository {
     return refund!;
   }
 
+  async findRefundByKey(key: string) {
+    const [r] = await this.db.select().from(tables.saleRefunds).where(and(eq(tables.saleRefunds.idempotencyKey, key), eq(tables.saleRefunds.organizationId, this.organizationId)));
+    return r ?? null;
+  }
+
   async findRefund(id: string) {
     const [r] = await this.db.select().from(tables.saleRefunds).where(and(eq(tables.saleRefunds.id, id), eq(tables.saleRefunds.organizationId, this.organizationId)));
     return r ?? null;

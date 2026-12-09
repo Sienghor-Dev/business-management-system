@@ -21,6 +21,8 @@ const FLAG: Record<string, string> = {
   price_changed: 'Price changed while offline',
   total_differs: 'Total differs from what the till charged',
   register_closed: 'Register was closed before it synced',
+  points_short: 'Customer no longer had the points used',
+  void_failed: 'Voided on the till, but could not be voided here',
 };
 const methodLabel: Record<string, string> = { cash: 'Cash', card: 'Card', bank_transfer: 'Transfer', qr: 'KHQR', other: 'Other', credit: 'Pay later' };
 

@@ -21,8 +21,9 @@ export function useOfflineSelling() {
   async function sync() {
     if (!pending.value.length || !online.value) return;
     const r = await syncPending();
-    if (r.sent) {
-      toast.success('Offline sales sent', `${r.sent} sale${r.sent === 1 ? '' : 's'} recorded.`);
+    if (r.sent || r.returns) {
+      const parts = [r.sent ? `${r.sent} sale${r.sent === 1 ? '' : 's'}` : '', r.returns ? `${r.returns} void${r.returns === 1 ? '' : 's'} or refund${r.returns === 1 ? '' : 's'}` : ''].filter(Boolean);
+      toast.success(r.sent ? 'Offline sales sent' : 'Offline voids and refunds sent', `${parts.join(' and ')} recorded.`);
       qc.invalidateQueries({ queryKey: [session.organizationId, 'sales'] });
       qc.invalidateQueries({ queryKey: [session.organizationId, 'products'] });
       qc.invalidateQueries({ queryKey: [session.organizationId, 'dashboard'] });

@@ -53,7 +53,7 @@ Three plans (migration `0019`, rules in `docs/plans/three-plans.md`): **Free**, 
 | sales.pos / sales.refunds | ✓ | | | |
 | reports.basic | ✓ | | | |
 | crm.customers (profiles, purchase history, CSV import/export, customer at the till) | ✓ | | | |
-| pos_advanced.offline (sell without internet; sales sync later) | | ✓ | ✓ | |
+| pos_advanced.offline (sell without internet; sales sync later; voids, refunds, new customers, pay later and points offline) | | ✓ | ✓ | |
 | pos_advanced.options (item options such as size and toppings, a note per item, options report, promotions on options, tax by option) | | ✓ | ✓ | |
 | pos_advanced.tables (tables by area and on a floor plan, open bills shared across devices, pay a bill whole, by item or split evenly, merge bills, service charge and tips) | | ✓ | ✓ | |
 | pos_advanced.hardware (USB receipt printer, cash drawer, kitchen and bar tickets) | | ✓ | ✓ | |

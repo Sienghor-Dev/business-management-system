@@ -136,10 +136,11 @@ describe('offline selling', () => {
     expect([after.flagged.length, after.issues.length]).toEqual([2, 3]);
   });
 
-  it('cannot use loyalty points offline', async () => {
+  it('records points the customer no longer has as a discount, and flags it', async () => {
+    // No points programme any more (or the points were used elsewhere): the sale is kept, the points are not.
     const c = ok(await owner.post('/customers', { name: 'Points Customer', phone: '099 000 111' }), 201);
-    const r = await offlineSale(cashier, { customerId: c.id, redeemPoints: 10, lines: [{ productId: item.id, quantity: '1', unitPrice: '10000' }], charged: '10000' });
-    expect(r.body.error).toMatchObject({ code: 'OFFLINE_SALE_REFUSED', message: expect.stringContaining('points') });
+    const sale = ok(await offlineSale(cashier, { customerId: c.id, redeemPoints: 10, lines: [{ productId: item.id, quantity: '1', unitPrice: '10000' }], charged: '10000' }), 201);
+    expect(sale).toMatchObject({ loyaltyPointsRedeemed: 0, offlineFlags: ['points_short'] });
   });
 });
 

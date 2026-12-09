@@ -106,7 +106,7 @@ export const MODULES = [
     description: 'Offline selling, item options, recipes, tables with open bills, and receipt, kitchen and drawer hardware.',
     status: 'available',
     features: [
-      { code: 'pos_advanced.offline', name: 'Offline selling', description: 'Keep selling when the internet drops; sales sync when it returns.' },
+      { code: 'pos_advanced.offline', name: 'Offline selling', description: 'Keep selling when the internet drops: sales, voids, refunds, new customers, pay later and points sync when it returns.' },
       { code: 'pos_advanced.options', name: 'Item options', description: 'Size, sugar level, toppings and other choices with their own prices, promotions and tax, plus a note per item.' },
       { code: 'pos_advanced.tables', name: 'Tables and open bills', description: 'Tables on a floor plan, open bills shared across devices, merge and split bills, service charge and tips.' },
       { code: 'pos_advanced.hardware', name: 'Printers and cash drawer', description: 'Print receipts straight to a USB receipt printer, open the cash drawer, and send orders to kitchen and bar printers.' },

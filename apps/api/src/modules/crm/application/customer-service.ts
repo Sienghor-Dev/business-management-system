@@ -104,3 +104,22 @@ export class CrmCustomerService {
     return toCsv(headers, rows.map((r) => headers.map((h) => r[h])));
   }
 }
+
+/**
+ * A customer a till added while offline, arriving with their sale (`CustomerDirectory` for sales): the same
+ * id again (a resent sale, or a second sale for them) is the same customer; a phone number someone already
+ * has links the sale to that customer instead of making a second one.
+ */
+export const customerDirectory = {
+  async ensure(tx: DbExecutor, scope: ServiceScope, c: { id: string; name: string; phone: string | null }) {
+    const repo = new CrmRepository(tx, scope.tenant.organizationId);
+    const same = await repo.find(c.id);
+    if (same) return { id: same.id, name: same.name, created: false };
+    const key = phoneKey(c.phone);
+    const [owner] = key.replace('+', '') ? await repo.findByPhoneKeys([key]) : [];
+    if (owner) return { id: owner.id, name: owner.name, created: false };
+    const row = await repo.insert({ id: c.id, name: c.name, phone: c.phone?.trim() || null } as CustomerValues);
+    await audit(tx, scope, { action: 'customer.created', entityType: 'customer', entityId: row.id, summary: `Customer "${row.name}" added at the till while offline` });
+    return { id: row.id, name: row.name, created: true };
+  },
+};

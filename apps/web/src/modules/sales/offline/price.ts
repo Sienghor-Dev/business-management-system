@@ -1,4 +1,4 @@
-import { calculateSale, currencyDecimals, dec, discountCart, mul, round, roundCashUp, toBusinessDate, toMoney, type ActivePromotion } from '@bms/shared';
+import { calculateSale, currencyDecimals, dec, discountCart, maxRedeemablePoints, mul, pointsEarned, redemptionValue, round, roundCashUp, toBusinessDate, toMoney, type ActivePromotion } from '@bms/shared';
 import type { OfflineSnapshot } from './snapshot';
 
 export interface OfflineCartLine { productId: string; quantity: string; discountAmount?: string; discountPercent?: string; options?: string[] }
@@ -8,7 +8,10 @@ export interface OfflineCartLine { productId: string; quantity: string; discount
  * list prices, VAT rates and promotions as they were when it was taken. Promotions that have ended since
  * are left out. Returns the same shape as POST /sales/quote, plus the unit prices to send with the sale.
  */
-export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], order: { orderDiscount: string; orderDiscountPercent?: string }) {
+/** Points offline: the customer's balance as this device knows it, and how many to use (as many as allowed, like a quote). */
+export interface OfflinePoints { balance: number; redeem: number }
+
+export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], order: { orderDiscount: string; orderDiscountPercent?: string }, points?: OfflinePoints | null) {
   const decimals = currencyDecimals(snap.currency);
   const byId = new Map(snap.products.map((p) => [p.id, p]));
   const products = lines.map((l) => {
@@ -46,9 +49,15 @@ export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], or
     promotions,
     { orderDiscount: order.orderDiscount, orderDiscountPercent: order.orderDiscountPercent, decimals },
   );
+  // Points become an order discount worth points × point value, as on the server.
+  const rules = points && snap.loyalty ? snap.loyalty : null;
+  const maxRedeem = rules ? maxRedeemablePoints(points!.balance, cart.amountLeft, rules) : 0;
+  const wanted = Math.min(points?.redeem ?? 0, maxRedeem);
+  const redeem = rules && wanted >= Math.max(1, rules.minRedeemPoints) ? wanted : 0;
+  const pointsOff = rules && redeem ? toMoney(redemptionValue(redeem, rules, decimals)) : '0.0000';
   const totals = calculateSale(
     lines.map((l, i) => ({ productId: l.productId, quantity: l.quantity, unitPrice: unitPrices[i]!, lineDiscount: cart.lineDiscounts[i]!, taxRate: taxRates[i]! })),
-    cart.orderDiscount,
+    dec(cart.orderDiscount).plus(pointsOff).toFixed(4),
     { pricesIncludeTax: snap.pricesIncludeTax, decimals },
   );
   const s = snap.second;
@@ -60,7 +69,12 @@ export function priceOffline(snap: OfflineSnapshot, lines: OfflineCartLine[], or
     secondCurrency: s.currency,
     secondRate: s.rate,
     totalInSecond: s.currency && s.perBase ? roundCashUp(round(mul(totals.total, s.perBase), currencyDecimals(s.currency)), s.currency) : null,
-    loyalty: null,
+    loyalty: rules
+      ? {
+          balance: points!.balance, spendPerPoint: rules.spendPerPoint, pointValue: rules.pointValue, minRedeemPoints: rules.minRedeemPoints,
+          maxRedeemPoints: maxRedeem, redeemPoints: redeem, redeemDiscount: pointsOff, pointsToEarn: pointsEarned(totals.total, rules),
+        }
+      : null,
     lines: totals.lines.map((l, i) => ({
       ...l, name: products[i]!.name, sku: products[i]!.sku,
       promotionId: cart.promos[i]!.promotionId, promotionName: cart.promos[i]!.promotionName, promotionDiscount: cart.promos[i]!.discount, promotionUnits: cart.promos[i]!.units,

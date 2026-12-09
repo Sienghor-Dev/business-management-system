@@ -29,6 +29,8 @@ export const offlineSaleInfo = z.object({
   ref: z.string().regex(/^OFF-[A-Z0-9]{2,12}-\d{1,8}$/, 'Offline receipt number such as OFF-K3F9-12'),
   soldAt: z.iso.datetime({ offset: true }),
   chargedTotal: nonNegativeMoney,
+  /** The cashier voided the sale on the device before it was sent: it is recorded, then voided at that time. */
+  voided: z.object({ reason: requiredText(300), at: z.iso.datetime({ offset: true }) }).optional(),
 });
 export type OfflineSaleInfo = z.infer<typeof offlineSaleInfo>;
 
@@ -52,6 +54,11 @@ export const completeSaleSchema = z.object({
   orderDiscountPercent: percentString.optional(),
   customerId: uuid.optional().nullable(),
   customerName: optionalText(160),
+  /**
+   * Offline only: a customer added on the device while offline, under the id the device gave them (`customerId`
+   * is the same id). The server adds them when the sale arrives, or uses the customer who already has the phone.
+   */
+  newCustomer: z.object({ id: uuid, name: requiredText(160), phone: optionalText(40) }).optional(),
   /** Loyalty points the customer uses on this sale (CRM & Loyalty); needs `customerId`. */
   redeemPoints: z.coerce.number().int().min(0).max(100_000_000).default(0),
   note: optionalText(500),
@@ -83,7 +90,7 @@ export const completeSaleSchema = z.object({
 });
 export type CompleteSaleInput = z.infer<typeof completeSaleSchema>;
 
-export const quoteSaleSchema = completeSaleSchema.omit({ payments: true, offline: true }).extend({ payments: completeSaleSchema.shape.payments.optional() });
+export const quoteSaleSchema = completeSaleSchema.omit({ payments: true, offline: true, newCustomer: true }).extend({ payments: completeSaleSchema.shape.payments.optional() });
 
 /** A manager has checked a flagged offline sale. */
 export const offlineReviewSchema = z.object({ note: optionalText(500) });
@@ -118,13 +125,17 @@ export const promotionSchema = z
 export type PromotionInput = z.infer<typeof promotionSchema>;
 export const promotionStatusSchema = z.object({ status: z.enum(['active', 'paused', 'archived']) });
 
-export const voidSaleSchema = z.object({ reason: requiredText(300) });
+/** A void or refund done on the till while offline, sent later: when it happened. */
+const offlineReturnInfo = z.object({ at: z.iso.datetime({ offset: true }) });
+
+export const voidSaleSchema = z.object({ reason: requiredText(300), offline: offlineReturnInfo.optional() });
 
 export const refundSchema = z.object({
   reason: requiredText(300),
   restock: z.boolean().default(true),
   method: z.enum(paymentMethods).default('cash'),
   lines: z.array(z.object({ saleLineId: uuid, quantity: positiveQuantity })).min(1),
+  offline: offlineReturnInfo.optional(),
 });
 
 export const saleListQuery = paginationQuery.extend({

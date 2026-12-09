@@ -296,12 +296,19 @@ export const saleRefunds = pgTable(
     costTotal: money().notNull().default('0'),
     cashSessionId: uuid().references(() => cashSessions.id),
     businessDate: date().notNull(),
+    /** The till's key for this refund: sending it again (after a lost answer, or from offline) returns this refund. */
+    idempotencyKey: text(),
+    /** Done on a till while offline: when it happened (createdAt is when it arrived). */
+    refundedOfflineAt: tstz(),
     createdBy: text()
       .notNull()
       .references(() => user.id),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex().on(t.organizationId, t.refundNo), index().on(t.saleId), index().on(t.organizationId, t.businessDate)],
+  (t) => [
+    uniqueIndex().on(t.organizationId, t.refundNo), index().on(t.saleId), index().on(t.organizationId, t.businessDate),
+    uniqueIndex('sale_refunds_idempotency').on(t.organizationId, t.idempotencyKey).where(sql`${t.idempotencyKey} IS NOT NULL`),
+  ],
 );
 
 export const saleRefundLines = pgTable(

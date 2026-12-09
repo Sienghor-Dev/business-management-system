@@ -19,9 +19,11 @@ export interface OfflinePromotion {
 export interface OfflineSnapshot {
   generatedAt: string; businessDate: string; currency: string; timezone: string; pricesIncludeTax: boolean;
   products: OfflineProduct[]; categories: { id: string; name: string; parentId: string | null; active: boolean }[];
-  promotions: OfflinePromotion[]; customers: { id: string; name: string; phone: string | null; loyaltyPoints: number }[];
+  promotions: OfflinePromotion[]; customers: { id: string; name: string; phone: string | null; loyaltyPoints: number; isNew?: boolean }[];
   second: { currency: string | null; rate: string | null; perBase: string | null; rateDate: string | null };
   optionGroups?: TillOptionGroup[];
+  /** Loyalty rules, when points can be used (CRM & Loyalty). */
+  loyalty?: { spendPerPoint: string; pointValue: string; minRedeemPoints: number } | null;
 }
 
 const keyFor = (orgId: string) => `snapshot:${orgId}`;
