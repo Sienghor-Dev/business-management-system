@@ -79,7 +79,7 @@ test('Scenario A: register, add a product, receive 20, sell 3, 17 remain', async
   await expect(page.getByRole('cell', { name: '7,500 ៛' }).first()).toBeVisible();
   await snap(page, '10-reports');
   await page.goto('/settings/subscription');
-  await expect(page.getByRole('heading', { name: 'Business', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pro', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Start 14-day free trial/ }).first()).toBeVisible();
   await snap(page, '11-subscription');
 });

@@ -13,7 +13,7 @@ const account = (accounts: any[], code: string) => accounts.find((a) => a.code =
 describe('AUD-GL period lock', () => {
   it('after closing the books-start month, entries dated BEFORE it (no period row yet) must be rejected', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const accounts = (await owner.get('/finance/accounts')).body.data;
     const asOf = addDays(`${today().slice(0, 7)}-01`, -1);
     await owner.put('/finance/opening-balances', { asOfDate: asOf, lines: [{ accountId: account(accounts, '1110'), debit: '1000000' }, { accountId: account(accounts, '3100'), credit: '1000000' }], inventory: [] });

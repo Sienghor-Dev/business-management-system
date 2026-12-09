@@ -126,7 +126,7 @@ describe('Scenario H — module purchasing & platform administration', () => {
 
     expect((await owner.get('/platform/organizations')).status).toBe(403);
 
-    const activate = await admin.post(`/platform/organizations/${owner.orgId}/subscriptions`, { planCode: 'business', status: 'active', periodMonths: 1 });
+    const activate = await admin.post(`/platform/organizations/${owner.orgId}/subscriptions`, { planCode: 'pro', status: 'active', periodMonths: 1 });
     expect(activate.status).toBe(201);
     let context = (await owner.get('/me/context')).body.data;
     expect(context.entitlements.features['finance.ledger']).toBe('full');
@@ -146,8 +146,8 @@ describe('Scenario H — module purchasing & platform administration', () => {
 
   it('self-service trial is allowed once per plan', async () => {
     const owner = await ctx.registerBusiness();
-    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
-    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(422);
+    expect((await owner.post('/subscription/trials', { planCode: 'pro' })).status).toBe(201);
+    expect((await owner.post('/subscription/trials', { planCode: 'pro' })).status).toBe(422);
     const sub = await owner.get('/subscription');
     expect(sub.body.data.entitlements.features['finance.expenses']).toBe('full');
   });

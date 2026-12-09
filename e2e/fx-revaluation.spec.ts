@@ -23,7 +23,7 @@ test('month-end revaluation of a dollar payable', async ({ page }) => {
     return (await r.json()).data;
   };
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date());
-  await api('/subscription/trials', { planCode: 'business' });
+  await api('/subscription/trials', { planCode: 'pro' });
   await api('/exchange-rates', { fromCurrency: 'USD', toCurrency: 'KHR', rate: '4100', rateDate: today });
   const supplier = await api('/finance/suppliers', { name: 'Saigon Packaging' });
   const cats = (await (await page.request.get('/api/v1/finance/expense-categories', { headers })).json()).data;

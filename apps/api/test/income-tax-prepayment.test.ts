@@ -18,7 +18,7 @@ const thisMonth = () => today().slice(0, 7);
 
 async function financeBusiness() {
   const owner = await ctx.registerBusiness();
-  expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
+  expect((await owner.post('/subscription/trials', { planCode: 'pro' })).status).toBe(201);
   expect((await owner.get('/finance/tax')).status).toBe(200);
   return owner;
 }

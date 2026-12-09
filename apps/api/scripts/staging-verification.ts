@@ -89,7 +89,7 @@ export async function runVerification(base: string, opts: { expectEnv: string; a
     return `health ok (release ${h.body.data.release ?? 'unset'}); registration wrote business ${reg.organization.id}`;
   });
   await check(2, 'Migrations (schema serves Phase 8 endpoints)', async () => {
-    const t = await owner.post('/subscription/trials', { planCode: 'business' });
+    const t = await owner.post('/subscription/trials', { planCode: 'pro' });
     expect(t.status === 201, `Business trial ${t.status}`);
     const it = await owner.get('/finance/tax/income-tax');
     expect(it.status === 200 && it.body.data.rules.length >= 2, `income-tax config ${it.status}`);

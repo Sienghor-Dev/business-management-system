@@ -27,7 +27,7 @@ test('dollar shop: two-currency cash, change in riel, a drawer per currency', as
     expect(r.status(), await r.text()).toBeLessThan(300);
   };
   await post('/organization/base-currency', { currency: 'USD' });
-  await post('/subscription/trials', { planCode: 'business' });
+  await post('/subscription/trials', { planCode: 'pro' });
   await post('/products', { name: 'Iced latte', sku: `IL-${Date.now()}`, sellingPrice: '13', initialStock: '20' });
   await page.goto('/pos'); // reload the session with the new base currency
 

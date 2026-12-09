@@ -146,7 +146,6 @@ describe('offline selling', () => {
 describe('offline sales and the cash register', () => {
   it('goes into the register that was open when it was sold, unless that one has been closed since', async () => {
     const owner = await ctx.registerBusiness();
-    ok(await owner.post('/subscription/trials', { planCode: 'business' }), 201);
     ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     const item = await product(owner, '5000');
 

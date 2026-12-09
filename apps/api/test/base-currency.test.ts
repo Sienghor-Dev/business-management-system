@@ -18,7 +18,7 @@ describe('base currency change', () => {
   it('converts prices and limits at the given rate, both ways, and saves the rate for the POS', async () => {
     const owner = await ctx.registerBusiness();
     expect(await profileCurrency(owner)).toBe('KHR');
-    expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
+    expect((await owner.post('/subscription/trials', { planCode: 'pro' })).status).toBe(201);
     const p = (await owner.post('/products', { name: 'Coffee beans 1kg', sku: 'CB1', sellingPrice: '41000' })).body.data;
     const cust = (await owner.post('/finance/customers', { name: 'Hotel Riverside', creditLimit: '410000' })).body.data;
 

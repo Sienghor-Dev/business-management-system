@@ -19,7 +19,7 @@ describe('Scenario F — payroll', () => {
 
   it('creates employee payroll profiles with salary, allowance and an advance', async () => {
     owner = await ctx.registerBusiness({ businessName: 'Payroll Co' });
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const components = (await owner.get('/payroll/components')).body.data;
     const res = await owner.post('/payroll/employees', {
       employeeCode: 'E001', firstName: 'Dara', lastName: 'Sok', hireDate: '2024-01-01', taxResidency: 'resident', dependents: 2, position: 'Store supervisor',

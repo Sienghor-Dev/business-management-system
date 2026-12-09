@@ -101,3 +101,7 @@ Research across Cambodian POS vendors, regional SaaS pricing and Cambodian SME e
 
 ## Prices in riel ✅ (branch `riel-prices`)
 Every paid plan also has a riel price (Pro ៛36,000, Business ៛100,000, Multi-branch ៛48,000 a month; yearly ten months), set at ៛4,000 per dollar and rounded for KHQR. They are prices of their own, not converted at the day's rate. The subscription page shows them under the dollar price; Plans & modules has riel monthly and yearly fields, and saving a plan keeps both currencies. Migration `0018` adds them to existing databases.
+
+
+## Three plans ✅ (branch `three-plans-google-sign-in`)
+Packaging simplified to three plans: **Free**, **Pro** $9/month (every feature for one branch; 20 users) and **Multi-branch** $19/month (every feature, unlimited branches and users); riel ៛36,000 and ៛76,000; yearly ten months. Migration `0019` gives Pro everything Business sold, moves live Business subscriptions to Pro (`plan_changed` event), moves open requests, archives Business, and turns Multi-branch from an add-on into the top plan with versioned new prices (existing Multi-branch subscribers keep their old price until renewed). Plan: `docs/plans/three-plans.md`.
