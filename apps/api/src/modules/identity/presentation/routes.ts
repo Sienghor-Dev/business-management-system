@@ -74,7 +74,10 @@ export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
       permissions: t.isOwner ? 'all' : [...t.permissions],
       entitlements: t.entitlements,
       theme,
-      settings: { allowNegativeStock: settings?.allowNegativeStock ?? false, receiptHeader: settings?.receiptHeader, receiptFooter: settings?.receiptFooter },
+      settings: {
+        allowNegativeStock: settings?.allowNegativeStock ?? false, receiptHeader: settings?.receiptHeader, receiptFooter: settings?.receiptFooter,
+        serviceChargePercent: settings?.serviceChargePercent ?? '0', serviceChargeScope: settings?.serviceChargeScope ?? 'bills', tipsEnabled: settings?.tipsEnabled ?? false,
+      },
       capabilities: { email: c.get('email').deliverable, attachments: !!c.get('storage') },
     });
   })

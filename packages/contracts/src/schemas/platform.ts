@@ -69,6 +69,10 @@ export const organizationSettingsSchema = z.object({
   receiptHeader: optionalText(500),
   receiptFooter: optionalText(500),
   lowStockNotifications: z.boolean().optional(),
+  /** Tables (Pro): service charge percentage (0 = none), where it applies, and whether the till offers tips. */
+  serviceChargePercent: z.string().trim().regex(/^\d{1,2}(\.\d{1,3})?$/, 'Use a percentage such as 10 or 12.5').optional(),
+  serviceChargeScope: z.enum(['bills', 'all']).optional(),
+  tipsEnabled: z.boolean().optional(),
 });
 
 export const locationSchema = z.object({

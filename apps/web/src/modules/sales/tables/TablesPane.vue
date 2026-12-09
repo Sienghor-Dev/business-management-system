@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { Plus, Receipt, Utensils } from 'lucide-vue-next';
 import { UiButton, UiEmptyState, UiSkeleton, formatMoney, formatQuantity } from '@bms/ui';
+import { FLOOR_COLUMNS } from '@bms/contracts';
 import type { DiningTable, OpenBillSummary } from '@/app/types';
 
 /**
@@ -33,7 +34,15 @@ const named = computed(() => props.bills.filter((b) => !b.tableId));
 const areas = computed(() => {
   const m = new Map<string, DiningTable[]>();
   for (const t of props.tables) if (t.active || byTable.value.has(t.id)) m.set(t.area, [...(m.get(t.area) ?? []), t]);
-  return [...m].map(([area, list]) => ({ area: area || 'Tables', list }));
+  return [...m].map(([area, list]) => {
+    // Tables placed on the area's floor plan are drawn where they stand; the rest follow in a grid.
+    const placed = list.filter((t) => t.posX !== null && t.posY !== null);
+    const rows = Math.max(4, ...placed.map((t) => t.posY! + t.height));
+    return { area: area || 'Tables', list: list.filter((t) => t.posX === null || t.posY === null), placed, rows };
+  });
+});
+const boxStyle = (t: DiningTable, rows: number) => ({
+  left: `${(t.posX! / FLOOR_COLUMNS) * 100}%`, top: `${(t.posY! / rows) * 100}%`, width: `${(t.width / FLOOR_COLUMNS) * 100}%`, height: `${(t.height / rows) * 100}%`,
 });
 const items = (b: OpenBillSummary) => `${formatQuantity(b.itemCount)} item${Number(b.itemCount) === 1 ? '' : 's'}`;
 </script>
@@ -58,7 +67,28 @@ const items = (b: OpenBillSummary) => `${formatQuantity(b.itemCount)} item${Numb
       </section>
       <section v-for="a in areas" :key="a.area" class="tp__area" :aria-label="a.area">
         <h3>{{ a.area }}</h3>
-        <div class="tp__grid">
+        <div v-if="a.placed.length" class="tp__floor" :style="{ aspectRatio: `${FLOOR_COLUMNS} / ${a.rows}` }">
+          <template v-for="t in a.placed" :key="t.id">
+            <button
+              v-if="byTable.get(t.id)"
+              type="button"
+              class="ft busy"
+              :class="{ round: t.shape === 'round', active: byTable.get(t.id)!.id === activeId }"
+              :style="boxStyle(t, a.rows)"
+              :aria-label="`Table ${t.name}, ${formatMoney(byTable.get(t.id)!.total, currency)}, ${items(byTable.get(t.id)!)}`"
+              @click="emit('open', byTable.get(t.id)!.id)"
+            >
+              <span class="ft__name">{{ t.name }}</span>
+              <span class="ft__total tabular">{{ formatMoney(byTable.get(t.id)!.total, currency) }}</span>
+              <span class="ft__meta">{{ since(byTable.get(t.id)!.openedAt) }}</span>
+            </button>
+            <button v-else-if="t.active" type="button" class="ft" :class="{ round: t.shape === 'round' }" :style="boxStyle(t, a.rows)" :disabled="!canOpen" :aria-label="`Table ${t.name}, free`" @click="emit('openTable', t)">
+              <span class="ft__name">{{ t.name }}</span>
+              <span v-if="t.seats" class="ft__meta">{{ t.seats }} seats</span>
+            </button>
+          </template>
+        </div>
+        <div v-if="a.list.length" class="tp__grid">
           <template v-for="t in a.list" :key="t.id">
             <button
               v-if="byTable.get(t.id)"
@@ -96,6 +126,24 @@ const items = (b: OpenBillSummary) => `${formatQuantity(b.itemCount)} item${Numb
 .tp__count { color: var(--text-muted); font-size: var(--text-sm); }
 .tp__area h3 { margin: 0 0 var(--space-2); font-size: var(--text-xs); font-weight: var(--weight-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-subtle); }
 .tp__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: var(--space-3); }
+.tp__floor {
+  position: relative; width: 100%; margin-bottom: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--surface-sunken, var(--surface)); container-type: inline-size;
+}
+.ft {
+  position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 2px; overflow: hidden;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; line-height: 1.15;
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+.ft.round { border-radius: 50%; }
+.ft:disabled { cursor: default; opacity: 0.6; }
+.ft.busy { border-style: solid; border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); background: color-mix(in srgb, var(--primary) 10%, var(--surface)); box-shadow: var(--shadow-sm); }
+.ft.active { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent); }
+@media (hover: hover) { .ft:not(:disabled):hover { border-color: var(--primary); } }
+.ft:focus-visible { outline: 2px solid var(--focus-ring, var(--primary)); outline-offset: 2px; }
+.ft__name { font-weight: var(--weight-semibold); font-size: clamp(11px, 1.9cqi, 15px); }
+.ft__total { font-size: clamp(10px, 1.6cqi, 13px); font-weight: var(--weight-semibold); }
+.ft__meta { font-size: clamp(9px, 1.3cqi, 12px); color: var(--text-muted); }
 .tt {
   display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 96px; padding: var(--space-3); text-align: left;
   border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: transparent; color: var(--text); font: inherit; cursor: pointer;

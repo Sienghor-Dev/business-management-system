@@ -60,6 +60,13 @@ export const completeSaleSchema = z.object({
    * riel ($7 + 1,300 ៛). Defaults to riel when the business handles riel, otherwise the sale currency.
    */
   changeIn: z.union([currencyCode, z.literal('split')]).optional(),
+  /**
+   * Service charge (tables): leave out for the business's rule (on open bills, or on every sale); false takes
+   * it off (needs the discount permission), true adds it where the rule would not.
+   */
+  serviceCharge: z.boolean().optional(),
+  /** A tip on top of the total, in the sale currency; the payments cover total + tip. */
+  tip: nonNegativeMoney.default('0'),
   offline: offlineSaleInfo.optional(),
   payments: z
     .array(
@@ -196,6 +203,25 @@ export const diningTableSchema = z.object({
   area: optionalText(60),
   sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
   active: z.boolean().default(true),
+  shape: z.enum(['square', 'round']).optional(),
+  seats: z.coerce.number().int().min(1).max(99).optional().nullable(),
+});
+/** Floor plan: where each table sits on its area's grid (posX/posY null takes it off the plan). */
+export const FLOOR_COLUMNS = 24;
+export const FLOOR_ROWS = 16;
+export const diningTableLayoutSchema = z.object({
+  tables: z
+    .array(
+      z.object({
+        id: uuid,
+        posX: z.number().int().min(0).max(FLOOR_COLUMNS - 1).nullable(),
+        posY: z.number().int().min(0).max(FLOOR_ROWS - 1).nullable(),
+        width: z.number().int().min(1).max(8).default(2),
+        height: z.number().int().min(1).max(8).default(2),
+        shape: z.enum(['square', 'round']).default('square'),
+      }),
+    )
+    .max(500),
 });
 /** "Add tables 1 to 12 in Inside" (names get an optional prefix: "T1"…"T12"). */
 export const diningTableBulkSchema = z
@@ -221,6 +247,8 @@ export const openOrderCreateSchema = z
   .refine((v) => !!v.tableId || !!v.name, { message: 'Choose a table or give the bill a name', path: ['name'] });
 export const openOrderLinesSchema = z.object({ version: z.coerce.number().int().min(1), lines: z.array(openOrderLineInput).max(300) });
 export const openOrderMoveSchema = z.object({ version: z.coerce.number().int().min(1), tableId: uuid.nullable(), name: optionalText(60) });
+/** Move every item of this bill onto another open bill of the store (both at the versions the till shows). */
+export const openOrderMergeSchema = z.object({ version: z.coerce.number().int().min(1), intoId: uuid, intoVersion: z.coerce.number().int().min(1) });
 export const openOrderCancelSchema = z.object({ version: z.coerce.number().int().min(1), reason: optionalText(300) });
 export const openOrderListQuery = z.object({ locationId: uuid.optional() });
 export const cancelledOrderListQuery = paginationQuery.extend({ from: isoDate.optional(), to: isoDate.optional() });

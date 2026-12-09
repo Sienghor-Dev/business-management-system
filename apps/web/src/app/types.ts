@@ -26,7 +26,7 @@ export interface SaleSummary {
   /** Quantity of the filtered product in this sale (only when filtering by product). */
   productQuantity?: string;
 }
-export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null;
+export interface SaleLine { id: string; lineNo: number; kind?: 'item' | 'service_charge'; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null;
   /** Item options (Advanced POS) as sold, and the customer's note for this item. */
   options?: SaleLineOption[]; optionsTotal?: string; note?: string | null;
   /** Recipes (Pro): ingredients the line used. */
@@ -41,14 +41,18 @@ export interface OptionGroup {
 export interface TillOptionGroup { id: string; name: string; minSelect: number; maxSelect: number; options: { id: string; name: string; priceDelta: string; isDefault: boolean }[] }
 export interface TillOptions { groups: TillOptionGroup[]; byProduct: Record<string, string[]> }
 /** Tables and open bills (Advanced POS). */
-export interface DiningTable { id: string; locationId: string; name: string; area: string; sortOrder: number; active: boolean }
+export interface DiningTable {
+  id: string; locationId: string; name: string; area: string; sortOrder: number; active: boolean;
+  /** Floor plan: top-left cell on the area's grid (null = not placed), size in cells, shape, seats. */
+  posX: number | null; posY: number | null; width: number; height: number; shape: 'square' | 'round'; seats: number | null;
+}
 export interface OpenBillSummary {
   id: string; tableId: string | null; tableName: string | null; name: string | null; label: string; version: number;
   total: string; itemCount: string; paidSoFar: string; openedByName: string | null; openedAt: string; updatedAt: string;
 }
 export interface OpenBillLine { id: string; productId: string; quantity: string; options: string[]; note: string | null; discountAmount: string; discountPercent: string | null }
 export interface OpenBill {
-  id: string; locationId: string; tableId: string | null; tableName: string | null; name: string | null; label: string; status: 'open' | 'paid' | 'cancelled';
+  id: string; locationId: string; tableId: string | null; tableName: string | null; name: string | null; label: string; status: 'open' | 'paid' | 'cancelled' | 'merged';
   version: number; total: string; itemCount: string; openedAt: string; closedAt: string | null; cancelReason: string | null;
   lines: OpenBillLine[]; products: Product[]; sales: { id: string; saleNo: string; total: string; status: string; completedAt: string }[]; paidSoFar: string;
   /** Items not yet sent to the kitchen and bar printers (Advanced POS hardware). */
@@ -59,7 +63,9 @@ export interface CancelledBill {
   cancelledByName: string | null; reason: string | null; items: { productName: string; quantity: string; note: string | null }[];
 }
 export interface SaleDetail extends Omit<SaleSummary, 'lineCount' | 'methods'> {
-  subtotal: string; discountTotal: string; taxTotal: string; changeDue: string; note: string | null; voidReason: string | null; voidedAt: string | null; cashierId: string; pricesIncludeTax: boolean;
+  subtotal: string; discountTotal: string; taxTotal: string; changeDue: string; note: string | null;
+  /** Tip paid on top of the total (owed to staff, not revenue). */
+  tipAmount?: string; voidReason: string | null; voidedAt: string | null; cashierId: string; pricesIncludeTax: boolean;
   syncedAt?: string | null; offlineFlags?: string[]; offlineChargedTotal?: string | null; offlineReviewedAt?: string | null; offlineReviewNote?: string | null;
   /** The open bill this sale paid (Advanced POS: tables), e.g. "Table 4". */
   bill?: { id: string; label: string; tableName: string | null; name: string | null } | null;

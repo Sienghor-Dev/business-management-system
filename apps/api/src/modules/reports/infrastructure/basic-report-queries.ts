@@ -102,7 +102,8 @@ export class BasicReports {
                count(*) FILTER (WHERE s.status = 'voided')::int AS voided,
                coalesce(sum(s.total) FILTER (WHERE s.status = 'completed'), 0)::text AS total_sales,
                coalesce(sum(s.refunded_total) FILTER (WHERE s.status = 'completed'), 0)::text AS refunds,
-               coalesce(sum(s.discount_total) FILTER (WHERE s.status = 'completed'), 0)::text AS discounts
+               coalesce(sum(s.discount_total) FILTER (WHERE s.status = 'completed'), 0)::text AS discounts,
+               coalesce(sum(s.tip_amount) FILTER (WHERE s.status = 'completed'), 0)::text AS tips
         FROM sales s JOIN "user" u ON u.id = s.cashier_id
         WHERE ${this.saleFilters(q)}
         GROUP BY u.id, u.name ORDER BY 4 DESC`),

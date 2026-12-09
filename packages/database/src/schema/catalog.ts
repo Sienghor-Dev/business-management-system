@@ -68,6 +68,8 @@ export const products = pgTable(
     trackInventory: boolean().notNull().default(true),
     /** Shown at the till. Ingredients and supplies (milk, cups) are stocked but not sold. */
     forSale: boolean().notNull().default(true),
+    /** Products the system keeps for itself (e.g. 'service_charge'): hidden from lists, sold only as such. */
+    systemKey: text(),
     minStock: quantity().notNull().default('0'),
     /** Last purchase unit cost in base currency — informational only, never used for COGS. */
     lastPurchaseCost: money(),
@@ -79,6 +81,7 @@ export const products = pgTable(
   },
   (t) => [
     uniqueIndex('products_unique_sku').on(t.organizationId, sql`lower(${t.sku})`),
+    uniqueIndex('products_unique_system_key').on(t.organizationId, t.systemKey).where(sql`${t.systemKey} IS NOT NULL`),
     uniqueIndex('products_unique_barcode').on(t.organizationId, t.barcode).where(sql`${t.barcode} IS NOT NULL`),
     index().on(t.organizationId, t.categoryId),
     index().on(t.organizationId, t.parentId),

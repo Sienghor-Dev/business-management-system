@@ -2,9 +2,10 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, ChefHat, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Minus, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, ShoppingCart, Split, Trash2, User, Utensils, Vault, X } from 'lucide-vue-next';
+import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, ChefHat, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Merge, Minus, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, ShoppingCart, Split, Trash2, User, Utensils, Vault, X } from 'lucide-vue-next';
 import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, UiTextarea, formatMoney, formatQuantity, useConfirm, useToast } from '@bms/ui';
 import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
+import type { OpenBillSummary } from '@/app/types';
 import { ApiError, api, errorMessage, isDefinitiveRejection, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
@@ -30,8 +31,8 @@ import OpenDrawerModal from '../hardware/OpenDrawerModal.vue';
 type DiscountMode = 'amount' | 'percent';
 /** One cart line: a product with the same options and note (a different choice is another line). */
 interface CartLine { key: string; product: Product; quantity: string; discountAmount: string; discountMode: DiscountMode; options: string[]; note: string }
-interface QuoteLine { productId: string; gross: string; taxAmount: string; lineTotal: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; manualDiscount?: string }
-interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[]; secondCurrency?: string | null; secondRate?: string | null; totalInSecond?: string | null; loyalty?: QuoteLoyalty | null }
+interface QuoteLine { productId: string; kind?: 'item' | 'service_charge'; gross: string; taxAmount: string; lineTotal: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; manualDiscount?: string }
+interface Quote { subtotal: string; discountTotal: string; taxTotal: string; total: string; lines: QuoteLine[]; secondCurrency?: string | null; secondRate?: string | null; totalInSecond?: string | null; loyalty?: QuoteLoyalty | null; serviceCharge?: { percent: string; amount: string } | null }
 interface TodayRate { base: string; second: string | null; from: string | null; to: string | null; rate: string | null; rateDate: string | null; isToday: boolean; today: string; canSet: boolean }
 
 const session = useSession();
@@ -251,12 +252,24 @@ const view = ref<'products' | 'tables'>('products');
 /** The Tables view: with the add-on, or while bills opened before it ended are still open. */
 const showTables = computed(() => !offline.value && (billing.tablesOn.value || !!billing.bills.data.value?.length));
 const canOpenBills = computed(() => billing.tablesOn.value && online.value);
+/**
+ * Service charge (tables): added to bills, or to every sale, at the business's rate. A cashier who may give
+ * discounts can take it off a sale; anyone can add it to a counter sale. Not offline.
+ */
+const scPercent = computed(() => (billing.tablesOn.value ? Number(session.context?.settings.serviceChargePercent ?? 0) : 0));
+const scChoice = ref<boolean | null>(null);
+const scByRule = computed(() => scPercent.value > 0 && (session.context?.settings.serviceChargeScope === 'all' || !!bill.value));
+const scPart = computed<{ serviceCharge?: boolean }>(() =>
+  offline.value || scPercent.value <= 0 ? {} : scChoice.value !== null ? { serviceCharge: scChoice.value } : bill.value ? { serviceCharge: true } : {},
+);
+watch(() => bill.value?.id, () => (scChoice.value = null));
 /** Paying part of the bill (by item): the items chosen, priced by the server for the checkout. */
 const part = ref<{ lineId: string; quantity: string }[] | null>(null);
 const partBody = computed(() => (bill.value && part.value ? {
   lines: [], openOrder: { id: bill.value.id, version: bill.value.version, lines: part.value },
   ...(customerId.value ? { customerId: customerId.value } : customerName.value.trim() ? { customerName: customerName.value.trim() } : {}),
   ...(customerId.value && usePoints.value ? { redeemPoints: 100_000_000 } : {}),
+  ...scPart.value,
 } : null));
 const partQuote = useApiQuery(computed(() => ['sales', 'quote', 'part', JSON.stringify(partBody.value)]), () => api.post<{ data: Quote }>('/sales/quote', partBody.value).then((r) => r.data), { enabled: () => !!partBody.value });
 /** A bill is charged once its latest change is saved, and only online. */
@@ -268,7 +281,8 @@ watch(quoteBody, (b) => {
   clearTimeout(qt);
   qt = setTimeout(() => (debouncedBody.value = b), 200);
 }, { deep: true });
-const quote = useApiQuery(computed(() => ['sales', 'quote', JSON.stringify(debouncedBody.value)]), () => api.post<{ data: Quote }>('/sales/quote', debouncedBody.value).then((r) => r.data), { enabled: () => debouncedBody.value.lines.length > 0 && !offline.value, keepPrevious: true });
+const quoteRequest = computed(() => ({ ...debouncedBody.value, ...scPart.value }));
+const quote = useApiQuery(computed(() => ['sales', 'quote', JSON.stringify(quoteRequest.value)]), () => api.post<{ data: Quote }>('/sales/quote', quoteRequest.value).then((r) => r.data), { enabled: () => debouncedBody.value.lines.length > 0 && !offline.value, keepPrevious: true });
 /** Offline: the same calculation as the server, on the device, from the saved catalogue. */
 const offlineQuote = computed(() => {
   if (!offline.value || !snapshot.value || !cart.value.length) return null;
@@ -383,21 +397,81 @@ async function saveRate() {
   }
 }
 
+// Tips (tables, when switched on): paid on top of the total, owed to staff. Not on credit, not offline.
+const tip = ref('');
+const tipsOn = computed(() => billing.tablesOn.value && !!session.context?.settings.tipsEnabled && !offline.value);
+const tipNow = computed(() => (tipsOn.value && method.value !== 'credit' && Number(tip.value) > 0 ? toMoney(tip.value) : '0'));
+/** What the customers pay in all: the total and the tip. */
+const due = computed(() => add(totals.value.total, tipNow.value));
+
+// Split evenly: guest by guest, each paying their share by any method; the sale is completed with every payment.
+interface Tender { method: string; amount: string; currency: string; reference?: string | null }
+const split = ref<{ guests: number; done: number; tenders: Tender[]; applied: string } | null>(null);
+const lastGuest = computed(() => !split.value || split.value.done >= split.value.guests - 1);
+/** This guest's share: what is left over the guests left, in cash steps; the last guest pays the rest. */
+const share = computed(() => {
+  const s = split.value;
+  if (!s) return due.value;
+  const left = sub(due.value, s.applied);
+  return lastGuest.value ? left : dec(roundCash(left.div(s.guests - s.done), currency.value));
+});
+/** What this payment covers: the whole amount, or this guest's share. */
+const target = computed(() => (split.value ? share.value : due.value));
+function startSplit() {
+  split.value = { guests: 2, done: 0, tenders: [], applied: '0' };
+  if (method.value === 'credit') method.value = 'cash';
+}
+function nextGuest() {
+  const s = split.value;
+  if (!s || cashShort.value) return;
+  s.tenders.push(...buildPayments());
+  s.applied = add(s.applied, target.value).toFixed(4);
+  s.done += 1;
+  method.value = 'cash';
+  cashBase.value = '';
+  cashUsd.value = '';
+  reference.value = '';
+}
+/** One payment per method and currency (the server takes at most ten). */
+function mergeTenders(list: Tender[]) {
+  const m = new Map<string, Tender>();
+  for (const t of list) {
+    const key = `${t.method}:${t.currency}`;
+    const prev = m.get(key);
+    if (!prev) m.set(key, { ...t });
+    else m.set(key, { ...prev, amount: add(prev.amount, t.amount).toFixed(4), reference: [prev.reference, t.reference].filter(Boolean).join(', ') || null });
+  }
+  return [...m.values()];
+}
+async function closeCheckout() {
+  if (split.value?.done) {
+    const r = await confirm({ title: 'Stop splitting the bill?', message: `${split.value.done} guest${split.value.done === 1 ? ' has' : 's have'} already paid at the till. Their payments are not saved until the last guest pays.`, confirmLabel: 'Stop', tone: 'danger' });
+    if (!r.confirmed) return;
+  }
+  checkoutOpen.value = false;
+}
+const targetInSecond = computed(() => {
+  if (!split.value && !Number(tipNow.value)) return totalInSecond.value;
+  return second.value && perBase.value ? roundCashUp(round(mul(target.value, perBase.value), currencyDecimals(second.value)), second.value) : null;
+});
+
 const cashSecond = computed({ get: () => cashUsd.value, set: (v: string) => (cashUsd.value = v) });
 const baseDecimals = computed(() => currencyDecimals(currency.value));
 const tendered = computed(() =>
-  method.value === 'cash' ? add(cashBase.value || 0, toBaseRate.value && second.value ? round(mul(cashSecond.value || 0, toBaseRate.value), baseDecimals.value) : 0) : dec(totals.value.total),
+  method.value === 'cash' ? add(cashBase.value || 0, toBaseRate.value && second.value ? round(mul(cashSecond.value || 0, toBaseRate.value), baseDecimals.value) : 0) : target.value,
 );
-const change = computed(() => (gt(tendered.value, totals.value.total) ? sub(tendered.value, totals.value.total) : dec(0)));
-const short = computed(() => sub(totals.value.total, tendered.value).gt(0));
+const change = computed(() => (gt(tendered.value, target.value) ? sub(tendered.value, target.value) : dec(0)));
+const short = computed(() => sub(target.value, tendered.value).gt(0));
+/** Cash typed in that does not cover the amount (nothing typed means the exact amount). */
+const cashShort = computed(() => method.value === 'cash' && short.value && !!(cashBase.value || cashUsd.value));
 const notesOf = (c: string) => (c === 'KHR' ? [1000, 5000, 10000, 20000, 50000, 100000] : c === 'VND' ? [10000, 50000, 100000, 200000, 500000] : [1, 5, 10, 20, 50, 100]);
 function quickFor(total: string, c: string) {
   const t = Number(total);
   const rounded = notesOf(c).map((n) => Math.ceil(t / n) * n).filter((v, i, a) => v >= t && a.indexOf(v) === i);
   return [t, ...rounded.filter((v) => v !== t)].slice(0, 4);
 }
-const quickCash = computed(() => quickFor(totals.value.total, currency.value));
-const quickSecond = computed(() => (second.value && totalInSecond.value ? quickFor(totalInSecond.value, second.value).slice(0, 3) : []));
+const quickCash = computed(() => quickFor(target.value.toString(), currency.value));
+const quickSecond = computed(() => (second.value && targetInSecond.value ? quickFor(targetInSecond.value, second.value).slice(0, 3) : []));
 
 /** How change is handed back: riel by default where riel is used; the cashier can switch. */
 type ChangeIn = string;
@@ -443,6 +517,8 @@ function openCheckout() {
   cashUsd.value = '';
   changeIn.value = '';
   reference.value = '';
+  tip.value = '';
+  split.value = null;
   idempotencyKey.value = crypto.randomUUID();
   checkoutOpen.value = true;
 }
@@ -478,16 +554,18 @@ function resetSale() {
   customer.value = null;
   customerName.value = '';
   usePoints.value = false;
+  scChoice.value = null;
 }
-function buildPayments() {
+function buildPayments(): Tender[] {
+  const amount = target.value.toFixed(4);
   return method.value === 'cash'
     ? [
-        ...(Number(cashBase.value) > 0 || !Number(cashSecond.value) ? [{ method: 'cash', amount: cashBase.value || totals.value.total, currency: currency.value }] : []),
+        ...(Number(cashBase.value) > 0 || !Number(cashSecond.value) ? [{ method: 'cash', amount: cashBase.value || amount, currency: currency.value }] : []),
         ...(Number(cashSecond.value) > 0 && second.value ? [{ method: 'cash', amount: cashSecond.value, currency: second.value }] : []),
       ]
     : method.value === 'credit'
-      ? [{ method: 'credit', amount: totals.value.total, currency: currency.value }]
-      : [{ method: method.value, amount: totals.value.total, currency: currency.value, reference: reference.value || null }];
+      ? [{ method: 'credit', amount, currency: currency.value }]
+      : [{ method: method.value, amount, currency: currency.value, reference: reference.value || null }];
 }
 /** Charge: the whole bill (saved first), or a counter sale. */
 async function charge() {
@@ -553,6 +631,27 @@ function onPayPart(sel: { lineId: string; quantity: string }[]) {
   openCheckout();
   part.value = sel;
 }
+// Merge: two parties become one; this bill's items move to the bill chosen.
+const mergeOpen = ref(false);
+const mergeInto = ref<string | null>(null);
+const merging = ref(false);
+const otherBills = computed<OpenBillSummary[]>(() => (billing.bills.data.value ?? []).filter((b) => b.id !== bill.value?.id));
+async function startMerge() {
+  if (!(await billing.flush())) return;
+  await billing.refreshBills();
+  mergeInto.value = null;
+  mergeOpen.value = true;
+}
+async function doMerge() {
+  const into = otherBills.value.find((b) => b.id === mergeInto.value);
+  if (!into || merging.value) return;
+  merging.value = true;
+  try {
+    if (await billing.merge(into)) mergeOpen.value = false;
+  } finally {
+    merging.value = false;
+  }
+}
 const cancelOpen = ref(false);
 const cancelReason = ref('');
 async function startCancel() {
@@ -613,16 +712,20 @@ async function complete() {
   // Payments are built from the total; only charge one the server (or, offline, the device) has confirmed for this cart.
   if (!quoteFresh.value || submitting.value) return;
   submitting.value = true;
-  const payments = buildPayments();
-  const extra = method.value === 'cash' && second.value ? { changeIn: changeIn.value || defaultChangeIn.value } : {};
+  const payments = split.value ? mergeTenders([...split.value.tenders, ...buildPayments()]) : buildPayments();
+  const cashTaken = payments.some((p) => p.method === 'cash');
+  const extra = {
+    ...(cashTaken && second.value ? { changeIn: changeIn.value || defaultChangeIn.value } : {}),
+    ...(Number(tipNow.value) ? { tip: tipNow.value } : {}),
+  };
   try {
     if (offline.value) return await saveOffline(payments, offlineQuote.value!.quote!.unitPrices, extra);
     // Points: exactly what the confirmed quote applied (the request asks for "as many as allowed").
     const redeemPoints = totals.value.loyalty?.redeemPoints ?? 0;
     // An open bill: the items come from the bill as saved (all, or the part chosen).
     const body = bill.value
-      ? { ...(part.value ? partBody.value! : { ...quoteBody.value, lines: [], openOrder: { id: bill.value.id, version: bill.value.version } }) }
-      : quoteBody.value;
+      ? { ...(part.value ? partBody.value! : { ...quoteBody.value, ...scPart.value, lines: [], openOrder: { id: bill.value.id, version: bill.value.version } }) }
+      : { ...quoteBody.value, ...scPart.value };
     const res = await api.post<{ data: SaleDetail }>('/sales', { ...body, redeemPoints, note: note.value || null, payments, ...extra }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
     afterSale((drawer) => printers.printReceipt(res.data.id, { drawer }), payments.some((p) => p.method === 'cash'));
@@ -638,7 +741,7 @@ async function complete() {
       checkoutOpen.value = false;
     } else if (isDefinitiveRejection(e)) {
       toast.error('Sale not completed', `${errorMessage(e)} — no stock was deducted.`);
-    } else if (!bill.value && offlineAllowed.value && e instanceof ApiError && e.status === 0 && !totals.value.loyalty?.redeemPoints && method.value !== 'credit') {
+    } else if (!bill.value && offlineAllowed.value && e instanceof ApiError && e.status === 0 && !totals.value.loyalty?.redeemPoints && method.value !== 'credit' && !totals.value.serviceCharge && !Number(tipNow.value)) {
       // The connection dropped while sending: keep the sale on this device (same key, so never twice).
       await saveOffline(payments, totals.value.lines.map((l) => (l as { unitPrice?: string }).unitPrice ?? '0'), extra);
       toast.warning('Connection lost', 'The sale is kept on this device and will be sent when the connection returns.');
@@ -717,6 +820,7 @@ async function complete() {
         <div class="bill-head__actions">
           <UiButton v-if="kitchenOn" size="sm" variant="ghost" icon-only :icon="ChefHat" label="Send to the kitchen" :disabled="!online || !cart.length" @click="billing.send()" />
           <UiButton v-if="canOpenBills" size="sm" variant="ghost" icon-only :icon="ArrowRightLeft" label="Move bill" @click="targetMode = 'move'" />
+          <UiButton v-if="canOpenBills && otherBills.length" size="sm" variant="ghost" icon-only :icon="Merge" label="Merge with another bill" @click="startMerge" />
           <UiButton size="sm" variant="ghost" icon-only :icon="Ban" label="Cancel bill" :disabled="!online" @click="startCancel" />
           <UiButton size="sm" variant="ghost" icon-only :icon="X" label="Close bill (it stays open)" @click="closeBill" />
         </div>
@@ -790,7 +894,9 @@ async function complete() {
           <UiDecimalInput v-if="orderDiscountMode === 'percent'" v-model="orderDiscount" suffix="%" aria-label="Order discount percent" />
           <UiCurrencyInput v-else v-model="orderDiscount" :currency="currency" aria-label="Order discount" /></div>
         <dl class="sums">
-          <div><dt>Subtotal · {{ formatQuantity(itemCount) }} item{{ itemCount === 1 ? '' : 's' }}</dt><dd class="tabular">{{ formatMoney(totals.subtotal, currency) }}</dd></div>
+          <div><dt>Subtotal · {{ formatQuantity(itemCount) }} item{{ itemCount === 1 ? '' : 's' }}</dt><dd class="tabular">{{ formatMoney(sub(totals.subtotal, totals.serviceCharge?.amount ?? 0).toString(), currency) }}</dd></div>
+          <div v-if="totals.serviceCharge"><dt>Service charge {{ Number(totals.serviceCharge.percent) }}%<button v-if="canDiscount && !part" type="button" class="sums__link" @click="scChoice = false">Remove</button></dt><dd class="tabular">{{ formatMoney(totals.serviceCharge.amount, currency) }}</dd></div>
+          <div v-else-if="scPercent > 0 && cart.length && !offline && !part && (scByRule || scChoice === false)"><dt><button type="button" class="sums__link sums__link--add" @click="scChoice = true">Add service charge {{ scPercent }}%</button></dt><dd></dd></div>
           <div v-if="Number(sub(totals.discountTotal, pointsDiscount))"><dt>Discount</dt><dd class="tabular num-neg">−{{ formatMoney(sub(totals.discountTotal, pointsDiscount).toString(), currency) }}</dd></div>
           <div v-if="Number(pointsDiscount)"><dt>Points ({{ totals.loyalty?.redeemPoints.toLocaleString() }})</dt><dd class="tabular num-neg">−{{ formatMoney(pointsDiscount, currency) }}</dd></div>
           <div v-if="Number(totals.taxTotal)"><dt>VAT</dt><dd class="tabular">{{ formatMoney(totals.taxTotal, currency) }}</dd></div>
@@ -816,10 +922,35 @@ async function complete() {
       <UiButton variant="primary" :disabled="!!quoteError || billBlocked" @click="charge">Charge {{ formatMoney(cartTotals.total, currency) }}</UiButton>
     </div>
 
-    <UiModal v-model:open="checkoutOpen" title="Take payment" :description="`Amount due ${formatMoney(totals.total, currency)}${totalInSecond && second ? ` · ${formatMoney(totalInSecond, second)}` : ''}`" size="md">
+    <UiModal
+      :open="checkoutOpen"
+      :title="split ? `Guest ${split.done + 1} of ${split.guests}` : 'Take payment'"
+      :description="split ? `Share ${formatMoney(target.toString(), currency)}${targetInSecond && second ? ` · ${formatMoney(targetInSecond, second)}` : ''} · ${formatMoney(due.toString(), currency)} in all` : `Amount due ${formatMoney(due.toString(), currency)}${targetInSecond && second ? ` · ${formatMoney(targetInSecond, second)}` : ''}`"
+      size="md"
+      @update:open="(v) => (v ? (checkoutOpen = true) : void closeCheckout())"
+    >
       <div class="ui-stack">
+        <div v-if="tipsOn && !split?.done && method !== 'credit'" class="tip">
+          <UiFormField label="Tip" hint="On top of the total, for the staff"><template #default="{ id }"><UiCurrencyInput :id="id" v-model="tip" :currency="currency" placeholder="0" /></template></UiFormField>
+        </div>
+        <div v-if="!split" class="split-row">
+          <UiButton size="sm" variant="ghost" :icon="Split" :disabled="!quoteFresh" @click="startSplit">Split evenly</UiButton>
+        </div>
+        <div v-else class="split-row">
+          <template v-if="!split.done">
+            <span class="muted">Split between</span>
+            <div class="line__qty">
+              <button type="button" class="qty-btn" aria-label="Fewer guests" :disabled="split.guests <= 2" @click="split.guests--"><Minus /></button>
+              <span class="split-row__n tabular" aria-live="polite">{{ split.guests }}</span>
+              <button type="button" class="qty-btn" aria-label="More guests" :disabled="split.guests >= 20" @click="split.guests++"><Plus /></button>
+            </div>
+            <span class="muted">guests</span>
+            <UiButton size="sm" variant="ghost" @click="split = null">Pay as one</UiButton>
+          </template>
+          <span v-else class="muted">{{ formatMoney(split.applied, currency) }} paid by {{ split.done }} guest{{ split.done === 1 ? '' : 's' }} · {{ formatMoney(sub(due, split.applied).toString(), currency) }} left</span>
+        </div>
         <div class="methods" role="radiogroup" aria-label="Payment method">
-          <button v-for="m in methods" :key="m.key" type="button" role="radio" :aria-checked="method === m.key" class="method" :class="{ active: method === m.key }" @click="method = m.key"><component :is="m.icon" />{{ m.label }}</button>
+          <button v-for="m in methods.filter((x) => !split || x.key !== 'credit')" :key="m.key" type="button" role="radio" :aria-checked="method === m.key" class="method" :class="{ active: method === m.key }" @click="method = m.key"><component :is="m.icon" />{{ m.label }}</button>
         </div>
         <template v-if="method === 'cash'">
           <div class="form-grid">
@@ -839,7 +970,7 @@ async function complete() {
           <div class="change" :class="{ short }">
             <span>{{ short ? 'Still due' : 'Change' }}</span>
             <strong class="tabular">
-              <template v-if="short">{{ formatMoney(sub(totals.total, tendered).toString(), currency) }}</template>
+              <template v-if="short">{{ formatMoney(sub(target, tendered).toString(), currency) }}</template>
               <template v-else-if="changePreview.length">{{ changePreview.map((c) => formatMoney(c.amount, c.currency)).join(' + ') }}</template>
               <template v-else>{{ formatMoney(0, currency) }}</template>
             </strong>
@@ -850,8 +981,9 @@ async function complete() {
         <UiFormField label="Note"><template #default="{ id }"><UiTextInput :id="id" v-model="note" placeholder="Optional" /></template></UiFormField>
       </div>
       <template #footer>
-        <UiButton @click="checkoutOpen = false">Back</UiButton>
-        <UiButton variant="primary" :loading="submitting || (!quoteFresh && !quoteError)" :disabled="!quoteFresh || (method === 'cash' && short && !!(cashBase || cashUsd))" @click="complete">Complete sale</UiButton>
+        <UiButton @click="closeCheckout">Back</UiButton>
+        <UiButton v-if="!lastGuest" variant="primary" :disabled="!quoteFresh || cashShort" @click="nextGuest">Next guest</UiButton>
+        <UiButton v-else variant="primary" :loading="submitting || (!quoteFresh && !quoteError)" :disabled="!quoteFresh || cashShort" @click="complete">Complete sale</UiButton>
       </template>
     </UiModal>
 
@@ -889,6 +1021,17 @@ async function complete() {
       @confirm="onTarget"
     />
     <PayPartModal :open="payPartOpen" :label="bill?.label ?? ''" :lines="partLines" @update:open="(v) => (payPartOpen = v)" @confirm="onPayPart" />
+    <UiModal v-model:open="mergeOpen" :title="`Merge ${bill?.label ?? 'bill'}`" description="Its items move to the bill you choose, which keeps its table or name. Items already sent to the kitchen stay sent." size="sm">
+      <div class="pick" role="radiogroup" aria-label="Merge into">
+        <button v-for="b in otherBills" :key="b.id" type="button" role="radio" class="pick__row" :aria-checked="mergeInto === b.id" :class="{ active: mergeInto === b.id }" @click="mergeInto = b.id">
+          <span>{{ b.label }}</span><span class="tabular muted">{{ formatMoney(b.total, currency) }}</span>
+        </button>
+      </div>
+      <template #footer>
+        <UiButton @click="mergeOpen = false">Cancel</UiButton>
+        <UiButton variant="primary" :disabled="!mergeInto" :loading="merging" @click="doMerge">Merge</UiButton>
+      </template>
+    </UiModal>
     <UiModal v-model:open="cancelOpen" :title="`Cancel ${bill?.label ?? 'bill'}?`" :description="cart.length ? 'The items on it are not paid for. Managers see cancelled bills with their reason.' : 'Nothing has been ordered on it.'" size="sm">
       <UiFormField v-if="cart.length" label="Reason" required><template #default="{ id }"><UiTextarea :id="id" v-model="cancelReason" :rows="2" maxlength="300" placeholder="e.g. Customer left before the food came" /></template></UiFormField>
       <template #footer>
@@ -1050,6 +1193,14 @@ async function complete() {
 .pos__catalog > .tp { flex: 1; min-height: 0; }
 .cart__head--bill { background: var(--primary-soft); }
 .bill-head { display: flex; flex-direction: column; min-width: 0; }
+.sums__link { margin-left: var(--space-2); padding: 0; border: 0; background: none; color: var(--primary-text, var(--primary)); font: inherit; font-size: var(--text-xs); cursor: pointer; text-decoration: underline; }
+.sums__link--add { margin-left: 0; font-size: var(--text-sm); }
+.split-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.split-row__n { min-width: 2ch; text-align: center; font-weight: var(--weight-semibold); }
+.pick { display: flex; flex-direction: column; gap: var(--space-2); }
+.pick__row { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pick__row.active { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent); }
+.pick__row:focus-visible { outline: 2px solid var(--focus-ring, var(--primary)); outline-offset: 2px; }
 .bill-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bill-head__state { font-size: var(--text-xs); color: var(--text-muted); }
 .bill-head__state.bad { color: var(--danger-text); font-weight: var(--weight-medium); }

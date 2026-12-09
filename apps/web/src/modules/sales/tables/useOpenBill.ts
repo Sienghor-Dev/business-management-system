@@ -61,7 +61,7 @@ export function useOpenBill<L>(opts: {
     try {
       const b = (await api.get<{ data: OpenBill }>(`/open-orders/${id}`)).data;
       if (b.status !== 'open') {
-        toast.warning(b.status === 'paid' ? 'This bill has been paid' : 'This bill was cancelled', b.label);
+        toast.warning(b.status === 'paid' ? 'This bill has been paid' : b.status === 'merged' ? 'This bill was merged into another one' : 'This bill was cancelled', b.label);
         refreshBills();
         return false;
       }
@@ -164,6 +164,29 @@ export function useOpenBill<L>(opts: {
     }
   }
 
+  /** Put every item of this bill on another open bill (two parties become one); the other bill is shown. */
+  async function merge(into: OpenBillSummary) {
+    const b = bill.value;
+    if (!b || !(await flush())) return false;
+    try {
+      const next = (await api.post<{ data: OpenBill }>(`/open-orders/${b.id}/merge`, { version: bill.value!.version, intoId: into.id, intoVersion: into.version })).data;
+      show(next);
+      refreshBills();
+      toast.success(`${b.label} merged into ${next.label}`);
+      return true;
+    } catch (e) {
+      // The other bill changed since the list was read: refresh the list and let the cashier try again.
+      if (e instanceof ApiError && e.status === 409 && (e.details as { reason?: string } | undefined)?.reason === 'stale_bill') {
+        await refreshBills();
+        toast.warning('A bill was just changed on another device', 'The bills have been reloaded. Try merging again.');
+        if (bill.value?.id === b.id) await load(b.id);
+        return false;
+      }
+      if (!(await onConflict(e))) toast.error('Bills not merged', errorMessage(e));
+      return false;
+    }
+  }
+
   async function cancel(reason: string) {
     const b = bill.value;
     if (!b) return false;
@@ -210,5 +233,5 @@ export function useOpenBill<L>(opts: {
     refreshBills();
   }
 
-  return { tablesOn, tables, bills, billByTable, freeTables, bill, saving, saveFailed, dirty, busy, load, exit, open, move, cancel, flush, send, afterPayment, onConflict, refreshBills };
+  return { tablesOn, tables, bills, billByTable, freeTables, bill, saving, saveFailed, dirty, busy, load, exit, open, move, merge, cancel, flush, send, afterPayment, onConflict, refreshBills };
 }

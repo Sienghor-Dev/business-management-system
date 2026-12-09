@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid, bigint } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, jsonb, numeric, pgTable, primaryKey, text, uniqueIndex, uuid, bigint } from 'drizzle-orm/pg-core';
 import { createdAt, pk, tstz, updatedAt } from './_helpers';
 import { user } from './identity';
 
@@ -39,6 +39,11 @@ export const organizationSettings = pgTable('organization_settings', {
   lowStockNotifications: boolean().notNull().default(true),
   receiptHeader: text(),
   receiptFooter: text(),
+  /** Service charge as a percentage of the items (0 = none), on open bills only or on every sale. */
+  serviceChargePercent: numeric({ precision: 6, scale: 3 }).notNull().default('0'),
+  serviceChargeScope: text().$type<'bills' | 'all'>().notNull().default('bills'),
+  /** The till offers a tip when taking payment. */
+  tipsEnabled: boolean().notNull().default(false),
   theme: jsonb().$type<ThemeJson>(),
   updatedAt: updatedAt(),
 });

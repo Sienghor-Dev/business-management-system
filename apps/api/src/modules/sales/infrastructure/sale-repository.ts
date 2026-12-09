@@ -165,6 +165,31 @@ export class SaleRepository extends TenantRepository {
   }
 
   /** Business details and receipt texts for printing. */
+  /** Service charge and tips (tables). */
+  async saleSettings() {
+    const [s] = await this.db
+      .select({ serviceChargePercent: tables.organizationSettings.serviceChargePercent, serviceChargeScope: tables.organizationSettings.serviceChargeScope, tipsEnabled: tables.organizationSettings.tipsEnabled })
+      .from(tables.organizationSettings)
+      .where(eq(tables.organizationSettings.organizationId, this.organizationId));
+    return s ?? { serviceChargePercent: '0', serviceChargeScope: 'bills' as const, tipsEnabled: false };
+  }
+
+  /** The product a service charge is sold as: one per business, kept by the system and hidden from lists. */
+  async serviceChargeProduct() {
+    const find = () => this.db.select().from(tables.products).where(and(eq(tables.products.organizationId, this.organizationId), eq(tables.products.systemKey, 'service_charge')));
+    const [found] = await find();
+    if (found) return found;
+    await this.db
+      .insert(tables.products)
+      .values({
+        organizationId: this.organizationId, name: 'Service charge', sku: `SYS-SERVICE-CHARGE-${this.organizationId.slice(0, 8)}`, productType: 'service',
+        trackInventory: false, forSale: false, systemKey: 'service_charge', sellingPrice: '0',
+        currency: (await this.db.select({ c: tables.organizations.baseCurrency }).from(tables.organizations).where(eq(tables.organizations.id, this.organizationId)))[0]!.c,
+      })
+      .onConflictDoNothing();
+    return (await find())[0]!;
+  }
+
   async receiptSettings() {
     const [org] = await this.db.select().from(tables.organizations).where(eq(tables.organizations.id, this.organizationId));
     const [settings] = await this.db.select().from(tables.organizationSettings).where(eq(tables.organizationSettings.organizationId, this.organizationId));

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { cancelledOrderListQuery, completeSaleSchema, diningTableBulkSchema, drawerOpenSchema, kitchenClaimSchema, kitchenStationSchema, kitchenTicketListQuery, diningTableSchema, offlineIssueResolveSchema, openOrderCancelSchema, openOrderCreateSchema, openOrderLinesSchema, openOrderListQuery, openOrderMoveSchema, offlineReviewSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
+import { cancelledOrderListQuery, completeSaleSchema, diningTableBulkSchema, diningTableLayoutSchema, openOrderMergeSchema, drawerOpenSchema, kitchenClaimSchema, kitchenStationSchema, kitchenTicketListQuery, diningTableSchema, offlineIssueResolveSchema, openOrderCancelSchema, openOrderCreateSchema, openOrderLinesSchema, openOrderListQuery, openOrderMoveSchema, offlineReviewSchema, promotionSchema, promotionStatusSchema, quoteSaleSchema, refundSchema, saleListQuery, uuid, voidSaleSchema } from '@bms/contracts';
 import type { AppEnv } from '../../../config/env';
 import { requires, requiresFeature, scopeOf } from '../../../middleware/tenant';
 import { created, ok, pageMeta, paginated } from '../../../shared/response';
@@ -27,6 +27,7 @@ const hardwareOn = requiresFeature('pos_advanced.hardware');
 export const salesRoutes = new Hono<AppEnv>()
   .get('/tables', requires('sales.create', 'tables.manage'), tablesOn, validate('query', openOrderListQuery), async (c) => ok(c, await tablesOf(c).list(c.req.valid('query').locationId)))
   .post('/tables', requires('tables.manage'), validate('json', diningTableSchema), async (c) => created(c, await tablesOf(c).create(c.req.valid('json'))))
+  .put('/tables/layout', requires('tables.manage'), validate('json', diningTableLayoutSchema), async (c) => ok(c, await tablesOf(c).layout(c.req.valid('json'))))
   .post('/tables/bulk', requires('tables.manage'), validate('json', diningTableBulkSchema), async (c) => created(c, await tablesOf(c).bulk(c.req.valid('json'))))
   .put('/tables/:id', requires('tables.manage'), validate('param', idParam), validate('json', diningTableSchema), async (c) => ok(c, await tablesOf(c).update(c.req.valid('param').id, c.req.valid('json'))))
   .delete('/tables/:id', requires('tables.manage'), validate('param', idParam), async (c) => ok(c, await tablesOf(c).remove(c.req.valid('param').id)))
@@ -55,6 +56,9 @@ export const salesRoutes = new Hono<AppEnv>()
   .post('/kitchen-tickets/claim', requires('sales.create'), hardwareOn, validate('json', kitchenClaimSchema), async (c) => ok(c, await hardware(c).claim(c.req.valid('json'))))
   .post('/kitchen-tickets/:id/reprint', requires('sales.create'), hardwareOn, validate('param', idParam), async (c) => ok(c, await hardware(c).reprint(c.req.valid('param').id)))
   .post('/cash-drawer/open', requires('drawer.open'), validate('json', drawerOpenSchema), async (c) => ok(c, await hardware(c).openDrawer(c.req.valid('json').reason)))
+  .post('/open-orders/:id/merge', requires('sales.create'), tablesOn, validate('param', idParam), validate('json', openOrderMergeSchema), async (c) =>
+    ok(c, await bills(c).merge(c.req.valid('param').id, c.req.valid('json'))),
+  )
   .post('/open-orders/:id/cancel', requires('sales.create'), validate('param', idParam), validate('json', openOrderCancelSchema), async (c) =>
     ok(c, await bills(c).cancel(c.req.valid('param').id, c.req.valid('json'))),
   )

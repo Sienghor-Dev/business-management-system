@@ -49,7 +49,7 @@ export class SaleService {
       const priced = await this.price(tx, (await this.withOpenOrder(tx, input, false)).input, { clampPoints: true });
       // Never persist a quote.
       return {
-        ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount,
+        ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount, serviceCharge: priced.serviceCharge,
         ...this.secondView(priced.second, priced.totals.total),
         loyalty: priced.loyalty.rules && input.customerId
           ? {
@@ -58,7 +58,7 @@ export class SaleService {
             }
           : null,
         lines: priced.totals.lines.map((l, i) => ({
-          ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku,
+          ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku, kind: priced.products[i]!.systemKey === 'service_charge' ? ('service_charge' as const) : ('item' as const),
           promotionId: priced.promos[i]!.promotionId, promotionName: priced.promos[i]!.promotionName, promotionDiscount: priced.promos[i]!.discount, promotionUnits: priced.promos[i]!.units,
           manualDiscount: priced.manual[i]!,
           ...priced.originals[i]!,
@@ -126,6 +126,7 @@ export class SaleService {
       if (!p) throw new NotFoundError('Product');
       if (p.status !== 'active') throw new BusinessRuleError(`"${p.name}" is inactive and cannot be sold`);
       if (p.hasVariants) throw new BusinessRuleError(`Choose a variant of "${p.name}"`);
+      if (p.systemKey) throw new BusinessRuleError(`"${p.name}" is added by the till, not sold as an item`);
       return p;
     });
     // Prices listed in another currency (B4: a $2.50 item in a riel shop) are converted at the day's rate,
@@ -190,7 +191,7 @@ export class SaleService {
       pricesIncludeTax = r.pricesIncludeTax;
       taxes = r.byProduct;
     }
-    const totals = calculateSale(
+    let totals = calculateSale(
       input.lines.map((l, i) => ({
         productId: l.productId,
         quantity: l.quantity,
@@ -201,10 +202,57 @@ export class SaleService {
       dec(orderDiscount).plus(loyalty.discount).plus(opts.extraDiscount ?? 0).toFixed(4),
       { pricesIncludeTax, decimals },
     );
+    // Service charge (tables): a percentage of what the items come to after every discount, as a line of its own
+    // taxed at the business's standard rate, so receipts, refunds, reports and the ledger treat it as a sale.
+    let serviceCharge: { percent: string; amount: string } | null = null;
+    const sc = await this.serviceChargeRule(tx, input, !!opts.offline);
+    if (sc) {
+      const base = pricesIncludeTax ? dec(totals.total) : sum(totals.lines.map((l) => l.netAmount));
+      const amount = round(mul(base, div(sc.percent, 100)), decimals);
+      if (amount.gt(0)) {
+        const product = await this.repo(tx).serviceChargeProduct();
+        let tax = { taxCodeId: null as string | null, rate: '0' };
+        if (resolver && hasFeature(this.t, 'tax.engine')) tax = (await resolver.resolve(tx, this.scope, [{ id: product.id, taxCodeId: product.taxCodeId }], businessDate)).byProduct.get(product.id) ?? tax;
+        taxes.set(product.id, tax);
+        totals = calculateSale(
+          [
+            ...totals.lines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, lineDiscount: l.discountAmount, taxRate: l.taxRate })),
+            { productId: product.id, quantity: '1', unitPrice: toMoney(amount), lineDiscount: '0', taxRate: tax.rate },
+          ],
+          '0',
+          { pricesIncludeTax, decimals },
+        );
+        products.push(product);
+        promos.push({ promotionId: null, promotionName: null, units: '0', discount: '0' } as (typeof promos)[number]);
+        manual.push('0');
+        originals.push({ priceCurrency: null, originalUnitPrice: null });
+        lineOptions.push([]);
+        optionTotals.push(dec(0));
+        serviceCharge = { percent: dec(sc.percent).toString(), amount: toMoney(amount) };
+      }
+    }
     const second = await this.secondCurrency(tx, businessDate);
     const earn = loyalty.rules && input.customerId ? pointsEarned(totals.total, loyalty.rules) : 0;
-    const options = lineOptions.map((os, i) => ({ chosen: os, total: toMoney(optionTotals[i]!), note: input.lines[i]!.note ?? null }));
-    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals, options, priceChanged, businessDate, loyalty: { ...loyalty, earn } };
+    const options = lineOptions.map((os, i) => ({ chosen: os, total: toMoney(optionTotals[i]!), note: input.lines[i]?.note ?? null }));
+    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals, options, priceChanged, businessDate, serviceCharge, loyalty: { ...loyalty, earn } };
+  }
+
+  /**
+   * Whether this sale carries the service charge, and at what percentage. By the business's rule it is on open
+   * bills (or on every sale); taking it off where the rule puts it is a discount. Offline sales add it only
+   * when the till says so.
+   */
+  private async serviceChargeRule(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, offline: boolean) {
+    if (!hasFeature(this.t, 'pos_advanced.tables')) {
+      if (input.serviceCharge) throw new FeatureLockedError('Tables and open bills');
+      return null;
+    }
+    const s = await this.repo(tx).saleSettings();
+    if (!gt(s.serviceChargePercent, 0)) return null;
+    const byRule = !offline && (s.serviceChargeScope === 'all' || !!input.openOrder);
+    const wanted = input.serviceCharge ?? byRule;
+    if (byRule && !wanted && !can(this.t, 'sales.discount')) throw new ForbiddenError('Taking off the service charge requires the "sales.discount" permission');
+    return wanted ? { percent: s.serviceChargePercent } : null;
   }
 
   /**
@@ -465,7 +513,7 @@ export class SaleService {
     // What the rest comes to now (for the bill's tile); if it cannot be priced, it is priced when paid.
     let total: string | null = null;
     try {
-      total = (await this.price(tx, { lines: rest.map((l) => ({ productId: l.productId, quantity: l.quantity, discountAmount: l.discountPercent !== null ? '0' : l.discountAmount, ...(l.discountPercent !== null ? { discountPercent: dec(l.discountPercent).toString() } : {}), options: optionsOnFor(this.t) ? l.optionIds : [], note: optionsOnFor(this.t) ? l.note : null })), orderDiscount: '0', redeemPoints: 0, note: null, customerName: null })).totals.total;
+      total = (await this.price(tx, { lines: rest.map((l) => ({ productId: l.productId, quantity: l.quantity, discountAmount: l.discountPercent !== null ? '0' : l.discountAmount, ...(l.discountPercent !== null ? { discountPercent: dec(l.discountPercent).toString() } : {}), options: optionsOnFor(this.t) ? l.optionIds : [], note: optionsOnFor(this.t) ? l.note : null })), orderDiscount: '0', redeemPoints: 0, tip: '0', note: null, customerName: null })).totals.total;
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
     }
@@ -516,7 +564,14 @@ export class SaleService {
         }
         tenders.push({ method: p.method, amount: p.amount, rate, currency: pc, reference: p.reference ?? null });
       }
-      const applied = applyTenders(totals.total, tenders, decimals);
+      // Tips (tables): on top of the total, owed to staff. The payments cover both; a sale paid later takes no tip.
+      const tip = toMoney(input.tip ?? '0');
+      if (gt(tip, 0)) {
+        if (!hasFeature(this.t, 'pos_advanced.tables')) throw new FeatureLockedError('Tables and open bills');
+        if (!(await this.repo(tx).saleSettings()).tipsEnabled) throw new BusinessRuleError('Tips are switched off. A manager can switch them on in Settings.');
+      }
+      const applied = applyTenders(dec(totals.total).plus(tip).toFixed(4), tenders, decimals);
+      if (gt(tip, 0) && gt(applied.balanceDue, 0)) throw new BusinessRuleError('A tip cannot be added to a sale paid later');
       // Change: in riel by default where the business handles riel (decision 5), rounded to cash steps.
       const second = { currency: priced.second.currency, rate: secondRate, perBase: secondPerBase };
       const defaultChange = currency === 'KHR' || (second.currency === 'KHR' && second.rate) ? 'KHR' : currency;
@@ -553,7 +608,8 @@ export class SaleService {
           discountTotal: totals.discountTotal,
           taxTotal: totals.taxTotal,
           total: totals.total,
-          amountPaid: applied.paid,
+          amountPaid: toMoney(sub(applied.paid, tip)),
+          tipAmount: tip,
           changeDue: applied.change,
           secondCurrency: second.rate ? second.currency : null,
           secondRate: second.rate,
@@ -617,6 +673,7 @@ export class SaleService {
         sale.id,
         totals.lines.map((l, i) => ({
           lineNo: i + 1,
+          kind: products[i]!.systemKey === 'service_charge' ? ('service_charge' as const) : ('item' as const),
           productId: l.productId,
           productName: products[i]!.name,
           sku: products[i]!.sku,

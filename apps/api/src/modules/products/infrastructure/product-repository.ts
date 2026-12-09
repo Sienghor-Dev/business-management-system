@@ -31,6 +31,8 @@ export class ProductRepository {
   async list(f: ProductListFilter) {
     const conds: SQL[] = [sql`p.organization_id = ${this.organizationId}`];
     if (f.status !== 'all') conds.push(sql`p.status = ${f.status}`);
+    // Products the system keeps (the service charge) are not listed, except when asked for by id.
+    if (!f.ids) conds.push(sql`p.system_key IS NULL`);
     if (f.ids) conds.push(f.ids.length ? sql`p.id IN (${sql.join(f.ids.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`false`);
     if (f.categoryId) {
       conds.push(sql`p.category_id IN (

@@ -41,6 +41,8 @@ export const sales = pgTable(
     loyaltyPointsEarned: integer().notNull().default(0),
     loyaltyPointsRedeemed: integer().notNull().default(0),
     loyaltyDiscount: money().notNull().default('0'),
+    /** Tip the customer added on top of the total (owed to staff, not revenue). Paid with the sale's payments. */
+    tipAmount: money().notNull().default('0'),
     note: text(),
     cashierId: text()
       .notNull()
@@ -93,6 +95,8 @@ export const saleLines = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: 'cascade' }),
     lineNo: integer().notNull(),
+    /** 'service_charge': the bill's service charge, priced as a percentage of the items. */
+    kind: text().$type<'item' | 'service_charge'>().notNull().default('item'),
     productId: uuid()
       .notNull()
       .references(() => products.id),
@@ -370,6 +374,13 @@ export const diningTables = pgTable(
     area: text().notNull().default(''),
     sortOrder: integer().notNull().default(0),
     active: boolean().notNull().default(true),
+    /** Floor plan: top-left cell on the area's grid (null = not placed yet), size in cells and shape. */
+    posX: integer(),
+    posY: integer(),
+    width: integer().notNull().default(2),
+    height: integer().notNull().default(2),
+    shape: text().$type<'square' | 'round'>().notNull().default('square'),
+    seats: integer(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -395,7 +406,9 @@ export const openOrders = pgTable(
     /** The table's name when the bill was opened or moved (kept if the table is renamed or deleted). */
     tableName: text(),
     name: text(),
-    status: text().$type<'open' | 'paid' | 'cancelled'>().notNull().default('open'),
+    status: text().$type<'open' | 'paid' | 'cancelled' | 'merged'>().notNull().default('open'),
+    /** Set when the bill was merged into another one (its items moved there). */
+    mergedIntoId: uuid().references((): AnyPgColumn => openOrders.id),
     version: integer().notNull().default(1),
     /** What the items came to when last saved (prices are set again when paid). */
     total: money().notNull().default('0'),
