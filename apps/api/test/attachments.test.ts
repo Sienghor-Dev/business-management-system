@@ -20,7 +20,7 @@ describe('attachments', () => {
 
   it('uploads, lists and downloads a receipt for an expense', async () => {
     owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const cats = (await owner.get('/finance/expense-categories')).body.data;
     expenseId = (await owner.post('/finance/expenses', { categoryId: cats[0].id, expenseDate: today(), description: 'Rent', amount: '500000' })).body.data.id;
     const up = await owner.request('POST', `/attachments?entityType=expense&entityId=${expenseId}`, pdf('Invoice <Nov>.pdf'));
@@ -58,7 +58,7 @@ describe('attachments', () => {
     const { client: cashier } = await createStaff(ctx, owner, ['cashier']);
     expect((await cashier.get(`/attachments?entityType=expense&entityId=${expenseId}`)).status).toBe(403);
     const other = await ctx.registerBusiness();
-    await other.post('/subscription/trials', { planCode: 'business' });
+    await other.post('/subscription/trials', { planCode: 'pro' });
     expect((await other.get(`/attachments?entityType=expense&entityId=${expenseId}`)).status).toBe(404);
     const [a] = (await owner.get(`/attachments?entityType=expense&entityId=${expenseId}`)).body.data;
     expect((await other.request('GET', `/attachments/${a.id}/download`)).status).toBe(404);

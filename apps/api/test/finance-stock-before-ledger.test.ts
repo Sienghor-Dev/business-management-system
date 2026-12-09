@@ -19,7 +19,7 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 const activateFinance = async (owner: Client) => {
-  const r = await admin.post(`/platform/organizations/${owner.orgId}/subscriptions`, { planCode: 'business', status: 'active', periodMonths: 1 });
+  const r = await admin.post(`/platform/organizations/${owner.orgId}/subscriptions`, { planCode: 'pro', status: 'active', periodMonths: 1 });
   expect(r.status, JSON.stringify(r.body)).toBe(201);
 };
 const sell = async (owner: Client, productId: string) =>

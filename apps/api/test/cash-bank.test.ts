@@ -7,7 +7,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Pen
 beforeAll(async () => {
   ctx = await setupTestApp();
   owner = await ctx.registerBusiness({ businessName: 'Deposit Co' });
-  await owner.post('/subscription/trials', { planCode: 'business' });
+  await owner.post('/subscription/trials', { planCode: 'pro' });
 });
 afterAll(async () => ctx.close());
 

@@ -26,7 +26,7 @@ async function controlBalance(owner: Client, code: string, asOf: string) {
 describe('F-10 aging from the ledger, as of a date', () => {
   it('receivables: includes manual party journals, ignores later activity, and totals to account 1200', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const accounts = (await owner.get('/finance/accounts')).body.data;
     const customer = (await owner.post('/finance/customers', { name: 'Dara' })).body.data;
     const old = addDays(today(), -45);
@@ -51,7 +51,7 @@ describe('F-10 aging from the ledger, as of a date', () => {
 
   it('payables: includes manual supplier journals and unassigned lines, totals to account 2100', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const accounts = (await owner.get('/finance/accounts')).body.data;
     const supplier = (await owner.post('/finance/suppliers', { name: 'Angkor Supply' })).body.data;
     const tenDays = addDays(today(), -10);
@@ -70,7 +70,7 @@ describe('F-10 aging from the ledger, as of a date', () => {
 describe('Phase 8 aging allocation policies', () => {
   it('receivables: FIFO stays the default; explicit allocation settles the sale a payment was recorded against; both total to account 1200', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const accounts = (await owner.get('/finance/accounts')).body.data;
     const customer = (await owner.post('/finance/customers', { name: 'Sokha' })).body.data;
     await owner.post('/finance/journals', { entryDate: addDays(today(), -45), description: 'Old invoice', lines: [{ accountId: account(accounts, '1200'), debit: '30000', partyType: 'customer', partyId: customer.id }, { accountId: account(accounts, '4200'), credit: '30000' }] });
@@ -92,7 +92,7 @@ describe('Phase 8 aging allocation policies', () => {
 
   it('payables: a bill payment settles its own expense under explicit allocation; FIFO would settle the oldest; totals equal account 2100', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const supplier = (await owner.post('/finance/suppliers', { name: 'Mekong Paper' })).body.data;
     const cats = (await owner.get('/finance/expense-categories')).body.data;
     const cash = (await owner.get('/finance/cash-accounts')).body.data.find((a: any) => a.accountKind === 'cash');

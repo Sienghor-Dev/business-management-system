@@ -4,6 +4,8 @@ import { useSession } from '@/app/session';
 declare module 'vue-router' {
   interface RouteMeta {
     public?: boolean;
+    /** Anyone can open it, signed in or not (About, Privacy). */
+    open?: boolean;
     layout?: 'auth' | 'app' | 'platform' | 'bare';
     permission?: string[];
     feature?: string;
@@ -14,6 +16,8 @@ declare module 'vue-router' {
 }
 
 const routes: RouteRecordRaw[] = [
+  { path: '/about', component: () => import('@/modules/public/AboutView.vue'), meta: { open: true, layout: 'bare', title: 'About' } },
+  { path: '/privacy', component: () => import('@/modules/public/PrivacyView.vue'), meta: { open: true, layout: 'bare', title: 'Privacy policy' } },
   { path: '/login', component: () => import('@/modules/auth/LoginView.vue'), meta: { public: true, layout: 'auth', title: 'Sign in' } },
   { path: '/register', component: () => import('@/modules/auth/RegisterView.vue'), meta: { public: true, layout: 'auth', title: 'Create your business' } },
   { path: '/forgot-password', component: () => import('@/modules/auth/ForgotPasswordView.vue'), meta: { public: true, layout: 'auth', title: 'Reset password' } },
@@ -93,6 +97,7 @@ export function registerRoutes(extra: RouteRecordRaw[]) {
 }
 
 router.beforeEach(async (to) => {
+  if (to.meta.open) return true;
   const session = useSession();
   if (!session.loaded) await session.loadUser();
   if (to.meta.public) return session.isAuthenticated ? '/' : true;

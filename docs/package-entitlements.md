@@ -44,31 +44,31 @@ pending ─▶ trial ─▶ active ─▶ past_due ─▶ grace_period ─▶ ex
 
 ## Initial matrix (seed)
 
-Packages for Cambodia (migration `0017`, rules and research in `docs/plans/cambodia-packages.md`): Free, then two tiers, **Pro** and **Business**, and **Multi-branch** as the one add-on. Every business keeps its Free subscription; a tier adds its features on top.
+Three plans (migration `0019`, rules in `docs/plans/three-plans.md`): **Free**, **Pro** with every feature for one branch, and **Multi-branch** with every feature and any number of branches. Every business keeps its Free subscription; a paid plan adds its features on top.
 
-| Feature | Free | Pro (14-day trial) | Business (14-day trial) | Multi-branch (add-on, 14-day trial) | Payroll (hidden add-on) |
-|---|:-:|:-:|:-:|:-:|:-:|
-| core.users / core.settings / core.audit | ✓ | (core) | (core) | (core) | (core) |
-| inventory.products / stock / counts / transfers | ✓ | | | | |
-| sales.pos / sales.refunds | ✓ | | | | |
-| reports.basic | ✓ | | | | |
-| crm.customers (profiles, purchase history, CSV import/export, customer at the till) | ✓ | | | | |
-| pos_advanced.offline (sell without internet; sales sync later) | | ✓ | ✓ | | |
-| pos_advanced.options (item options such as size and toppings, a note per item, options report) | | ✓ | ✓ | | |
-| pos_advanced.tables (tables by area, open bills shared across devices, pay a bill whole or by item) | | ✓ | ✓ | | |
-| pos_advanced.hardware (USB receipt printer, cash drawer, kitchen and bar tickets) | | ✓ | ✓ | | |
-| crm.loyalty (points earned and spent at the till) | | ✓ | ✓ | | |
-| finance.purchasing / costing / expenses / ledger / cash_bank / cash_closing / closing / receivables / reports | | | ✓ | | |
-| tax.engine / tax.reports | | | ✓ | | |
-| payroll.core | | | ✓ | | ✓ |
-| multi_location.locations | | | | ✓ | |
-| Limits | 5 users · 2,000 products · 1 location | 10 users · unlimited products | 20 users · unlimited products | unlimited locations | — |
-| Price (USD) | 0 | 9/month · 90/year | 25/month · 250/year | 12/month · 120/year | 12/month |
-| Price (KHR) | 0 | 36,000/month · 360,000/year | 100,000/month · 1,000,000/year | 48,000/month · 480,000/year | 48,000/month |
+| Feature | Free | Pro (14-day trial) | Multi-branch (14-day trial) | Payroll (hidden add-on) |
+|---|:-:|:-:|:-:|:-:|
+| core.users / core.settings / core.audit | ✓ | (core) | (core) | (core) |
+| inventory.products / stock / counts / transfers | ✓ | | | |
+| sales.pos / sales.refunds | ✓ | | | |
+| reports.basic | ✓ | | | |
+| crm.customers (profiles, purchase history, CSV import/export, customer at the till) | ✓ | | | |
+| pos_advanced.offline (sell without internet; sales sync later) | | ✓ | ✓ | |
+| pos_advanced.options (item options such as size and toppings, a note per item, options report) | | ✓ | ✓ | |
+| pos_advanced.tables (tables by area, open bills shared across devices, pay a bill whole or by item) | | ✓ | ✓ | |
+| pos_advanced.hardware (USB receipt printer, cash drawer, kitchen and bar tickets) | | ✓ | ✓ | |
+| crm.loyalty (points earned and spent at the till) | | ✓ | ✓ | |
+| finance.purchasing / costing / expenses / ledger / cash_bank / cash_closing / closing / receivables / reports | | ✓ | ✓ | |
+| tax.engine / tax.reports | | ✓ | ✓ | |
+| payroll.core | | ✓ | ✓ | ✓ |
+| multi_location.locations | | | ✓ | |
+| Limits | 5 users · 2,000 products · 1 location | 20 users · unlimited products · 1 location | unlimited users, products and locations | — |
+| Price (USD) | 0 | 9/month · 90/year | 19/month · 190/year | 12/month |
+| Price (KHR) | 0 | 36,000/month · 360,000/year | 76,000/month · 760,000/year | 48,000/month |
 
 Prices are starting values for platform admins to change. Yearly is ten months' price ("2 months free"). Riel prices (migration `0018`) are set at ៛4,000 per dollar and rounded for KHQR; they are prices of their own and do not follow the exchange rate.
 
-Before `0017` the paid features were sold as separate add-ons: Finance & Accounting ($29), Advanced POS ($12), CRM & Loyalty ($9) and Multi-warehouse & Branches ($15). `0017` moved their live subscriptions into Business and Pro, then archived those plans; history stays on them. The paragraphs below describe how each feature arrived. Where they say "add-on", today that means the Pro tier, which Business includes.
+From `0017` to `0019` the paid features were sold as Pro ($9, till features and loyalty), Business ($25, Pro plus finance, tax and payroll) and a Multi-branch add-on ($12). `0019` folded Business into Pro and made Multi-branch the top plan. Before `0017` the paid features were sold as separate add-ons: Finance & Accounting ($29), Advanced POS ($12), CRM & Loyalty ($9) and Multi-warehouse & Branches ($15). `0017` moved their live subscriptions into Business and Pro, then archived those plans; history stays on them. The paragraphs below describe how each feature arrived. Where they say "add-on", today that means Pro (and Multi-branch, which includes it).
 
 Customers are split between two packages: profiles are **CRM** (`crm.customers`, Free), selling on credit and receiving payments stay in **Finance** (`finance.receivables`: the Pay later method, `/finance/customers*`, `/finance/customer-payments`, aging). Migration `0012` moved `customers.view`/`customers.manage` to `crm.customers`, added `customers.create` (cashiers add customers at the till) and `loyalty.manage`, and granted them to existing roles. Rules and open questions: `docs/plans/crm-customers.md`.
 

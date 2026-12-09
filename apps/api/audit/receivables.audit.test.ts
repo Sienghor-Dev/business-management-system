@@ -10,7 +10,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Pen
 
 async function financeBusiness() {
   const owner = await ctx.registerBusiness();
-  expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
+  expect((await owner.post('/subscription/trials', { planCode: 'pro' })).status).toBe(201);
   const p = (await owner.post('/products', { name: 'TV', sku: 'TV1', sellingPrice: '100000' })).body.data;
   expect((await owner.post('/stock/operations', { type: 'opening', reason: 'open', lines: [{ productId: p.id, quantity: '10', unitCost: '60000' }] })).status).toBe(201);
   const customer = (await owner.post('/finance/customers', { name: 'Dara' })).body.data;

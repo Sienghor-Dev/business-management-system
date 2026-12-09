@@ -58,7 +58,7 @@ describe('B2/B3 — a dollar shop taking dollars and riel, with a drawer per cur
   beforeAll(async () => {
     owner = await ctx.registerBusiness({ businessName: 'Dollar Mart' });
     ok(await owner.post('/organization/base-currency', { currency: 'USD', rate: usdKhr('4100') }));
-    ok(await owner.post('/subscription/trials', { planCode: 'business' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
     product = ok(await owner.post('/products', { name: 'Iced coffee', sku: 'ICF', sellingPrice: '13', initialStock: '100' }), 201);
     cashier = (await createStaff(ctx, owner, ['cashier'])).client;
@@ -213,7 +213,7 @@ describe('B5 — month-end revaluation of foreign balances', () => {
   const lineMap = (entry: any) => Object.fromEntries(entry.lines.map((l: any) => [`${l.accountCode}${l.currency !== 'KHR' ? `/${l.currency}` : ''}`, n(l.debit) - n(l.credit)]));
   async function setup(opts: { saveRate: boolean }) {
     const owner = await ctx.registerBusiness();
-    ok(await owner.post('/subscription/trials', { planCode: 'business' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     if (opts.saveRate) ok(await owner.post('/exchange-rates', usdKhr('4100')), 201);
     const supplier = ok(await owner.post('/finance/suppliers', { name: 'Bangkok Imports' }), 201);
     const cats = ok(await owner.get('/finance/expense-categories'));
@@ -285,7 +285,7 @@ describe('B6 — statements in the other currency', () => {
 
   it('shows the P&L at the average rate and the balance sheet at the closing rate, without touching the books', async () => {
     const owner = await ctx.registerBusiness();
-    ok(await owner.post('/subscription/trials', { planCode: 'business' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     // 4,000 for the first two days, 4,200 for the last two → average 4,100.
     ok(await owner.post('/exchange-rates', { fromCurrency: 'USD', toCurrency: 'KHR', rate: '4000', rateDate: day(-3) }), 201);
     ok(await owner.post('/exchange-rates', { fromCurrency: 'USD', toCurrency: 'KHR', rate: '4200', rateDate: day(-1) }), 201);
@@ -310,7 +310,7 @@ describe('B6 — statements in the other currency', () => {
 
   it('asks for a rate when none is saved', async () => {
     const owner = await ctx.registerBusiness();
-    ok(await owner.post('/subscription/trials', { planCode: 'business' }), 201);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     const r = await owner.get(`/finance/reports/balance-sheet?displayCurrency=USD`);
     expect(r.status).toBe(422);
     expect(JSON.stringify(r.body)).toMatch(/No USD\/KHR rate/);

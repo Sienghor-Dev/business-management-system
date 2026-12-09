@@ -23,7 +23,7 @@ const manage = computed(() => session.can('subscription.manage'));
 const LIMITS: Record<string, [string, string]> = { 'users.max': ['user', 'users'], 'products.max': ['product', 'products'], 'locations.max': ['location', 'locations'] };
 const limitLabel = (k: string, v: number | null) => `${v === null ? 'Unlimited' : v.toLocaleString()} ${(LIMITS[k] ?? [k, k])[v === 1 ? 0 : 1]}`;
 
-// Tiers (Free → Pro → Business) build on each other; add-ons such as Multi-branch go on top of any of them.
+// Plans (Free → Pro → Multi-branch) build on each other; add-ons, if an administrator offers any, go on top.
 const tiers = computed(() => d.value?.catalog.filter((p) => !p.isAddon) ?? []);
 const addons = computed(() => d.value?.catalog.filter((p) => p.isAddon) ?? []);
 const below = (p: Plan) => { const i = tiers.value.indexOf(p); return i > 0 ? tiers.value[i - 1] : undefined; };

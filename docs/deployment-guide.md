@@ -41,6 +41,7 @@ To turn file storage on later: enable R2, `wrangler r2 bucket create bms-files`,
    After deploying, `scripts/staging-verification.ts` proves the behaviour: a deactivated member's next request is refused, and stock/sales are visible to the very next read.
 3. `wrangler secret put BETTER_AUTH_SECRET --env production` (≥ 32 random bytes) and `wrangler secret put SENTRY_DSN --env production` (required — see *Error monitoring*).
    Optional email: `wrangler secret put RESEND_API_KEY --env production` and set `EMAIL_FROM` (a verified sender, e.g. `Acme <no-reply@acme.com>`) in `env.production.vars`. Without it, invitations/password-reset emails are disabled and admins create staff with temporary passwords.
+   Optional Google sign-in (free; also how people who forgot their password get back in while email is off): create an OAuth client as in `docs/plans/google-sign-in.md`, then `wrangler secret put GOOGLE_CLIENT_ID --env production` and `wrangler secret put GOOGLE_CLIENT_SECRET --env production`. Without both, the Google button is hidden.
    Attachments: `wrangler r2 bucket create bms-files` (private; no public access).
 4. Set `APP_URL` for production; attach the custom domain to the Worker.
 5. Migrate: `DATABASE_URL=<neon direct url> pnpm db:migrate && pnpm db:seed` (run from CI before deploying the Worker).

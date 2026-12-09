@@ -21,7 +21,7 @@ test('customer profiles and loyalty points', async ({ page }) => {
   const headers = { 'X-Organization-Id': me.data.memberships[0].organizationId, Origin: 'http://localhost:5180' };
   expect((await page.request.post('/api/v1/products', { headers, data: { name: 'Iced coffee', sku: `ICE-${Date.now()}`, sellingPrice: '5000', initialStock: '50' } })).status()).toBe(201);
 
-  // Free plan: Customers is there, loyalty is offered as an add-on.
+  // Free plan: Customers is there, loyalty is offered with Pro.
   await page.goto('/customers');
   await expect(page.getByRole('heading', { name: 'Customers', exact: true })).toBeVisible();
   await expect(page.getByText('Bring regulars back with loyalty points')).toBeVisible();

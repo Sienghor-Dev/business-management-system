@@ -11,7 +11,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Pen
 describe('AUD-PAY NSSF employer contributions', () => {
   it('health care (2.6%) and occupational risk (0.8%) use the same KHR 600,000–1,500,000 contributory wage band as pension', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const e = await owner.post('/payroll/employees', { employeeCode: 'M1', firstName: 'Manager', lastName: 'One', hireDate: '2024-01-01', taxResidency: 'resident', compensation: { salaryType: 'monthly', amount: '4000000', currency: 'KHR', effectiveFrom: '2024-01-01' } });
     expect(e.status).toBe(201);
     const run = (await owner.post('/payroll/runs', { name: 'Nov', periodStart: `${today().slice(0, 7)}-01`, periodEnd: today(), paymentDate: today() })).body.data;

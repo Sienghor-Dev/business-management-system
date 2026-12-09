@@ -31,7 +31,7 @@ test('uncosted stock warning after upgrading to Finance', async ({ page }) => {
   await expect(page.getByTestId('uncosted-stock')).toHaveCount(0); // no warning without Finance
 
   await page.goto('/settings/subscription');
-  await page.locator('.plan', { has: page.getByRole('heading', { name: 'Business', exact: true }) }).getByRole('button', { name: /Start 14-day free trial/ }).click();
+  await page.locator('.plan', { has: page.getByRole('heading', { name: 'Pro', exact: true }) }).getByRole('button', { name: /Start 14-day free trial/ }).click();
   await expect(page.getByText(/Trial started/)).toBeVisible();
 
   await page.goto('/');

@@ -16,7 +16,7 @@ beforeAll(async () => {
   ctx = await setupTestApp();
   a = await ctx.registerBusiness({ businessName: 'Tenant A' });
   b = await ctx.registerBusiness({ businessName: 'Tenant B' });
-  for (const c of [a, b]) await c.post('/subscription/trials', { planCode: 'business' });
+  for (const c of [a, b]) await c.post('/subscription/trials', { planCode: 'pro' });
   A.category = (await a.post('/categories', { name: 'A drinks' })).body.data.id;
   A.product = (await a.post('/products', { name: 'A Cola', sku: 'A-COLA', sellingPrice: '1000', initialStock: '10' })).body.data.id;
   A.supplier = (await a.post('/finance/suppliers', { name: 'A Supplier' })).body.data.id;

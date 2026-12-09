@@ -26,7 +26,7 @@ const journal = (accounts: any[], entryDate: string, amount = '1000') => ({
 /** Books start at the end of last month (opening balance), that month closed. */
 async function closedBooks() {
   const owner = await ctx.registerBusiness();
-  expect((await owner.post('/subscription/trials', { planCode: 'business' })).status).toBe(201);
+  expect((await owner.post('/subscription/trials', { planCode: 'pro' })).status).toBe(201);
   const accounts = (await owner.get('/finance/accounts')).body.data;
   const asOf = addDays(`${today().slice(0, 7)}-01`, -1);
   expect((await owner.put('/finance/opening-balances', { asOfDate: asOf, lines: [{ accountId: account(accounts, '1110'), debit: '1000000' }, { accountId: account(accounts, '3100'), credit: '1000000' }], inventory: [] })).status).toBe(200);
@@ -63,7 +63,7 @@ describe('F-03 period lock', () => {
 
   it('rejects entries before the books start date once opening balances are posted, even with no closed period', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const accounts = (await owner.get('/finance/accounts')).body.data;
     const asOf = addDays(`${today().slice(0, 7)}-01`, -1);
     // Before opening balances are posted the start is provisional: back-dated entries are allowed.
@@ -115,7 +115,7 @@ describe('F-03 database trigger (bypassing the application)', () => {
 
   it('refuses a posted entry dated before the books start', async () => {
     const owner = await ctx.registerBusiness();
-    await owner.post('/subscription/trials', { planCode: 'business' });
+    await owner.post('/subscription/trials', { planCode: 'pro' });
     const accounts = (await owner.get('/finance/accounts')).body.data;
     const asOf = addDays(today(), -3);
     await owner.put('/finance/opening-balances', { asOfDate: asOf, lines: [{ accountId: account(accounts, '1110'), debit: '5000' }, { accountId: account(accounts, '3100'), credit: '5000' }], inventory: [] });

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { changePasswordSchema, registerSchema, userPreferencesSchema } from '@bms/contracts';
+import { changePasswordSchema, registerSchema, setPasswordSchema, userPreferencesSchema } from '@bms/contracts';
 import { AppError, BusinessRuleError, ConflictError } from '@bms/shared';
 import type { AppEnv } from '../../../config/env';
 import { rateLimit, requestMeta, requireUser } from '../../../middleware/core';
@@ -8,6 +8,7 @@ import { created, ok } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
 import { organizationContext } from '../../tenancy/application/organization-service';
 import { UserAccountRepository } from '../infrastructure/user-account-repository';
+import { googleSignInEnabled } from '../infrastructure/auth';
 import type { BusinessProvisioner } from '../application/ports';
 
 function mapAuthError(err: unknown): never {
@@ -23,6 +24,9 @@ function mapAuthError(err: unknown): never {
 /** Identity routes. Business creation is injected (composition root) so identity stays free of tenancy/roles/plans internals. */
 export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
   new Hono<AppEnv>()
+  /** Public: which ways to sign in and recover an account the sign-in pages should offer. */
+  .get('/sign-in-options', (c) => ok(c, { google: googleSignInEnabled(c.env), passwordResetEmail: c.get('email').deliverable }))
+
   /** Register an account and its business in one step (Free plan assigned automatically). */
   .post('/registration', rateLimit('auth'), validate('json', registerSchema), async (c) => {
     const input = c.req.valid('json');
@@ -45,9 +49,10 @@ export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
   .get('/me', requireUser(), async (c) => {
     const u = c.get('user')!;
     const account = new UserAccountRepository(c.get('db'), u.id);
-    const [memberships, platformRole] = await Promise.all([account.memberships(), account.platformRole()]);
+    const [memberships, platformRole, signIn] = await Promise.all([account.memberships(), account.platformRole(), account.signInMethods()]);
     return ok(c, {
       user: u,
+      signIn,
       memberships: memberships.map((m) => ({ ...m, onboardingCompleted: !!m.onboardingCompleted })),
       platformRole,
     });
@@ -90,5 +95,14 @@ export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
       .catch(mapAuthError);
     await new UserAccountRepository(c.get('db'), c.get('user')!.id).clearMustChangePassword();
     for (const cookie of result.headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true });
+    return ok(c, { changed: true });
+  })
+
+  /** Someone who signs in with Google sets a password too (refused once they have one: use /me/password). */
+  .post('/me/password/new', requireUser(), rateLimit('auth'), validate('json', setPasswordSchema), async (c) => {
+    const account = new UserAccountRepository(c.get('db'), c.get('user')!.id);
+    if ((await account.signInMethods()).password) throw new BusinessRuleError('You already have a password. Change it with your current password.');
+    await c.get('auth').api.setPassword({ body: { newPassword: c.req.valid('json').newPassword }, headers: c.req.raw.headers }).catch(mapAuthError);
+    await account.clearMustChangePassword();
     return ok(c, { changed: true });
   });

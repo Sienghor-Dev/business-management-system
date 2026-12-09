@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { Mail, MailCheck } from 'lucide-vue-next';
+import { onMounted, ref } from 'vue';
+import { KeyRound, Mail, MailCheck } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiFormField, UiTextInput } from '@bms/ui';
 import { api, errorMessage } from '@/app/api';
+import GoogleButton from './GoogleButton.vue';
+import { signInOptions, type SignInOptions } from './google';
+
+const options = ref<SignInOptions | null>(null);
+onMounted(async () => (options.value = await signInOptions()));
 
 const email = ref('');
 const sent = ref(false);
@@ -22,7 +27,25 @@ async function submit() {
 }
 </script>
 <template>
-  <div v-if="sent" class="ui-stack center">
+  <div v-if="!options" />
+  <!-- Reset links cannot be emailed yet: say so, and offer the ways that work. -->
+  <div v-else-if="!options.passwordResetEmail" class="ui-stack">
+    <div><h1 class="title">Forgot your password?</h1><p class="muted">Here is how to get back in.</p></div>
+    <UiAlert v-if="error" tone="danger">{{ error }}</UiAlert>
+    <template v-if="options.google">
+      <div class="way">
+        <strong>Sign in with Google</strong>
+        <p class="muted">Use the Google account with the same email address. It opens your existing account and businesses. You can then choose a new password in My account.</p>
+        <GoogleButton @error="(m) => (error = m)" />
+      </div>
+    </template>
+    <div class="way">
+      <strong><KeyRound class="i" /> Staff: ask your business owner</strong>
+      <p class="muted">An owner or manager can give you a new temporary password in Settings → Users → Reset password.</p>
+    </div>
+    <p class="muted center"><RouterLink to="/login">Back to sign in</RouterLink></p>
+  </div>
+  <div v-else-if="sent" class="ui-stack center">
     <span class="icon"><MailCheck /></span>
     <h1 class="title">Check your email</h1>
     <p class="muted">If an account exists for {{ email }}, we've sent a link to choose a new password. It expires in 1 hour.</p>
@@ -40,5 +63,8 @@ async function submit() {
 .title { font-size: var(--text-2xl); letter-spacing: -0.03em; margin-bottom: 4px; }
 .center { text-align: center; align-items: center; }
 .icon { width: 52px; height: 52px; border-radius: 99px; display: grid; place-items: center; background: var(--success-soft); color: var(--success); }
+.way { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.way p { margin: 0; font-size: var(--text-sm); }
+.i { display: inline; width: 15px; height: 15px; vertical-align: -2px; }
 .icon svg { width: 24px; height: 24px; }
 </style>
