@@ -1,7 +1,7 @@
 /** API DTOs used by the web app (mirrors API responses). */
 export interface Product {
   id: string; name: string; sku: string; barcode: string | null; description: string | null; productType: 'stock' | 'service';
-  sellingPrice: string; currency: string; trackInventory: boolean; minStock: string; status: 'active' | 'inactive';
+  sellingPrice: string; currency: string; trackInventory: boolean; forSale?: boolean; minStock: string; status: 'active' | 'inactive';
   parentId: string | null; hasVariants: boolean; variantAttributes: Record<string, string> | null;
   categoryId: string | null; categoryName?: string | null; unitId: string | null; unitCode?: string | null; taxCodeId: string | null;
   onHand?: string; stockValue?: string; lastPurchaseCost?: string | null;
@@ -28,7 +28,9 @@ export interface SaleSummary {
 }
 export interface SaleLine { id: string; lineNo: number; productId: string; productName: string; sku: string; quantity: string; unitPrice: string; discountAmount: string; taxRate: string; taxAmount: string; netAmount: string; lineTotal: string; refundedQuantity: string; costTotal?: string; promotionId?: string | null; promotionName?: string | null; promotionDiscount?: string; priceCurrency?: string | null; originalUnitPrice?: string | null;
   /** Item options (Advanced POS) as sold, and the customer's note for this item. */
-  options?: SaleLineOption[]; optionsTotal?: string; note?: string | null }
+  options?: SaleLineOption[]; optionsTotal?: string; note?: string | null;
+  /** Recipes (Pro): ingredients the line used. */
+  ingredients?: { productId: string; name: string; quantity: string; costTotal?: string }[] }
 export interface SaleLineOption { optionId: string | null; groupName: string; optionName: string; priceDelta: string }
 /** Item options (Advanced POS): a group of choices as managed in Products → Item options. */
 export interface OptionGroup {
@@ -108,3 +110,7 @@ export interface KitchenTicket {
   items: { key: string; productId: string; name: string; options: string[]; note: string | null; quantity: string }[];
   status: 'pending' | 'printed'; printedAt: string | null; createdAt: string;
 }
+
+/** Recipes (Pro): an ingredient line as the API returns it. */
+export interface RecipeLine { ingredientId: string; name: string; sku: string; unitCode: string | null; quantity: string; onHand: string; averageCost?: string; cost?: string }
+export interface Recipe { productId: string; lines: RecipeLine[]; usedAsIngredient: boolean; cost?: string }

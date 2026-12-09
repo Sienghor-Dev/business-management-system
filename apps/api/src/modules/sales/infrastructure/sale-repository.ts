@@ -53,6 +53,21 @@ export class SaleRepository extends TenantRepository {
     if (rows.length) await this.db.insert(tables.saleLineOptions).values(rows.map((r) => ({ ...r, organizationId: this.organizationId })));
   }
 
+  /** Recipes (Pro): ingredients each line used, with their cost at the time. */
+  async insertLineIngredients(rows: Org<typeof tables.saleLineIngredients.$inferInsert>[]) {
+    if (rows.length) await this.db.insert(tables.saleLineIngredients).values(rows.map((r) => ({ ...r, organizationId: this.organizationId })));
+  }
+
+  async lineIngredients(lineIds: string[]) {
+    if (!lineIds.length) return [];
+    return this.db
+      .select({ saleLineId: tables.saleLineIngredients.saleLineId, productId: tables.saleLineIngredients.productId, quantity: tables.saleLineIngredients.quantity, costTotal: tables.saleLineIngredients.costTotal, name: tables.products.name })
+      .from(tables.saleLineIngredients)
+      .innerJoin(tables.products, eq(tables.products.id, tables.saleLineIngredients.productId))
+      .where(and(eq(tables.saleLineIngredients.organizationId, this.organizationId), inArray(tables.saleLineIngredients.saleLineId, lineIds)))
+      .orderBy(asc(tables.saleLineIngredients.saleLineId), asc(tables.products.name));
+  }
+
   /** Options chosen on these lines, in display order. */
   async lineOptions(lineIds: string[]) {
     if (!lineIds.length) return [];

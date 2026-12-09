@@ -48,7 +48,7 @@ const cartEl = ref<HTMLElement | null>(null);
 const search = ref('');
 const categoryId = ref<string | null>(null);
 const categories = useApiQuery(['categories'], () => api.get<{ data: Category[] }>('/categories').then((r) => r.data));
-const catalogQuery = computed(() => ({ search: search.value, categoryId: categoryId.value, pageSize: 60, includeVariantParents: false, status: 'active', sort: 'name', order: 'asc' }));
+const catalogQuery = computed(() => ({ search: search.value, categoryId: categoryId.value, pageSize: 60, includeVariantParents: false, forSale: 'true', status: 'active', sort: 'name', order: 'asc' }));
 // Offline selling (Advanced POS): without a connection the till sells from the catalogue saved on this device.
 const offlineAllowed = computed(() => session.hasFeature('pos_advanced.offline'));
 const offline = computed(() => !online.value && offlineAllowed.value && !!snapshot.value);
@@ -193,7 +193,7 @@ async function onScan() {
   if (!q) return;
   const found = offline.value
     ? (snapshot.value?.products ?? []).filter((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase()).map(asProduct)
-    : (await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, status: 'active' })).data;
+    : (await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, forSale: 'true', status: 'active' })).data;
   const exact = found.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase());
   if (exact) {
     addProduct(exact, true);

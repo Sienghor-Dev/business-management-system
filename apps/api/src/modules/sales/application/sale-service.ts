@@ -13,6 +13,8 @@ import { nextDocumentNumber } from '../../../shared/sequences';
 import { resolveLocation } from '../../tenancy/application/organization-service';
 import { applyStockMovements } from '../../inventory/application/stock-ledger';
 import { OptionService, resolveLineOptions, type ChosenOption } from '../../products/application/option-service';
+import { resolveIngredients } from '../../products/application/recipe-service';
+import { ingredientShare } from '../domain/refund-apportionment';
 import { convertWith, lookupExchangeRate, type FoundRate } from '../../currency/infrastructure/exchange-rates';
 import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
@@ -574,11 +576,14 @@ export class SaleService {
             : {}),
         });
 
-      // Deduct stock in the same transaction — a failure anywhere rolls back the sale.
+      // Deduct stock in the same transaction — a failure anywhere rolls back the sale. Recipes (Pro): items made
+      // to order also use up their ingredients (and whatever their options add) from this store.
+      const used = await resolveIngredients(tx, orgId, totals.lines.map((l, i) => ({ productId: l.productId, quantity: toQuantity(l.quantity), optionIds: priced.options[i]!.chosen.map((o) => o.optionId) })));
+      const usedFlat = used.flatMap((list, i) => list.map((u) => ({ ...u, line: i })));
       const movements = await applyStockMovements(
         tx,
         this.scope,
-        totals.lines.map((l) => ({
+        [...totals.lines.map((l) => ({
           productId: l.productId,
           locationId: location.id,
           type: 'sale' as const,
@@ -591,7 +596,22 @@ export class SaleService {
           // Offline: the goods are gone already; record the sale even if stock runs below zero (flagged).
           ...(offline ? { bypassNegativeCheck: true, occurredAt: soldAt } : {}),
         })),
+        ...usedFlat.map((u) => ({
+          productId: u.ingredientId,
+          locationId: location.id,
+          type: 'sale' as const,
+          quantity: u.quantity,
+          cost: { kind: 'issue' as const },
+          reason: `Sale ${saleNo}: ${products[u.line]!.name}`,
+          referenceType: 'sale',
+          referenceId: sale.id,
+          referenceNo: saleNo,
+          ...(offline ? { bypassNegativeCheck: true, occurredAt: soldAt } : {}),
+        }))],
       );
+      const ingredientCosts = movements.slice(totals.lines.length).map((m) => toMoney(dec(m.valueChange).abs()));
+      const lineCosts = totals.lines.map((_, i) => dec(toMoney(dec(movements[i]!.valueChange).abs())));
+      usedFlat.forEach((u, k) => (lineCosts[u.line] = lineCosts[u.line]!.plus(ingredientCosts[k]!)));
       if (offline && movements.some((m) => m.tracked && dec(m.quantityAfter).lt(0)) && !(await this.offlineRepo(tx).allowsNegativeStock())) flags.push('stock_below_zero');
       const lineIds = await repo.insertLines(
         sale.id,
@@ -608,7 +628,7 @@ export class SaleService {
           taxAmount: l.taxAmount,
           netAmount: l.netAmount,
           lineTotal: l.lineTotal,
-          costTotal: toMoney(dec(movements[i]!.valueChange).abs()),
+          costTotal: toMoney(lineCosts[i]!),
           promotionId: priced.promos[i]!.promotionId,
           promotionDiscount: priced.promos[i]!.discount,
           promotionQuantity: toQuantity(priced.promos[i]!.units),
@@ -617,6 +637,7 @@ export class SaleService {
           note: priced.options[i]!.note,
         })),
       );
+      await repo.insertLineIngredients(usedFlat.map((u, k) => ({ saleLineId: lineIds[u.line]!, productId: u.ingredientId, quantity: u.quantity, costTotal: ingredientCosts[k]! })));
       await repo.insertLineOptions(
         priced.options.flatMap((o, i) => o.chosen.map((c) => ({ saleLineId: lineIds[i]!, optionId: c.optionId, groupName: c.groupName, optionName: c.optionName, priceDelta: c.priceDelta, sortOrder: c.sortOrder }))),
       );
@@ -684,20 +705,35 @@ export class SaleService {
       const lines = await this.repo(tx).lines(id);
       // A voided sale never happened: its promotion units become available again.
       for (const l of lines) if (l.promotionId && gt(l.promotionQuantity, 0)) await new PromotionRepository(tx, this.t.organizationId).addUnitsUsed(l.promotionId, dec(l.promotionQuantity).neg().toString());
+      // Ingredients the items used (recipes) go back at the cost they left at.
+      const used = await this.repo(tx).lineIngredients(lines.map((l) => l.id));
+      const ownCost = (l: (typeof lines)[number]) => toMoney(used.filter((u) => u.saleLineId === l.id).reduce((s, u) => s.minus(u.costTotal), dec(l.costTotal)));
+      const back = (cost: string, quantity: string) => (isZero(cost) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(cost, quantity).toFixed(8) });
       await applyStockMovements(
         tx,
         this.scope,
-        lines.map((l) => ({
+        [...lines.map((l) => ({
           productId: l.productId,
           locationId: sale.locationId,
           type: 'sale_void' as const,
           quantity: l.quantity,
-          cost: isZero(l.costTotal) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(l.costTotal, l.quantity).toFixed(8) },
+          cost: back(ownCost(l), l.quantity),
           reason: `Void of ${sale.saleNo}: ${reason}`,
           referenceType: 'sale',
           referenceId: sale.id,
           referenceNo: sale.saleNo,
         })),
+        ...used.map((u) => ({
+          productId: u.productId,
+          locationId: sale.locationId,
+          type: 'sale_void' as const,
+          quantity: u.quantity,
+          cost: back(u.costTotal, u.quantity),
+          reason: `Void of ${sale.saleNo}: ${reason}`,
+          referenceType: 'sale',
+          referenceId: sale.id,
+          referenceNo: sale.saleNo,
+        }))],
       );
       await this.repo(tx).update(id, { status: 'voided', voidedAt: new Date(), voidedBy: this.t.userId, voidReason: reason });
       await audit(tx, this.scope, { action: 'sale.voided', entityType: 'sale', entityId: id, summary: `Sale ${sale.saleNo} voided: ${reason}` });
@@ -772,20 +808,26 @@ export class SaleService {
       }
       await repo.update(id, { refundedTotal: toMoney(dec(sale.refundedTotal).plus(total)), balanceDue: toMoney(dec(sale.balanceDue).minus(receivableCredit)) });
       if (input.restock) {
+        // Restocking an item made from a recipe returns its share of the ingredients it used.
+        const used = await repo.lineIngredients(computed.map((c) => c.line.id));
+        const back = (cost: string, quantity: string) => (isZero(cost) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(cost, quantity).toFixed(8) });
+        const returned = computed.flatMap((c) =>
+          used.filter((u) => u.saleLineId === c.line.id).map((u) => ({ u, quantity: ingredientShare(u.quantity, c.line.quantity, c.line.refundedQuantity, c.quantity) })),
+        ).filter((r) => gt(r.quantity, 0));
+        const ownCost = (c: (typeof computed)[number]) => toMoney(used.filter((u) => u.saleLineId === c.line.id).reduce((s, u) => s.minus(u.costTotal), dec(c.line.costTotal)));
+        const ref = { reason: `Refund ${refundNo} of ${sale.saleNo}: ${input.reason}`, referenceType: 'refund', referenceId: refund.id, referenceNo: refundNo };
         await applyStockMovements(
           tx,
           this.scope,
-          computed.map((c) => ({
+          [...computed.map((c) => ({
             productId: c.line.productId,
             locationId: sale.locationId,
             type: 'sale_return' as const,
             quantity: c.quantity,
-            cost: isZero(c.line.costTotal) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(c.line.costTotal, c.line.quantity).toFixed(8) },
-            reason: `Refund ${refundNo} of ${sale.saleNo}: ${input.reason}`,
-            referenceType: 'refund',
-            referenceId: refund.id,
-            referenceNo: refundNo,
+            cost: back(ownCost(c), c.line.quantity),
+            ...ref,
           })),
+          ...returned.map((r) => ({ productId: r.u.productId, locationId: sale.locationId, type: 'sale_return' as const, quantity: r.quantity, cost: back(r.u.costTotal, r.u.quantity), ...ref }))],
         );
       }
       const split = receivableCredit.gt(0) ? ` (${toMoney(receivableCredit)} credited to the customer's balance, ${toMoney(payout)} paid by ${input.method})` : '';
@@ -811,12 +853,15 @@ export class SaleService {
     }
     // Tables and open bills: the table or name of the bill this sale paid, for the receipt.
     const order = row.sale.openOrderId ? await new OpenOrderRepository(this.scope.db, this.t.organizationId).findOrder(row.sale.openOrderId) : null;
+    // Recipes: the ingredients each line used (cost only for those who see costs).
+    const used = await this.repo().lineIngredients(lines.map((l) => l.id));
+    const usedBy = (lineId: string) => used.filter((u) => u.saleLineId === lineId).map((u) => ({ productId: u.productId, name: u.name, quantity: u.quantity, ...(showCosts ? { costTotal: u.costTotal } : {}) }));
     return {
       ...row.sale,
       cashierName: row.cashierName,
       locationName: row.locationName,
       bill: order ? { id: order.id, label: billLabel(order), tableName: order.tableName, name: order.name } : null,
-      lines: lines.map((l) => ({ ...(showCosts ? l : { ...l, costTotal: undefined }), promotionName: l.promotionId ? (promoNames.get(l.promotionId) ?? null) : null })),
+      lines: lines.map((l) => ({ ...(showCosts ? l : { ...l, costTotal: undefined }), promotionName: l.promotionId ? (promoNames.get(l.promotionId) ?? null) : null, ingredients: usedBy(l.id) })),
       payments,
       change,
       totalInSecond: row.sale.secondCurrency && row.sale.secondRate ? inSecond(div(row.sale.total, row.sale.secondRate), row.sale.secondCurrency) : null,
@@ -832,7 +877,7 @@ export class SaleService {
       business: { name: org.name, legalName: org.legalName, address: org.address, phone: org.phone, taxId: org.taxId },
       header: settings?.receiptHeader ?? null,
       footer: settings?.receiptFooter ?? 'Thank you for your purchase!',
-      sale: { ...sale, lines: sale.lines.map(({ costTotal: _c, ...l }) => l) },
+      sale: { ...sale, lines: sale.lines.map(({ costTotal: _c, ingredients: _i, ...l }) => l) },
       timezone: this.t.organization.timezone,
     };
   }

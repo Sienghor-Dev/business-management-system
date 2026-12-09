@@ -149,6 +149,31 @@ export const saleLineOptions = pgTable(
 );
 
 /**
+ * Ingredients a sale line used (recipes and option ingredients), with their cost at the time. Voids and
+ * restocked refunds put back the same ingredients at the same cost.
+ */
+export const saleLineIngredients = pgTable(
+  'sale_line_ingredients',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    saleLineId: uuid()
+      .notNull()
+      .references(() => saleLines.id, { onDelete: 'cascade' }),
+    productId: uuid()
+      .notNull()
+      .references(() => products.id),
+    /** For the whole line. */
+    quantity: quantity().notNull(),
+    /** Base currency; 0 when the ingredient's stock is not tracked. */
+    costTotal: money().notNull().default('0'),
+  },
+  (t) => [index().on(t.saleLineId), index().on(t.organizationId, t.productId)],
+);
+
+/**
  * Automatic discounts: "10% off these products from Dec 1 to Dec 31, first 100 units, max 2 per sale".
  * Applied at the POS before any manual discount (both stack). Dates are business days, inclusive.
  */

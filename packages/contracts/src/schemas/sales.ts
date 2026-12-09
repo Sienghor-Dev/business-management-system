@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { currencyCode, isoDate, moneyString, nonNegativeMoney, optionalText, paginationQuery, positiveMoney, positiveQuantity, rateString, requiredText, uuid } from './common';
+import { currencyCode, isoDate, moneyString, nonNegativeMoney, optionalText, paginationQuery, positiveMoney, positiveQuantity, quantityString, rateString, requiredText, uuid } from './common';
 
 /** A percentage from 0 to 100 as a decimal string, e.g. "12.5". */
 const percentString = z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a percentage such as 10 or 12.5').refine((v) => Number(v) <= 100, { message: 'Cannot exceed 100%' });
@@ -172,6 +172,22 @@ export type OptionGroupInput = z.infer<typeof optionGroupSchema>;
 export const productOptionGroupsSchema = z.object({ groupIds: z.array(uuid).max(20) });
 /** Offer a group on every product in a category (and its sub-categories). */
 export const attachOptionGroupSchema = z.object({ categoryId: uuid });
+
+/** Recipes (Pro): the ingredients one unit of a product uses. An empty list removes the recipe. */
+export const recipeSchema = z.object({
+  lines: z
+    .array(z.object({ ingredientId: uuid, quantity: positiveQuantity }))
+    .max(50)
+    .refine((l) => new Set(l.map((x) => x.ingredientId)).size === l.length, { message: 'Each ingredient can appear once' }),
+});
+/** Ingredients an option adds (positive) or takes away (negative), per unit of the item. */
+export const optionIngredientsSchema = z.object({
+  lines: z
+    .array(z.object({ ingredientId: uuid, quantity: quantityString.refine((v) => Number(v) !== 0, { message: 'Cannot be zero' }) }))
+    .max(20)
+    .refine((l) => new Set(l.map((x) => x.ingredientId)).size === l.length, { message: 'Each ingredient can appear once' }),
+});
+export type RecipeInput = z.infer<typeof recipeSchema>;
 
 /** A table at a store (Advanced POS: tables and open bills). */
 export const diningTableSchema = z.object({

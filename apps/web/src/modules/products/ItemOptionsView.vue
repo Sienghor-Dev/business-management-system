@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { ArrowDown, ArrowUp, FolderPlus, ListChecks, Pencil, Plus, Trash2 } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, CookingPot, FolderPlus, ListChecks, Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiCurrencyInput, UiEmptyState, UiFormField, UiModal, UiNumberInput, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiSwitch, UiTextInput, formatMoney, useConfirm } from '@bms/ui';
 import { api } from '@/app/api';
 import { fieldErrors, useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Category, OptionGroup } from '@/app/types';
+import type { Category, OptionGroup, RecipeLine } from '@/app/types';
+import IngredientsEditor, { type IngredientRow } from './recipes/IngredientsEditor.vue';
 
 /** Item options (Advanced POS): choices such as Size or Toppings, offered on products at the till. */
 const session = useSession();
@@ -67,6 +68,30 @@ async function askRemove(g: OptionGroup) {
   if (r.confirmed) remove.mutate(g.id);
 }
 
+// Recipes (Pro): ingredients each option adds ("Large: +0.1 L milk") or swaps ("Oat: −0.2 L milk, +0.2 L oat milk").
+const recipesOn = computed(() => session.hasFeature('pos_advanced.recipes'));
+const ingGroup = ref<OptionGroup | null>(null);
+const ingRows = ref<Record<string, IngredientRow[]>>({});
+const ingLoading = ref(false);
+async function editIngredients(g: OptionGroup) {
+  ingGroup.value = g;
+  ingLoading.value = true;
+  ingRows.value = {};
+  try {
+    const current = (await api.get<{ data: Record<string, RecipeLine[]> }>(`/option-groups/${g.id}/ingredients`)).data;
+    ingRows.value = Object.fromEntries(g.options.map((o) => [o.id, (current[o.id] ?? []).map((l) => ({ ingredientId: l.ingredientId, quantity: l.quantity }))]));
+  } finally {
+    ingLoading.value = false;
+  }
+}
+const linesOf = (rows: IngredientRow[]) => rows.filter((r) => r.ingredientId && Number(r.quantity) !== 0).map((r) => ({ ingredientId: r.ingredientId, quantity: r.quantity }));
+const saveIngredients = useApiMutation(
+  async () => {
+    for (const [optionId, rows] of Object.entries(ingRows.value)) await api.put(`/options/${optionId}/ingredients`, { lines: linesOf(rows) });
+  },
+  { success: 'Ingredients saved', invalidate: [['recipe']], onSuccess: () => (ingGroup.value = null) },
+);
+
 // Offer a group on a whole category (and its sub-categories).
 const attaching = ref<OptionGroup | null>(null);
 const attachCategory = ref<string | null>(null);
@@ -100,6 +125,11 @@ const attach = useApiMutation(() => api.post<{ data: { added: number } }>(`/opti
         <template #actions>
           <UiPermissionGate permission="options.manage">
             <UiButton size="sm" variant="ghost" :icon="FolderPlus" @click="attaching = g; attachCategory = null">Add to category</UiButton>
+          </UiPermissionGate>
+          <UiPermissionGate v-if="recipesOn" permission="recipes.manage">
+            <UiButton size="sm" variant="ghost" :icon="CookingPot" @click="editIngredients(g)">Ingredients</UiButton>
+          </UiPermissionGate>
+          <UiPermissionGate permission="options.manage">
             <UiButton size="sm" variant="ghost" icon-only :icon="Pencil" :label="`Edit ${g.name}`" @click="edit(g)" />
             <UiButton size="sm" variant="ghost" icon-only :icon="Trash2" :label="`Delete ${g.name}`" @click="askRemove(g)" />
           </UiPermissionGate>
@@ -152,6 +182,20 @@ const attach = useApiMutation(() => api.post<{ data: { added: number } }>(`/opti
       </template>
     </UiModal>
 
+    <UiModal :open="!!ingGroup" :title="`Ingredients for ${ingGroup?.name ?? ''}`" description="What each choice adds to the product's recipe, per item. Use a minus to take something out, e.g. oat milk: −0.2 milk and +0.2 oat milk." size="lg" @update:open="(v) => !v && (ingGroup = null)">
+      <UiSkeleton v-if="ingLoading" :lines="4" />
+      <div v-else class="ui-stack">
+        <section v-for="o in ingGroup?.options ?? []" :key="o.id" class="ing-opt">
+          <h3 class="ing-opt__name">{{ o.name }}</h3>
+          <IngredientsEditor v-if="ingRows[o.id]" v-model="ingRows[o.id]!" allow-negative label="Add or take out an ingredient" />
+        </section>
+      </div>
+      <template #footer>
+        <UiButton @click="ingGroup = null">Cancel</UiButton>
+        <UiButton variant="primary" :loading="saveIngredients.isPending.value" :disabled="ingLoading" @click="saveIngredients.mutate(undefined)">Save</UiButton>
+      </template>
+    </UiModal>
+
     <UiModal :open="!!attaching" :title="`Add ${attaching?.name ?? ''} to a category`" size="sm" @update:open="(v) => !v && (attaching = null)">
       <div class="ui-stack">
         <UiFormField label="Category" hint="Every product in it and its sub-categories offers this group, after the groups it already has.">
@@ -182,6 +226,9 @@ const attach = useApiMutation(() => api.post<{ data: { added: number } }>(`/opti
 .row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) 64px 56px 104px; gap: var(--space-2); align-items: center; }
 .row--head { font-size: var(--text-xs, 12px); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .row__act { display: inline-flex; }
+.ing-opt { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+.ing-opt:last-child { border-bottom: 0; }
+.ing-opt__name { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold, 600); }
 .err { margin: 0; color: var(--danger-text); font-size: var(--text-sm); }
 @media (max-width: 640px) {
   .row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

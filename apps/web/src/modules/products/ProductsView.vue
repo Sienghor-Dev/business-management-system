@@ -17,16 +17,17 @@ const search = ref((route.query.search as string) ?? '');
 const categoryId = ref<string | null>((route.query.categoryId as string) ?? null);
 const status = ref<'active' | 'inactive' | 'all'>('active');
 const stock = ref<'all' | 'low' | 'out'>((route.query.stock as 'low') ?? 'all');
+const forSale = ref<'all' | 'true' | 'false'>((route.query.forSale as 'false') ?? 'all');
 const page = ref(1);
 const sort = ref<{ key: string; order: 'asc' | 'desc' } | null>({ key: 'name', order: 'asc' });
 const formOpen = ref(route.query.new === '1');
 const importOpen = ref(false);
-watch([search, categoryId, status, stock], () => (page.value = 1));
+watch([search, categoryId, status, stock, forSale], () => (page.value = 1));
 
-const query = computed(() => ({ page: page.value, pageSize: 25, search: search.value, categoryId: categoryId.value, status: status.value, stock: stock.value, sort: sort.value?.key, order: sort.value?.order }));
+const query = computed(() => ({ page: page.value, pageSize: 25, search: search.value, categoryId: categoryId.value, status: status.value, stock: stock.value, forSale: forSale.value === 'all' ? undefined : forSale.value, sort: sort.value?.key, order: sort.value?.order }));
 const products = useApiQuery(computed(() => ['products', query.value]), () => api.get<Paged<Product>>('/products', query.value), { keepPrevious: true });
 const categories = useApiQuery(['categories'], () => api.get<{ data: Category[] }>('/categories').then((r) => r.data));
-const activeFilters = computed(() => [categoryId.value, status.value !== 'active', stock.value !== 'all'].filter(Boolean).length);
+const activeFilters = computed(() => [categoryId.value, status.value !== 'active', stock.value !== 'all', forSale.value !== 'all'].filter(Boolean).length);
 const showValue = computed(() => products.data.value?.data.some((p) => p.stockValue !== undefined));
 
 const columns = computed<Column<Product>[]>(() => [
@@ -48,6 +49,7 @@ function clear() {
   categoryId.value = null;
   status.value = 'active';
   stock.value = 'all';
+  forSale.value = 'all';
 }
 </script>
 
@@ -66,6 +68,7 @@ function clear() {
         <template #search><UiSearchInput v-model="search" placeholder="Search name, SKU or scan barcode" hotkey /></template>
         <UiSelect v-model="categoryId" :options="(categories.data.value ?? []).map((c) => ({ value: c.id, label: c.name }))" placeholder="All categories" aria-label="Category" />
         <UiSelect v-model="stock" :options="[{ value: 'all', label: 'Any stock level' }, { value: 'low', label: 'Low stock' }, { value: 'out', label: 'Out of stock' }]" aria-label="Stock level" />
+        <UiSelect v-model="forSale" :options="[{ value: 'all', label: 'Sold and supplies' }, { value: 'true', label: 'Sold at the till' }, { value: 'false', label: 'Ingredients and supplies' }]" aria-label="Sold at the till" />
         <UiSelect v-model="status" :options="[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }, { value: 'all', label: 'All statuses' }]" aria-label="Status" />
       </UiFilterPanel>
       <UiDataTable v-model:sort="sort" :columns="columns" :rows="products.data.value?.data" :loading="products.isFetching.value" clickable @row-click="(p) => router.push(`/products/${p.id}`)">

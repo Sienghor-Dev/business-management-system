@@ -11,6 +11,8 @@ export interface ProductListFilter {
   stock: 'all' | 'low' | 'out';
   locationId?: string;
   includeVariantParents: boolean;
+  /** true: only what the till sells; false: only ingredients and supplies. */
+  forSale?: boolean;
   sort?: string;
   order: 'asc' | 'desc';
   limit: number;
@@ -37,6 +39,7 @@ export class ProductRepository {
         SELECT id FROM tree)`);
     }
     if (!f.includeVariantParents) conds.push(sql`p.has_variants = false`);
+    if (f.forSale !== undefined) conds.push(sql`p.for_sale = ${f.forSale}`);
     if (f.search) {
       const like = `%${f.search.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
       conds.push(sql`(p.name ILIKE ${like} OR p.sku ILIKE ${like} OR p.barcode = ${f.search})`);
@@ -59,7 +62,7 @@ export class ProductRepository {
           GROUP BY b.product_id
         )
         SELECT p.id, p.name, p.sku, p.barcode, p.description, p.product_type, p.selling_price::text, p.currency,
-               p.track_inventory, p.min_stock::text, p.status, p.parent_id, p.has_variants, p.variant_attributes,
+               p.track_inventory, p.for_sale, p.min_stock::text, p.status, p.parent_id, p.has_variants, p.variant_attributes,
                p.category_id, c.name AS category_name, p.unit_id, u.code AS unit_code, p.tax_code_id,
                p.last_purchase_cost::text, p.updated_at, p.created_at,
                coalesce(s.on_hand, 0)::text AS on_hand, coalesce(s.stock_value, 0)::text AS stock_value,
@@ -164,6 +167,7 @@ export function mapProductRow(r: Record<string, unknown>) {
     sellingPrice: r.selling_price as string,
     currency: r.currency as string,
     trackInventory: r.track_inventory as boolean,
+    forSale: r.for_sale as boolean,
     minStock: r.min_stock as string,
     status: r.status as string,
     parentId: r.parent_id as string | null,
