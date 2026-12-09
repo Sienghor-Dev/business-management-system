@@ -5,20 +5,20 @@ import { TenantRepository } from '../../../shared/repository';
 const { kitchenStations, kitchenTickets, openOrders, products, options } = tables;
 export type KitchenTicketItem = tables.KitchenTicketItem;
 
-export interface StationRow { id: string; name: string; categoryIds: string[]; sortOrder: number }
+export interface StationRow { id: string; name: string; categoryIds: string[]; sortOrder: number; display: boolean }
 export interface NewTicket { locationId: string; stationId: string; stationName: string; openOrderId: string | null; saleId: string | null; label: string; kind: 'order' | 'void'; items: KitchenTicketItem[]; createdBy: string }
 
 const ticketCols = {
   id: kitchenTickets.id, seq: kitchenTickets.seq, locationId: kitchenTickets.locationId, stationId: kitchenTickets.stationId, stationName: kitchenTickets.stationName, openOrderId: kitchenTickets.openOrderId,
   saleId: kitchenTickets.saleId, label: kitchenTickets.label, kind: kitchenTickets.kind, items: kitchenTickets.items, status: kitchenTickets.status, printedAt: kitchenTickets.printedAt,
-  createdAt: kitchenTickets.createdAt,
+  bumpedAt: kitchenTickets.bumpedAt, createdAt: kitchenTickets.createdAt,
 };
 
 /** Kitchen stations and their tickets (Advanced POS: printers and cash drawer). */
 export class KitchenRepository extends TenantRepository {
   async stations(): Promise<StationRow[]> {
     return this.db
-      .select({ id: kitchenStations.id, name: kitchenStations.name, categoryIds: kitchenStations.categoryIds, sortOrder: kitchenStations.sortOrder })
+      .select({ id: kitchenStations.id, name: kitchenStations.name, categoryIds: kitchenStations.categoryIds, sortOrder: kitchenStations.sortOrder, display: kitchenStations.display })
       .from(kitchenStations)
       .where(eq(kitchenStations.organizationId, this.organizationId))
       .orderBy(asc(kitchenStations.sortOrder), asc(kitchenStations.name));
@@ -29,12 +29,12 @@ export class KitchenRepository extends TenantRepository {
     return row ?? null;
   }
 
-  async insertStation(v: { name: string; categoryIds: string[]; sortOrder: number }) {
+  async insertStation(v: { name: string; categoryIds: string[]; sortOrder: number; display: boolean }) {
     const [row] = await this.db.insert(kitchenStations).values({ ...v, organizationId: this.organizationId }).returning({ id: kitchenStations.id });
     return row!.id;
   }
 
-  async updateStation(id: string, v: Partial<{ name: string; categoryIds: string[]; sortOrder: number }>) {
+  async updateStation(id: string, v: Partial<{ name: string; categoryIds: string[]; sortOrder: number; display: boolean }>) {
     await this.db.update(kitchenStations).set({ ...v, updatedAt: new Date() }).where(and(eq(kitchenStations.id, id), eq(kitchenStations.organizationId, this.organizationId)));
   }
 
@@ -115,7 +115,30 @@ export class KitchenRepository extends TenantRepository {
     return row ?? null;
   }
 
+  /**
+   * A kitchen screen: the tickets of its stations still to make (oldest first), and those done in the last
+   * half hour (newest first), to bring one back by mistake.
+   */
+  async screen(locationId: string, stationIds: string[]) {
+    const mine = and(eq(kitchenTickets.organizationId, this.organizationId), eq(kitchenTickets.locationId, locationId), inArray(kitchenTickets.stationId, stationIds));
+    const [open, done] = await Promise.all([
+      this.db.select(ticketCols).from(kitchenTickets).where(and(mine, eq(kitchenTickets.status, 'pending'))).orderBy(asc(kitchenTickets.seq)).limit(100),
+      this.db.select(ticketCols).from(kitchenTickets).where(and(mine, eq(kitchenTickets.status, 'bumped'), sql`${kitchenTickets.bumpedAt} > now() - interval '30 minutes'`)).orderBy(desc(kitchenTickets.bumpedAt)).limit(20),
+    ]);
+    return { open, done };
+  }
+
+  /** Mark done on the kitchen screen (only a ticket still waiting); false if it was not waiting. */
+  async bump(id: string, userId: string) {
+    const rows = await this.db
+      .update(kitchenTickets)
+      .set({ status: 'bumped', bumpedAt: new Date(), bumpedBy: userId })
+      .where(and(eq(kitchenTickets.id, id), eq(kitchenTickets.organizationId, this.organizationId), eq(kitchenTickets.status, 'pending')))
+      .returning({ id: kitchenTickets.id });
+    return rows.length > 0;
+  }
+
   async requeue(id: string) {
-    await this.db.update(kitchenTickets).set({ status: 'pending', printedAt: null, printedBy: null }).where(and(eq(kitchenTickets.id, id), eq(kitchenTickets.organizationId, this.organizationId)));
+    await this.db.update(kitchenTickets).set({ status: 'pending', printedAt: null, printedBy: null, bumpedAt: null, bumpedBy: null }).where(and(eq(kitchenTickets.id, id), eq(kitchenTickets.organizationId, this.organizationId)));
   }
 }

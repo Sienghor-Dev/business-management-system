@@ -109,7 +109,7 @@ export const MODULES = [
       { code: 'pos_advanced.offline', name: 'Offline selling', description: 'Keep selling when the internet drops: sales, voids, refunds, new customers, pay later and points sync when it returns.' },
       { code: 'pos_advanced.options', name: 'Item options', description: 'Size, sugar level, toppings and other choices with their own prices, promotions and tax, plus a note per item.' },
       { code: 'pos_advanced.tables', name: 'Tables and open bills', description: 'Tables on a floor plan, open bills shared across devices, merge and split bills, service charge and tips.' },
-      { code: 'pos_advanced.hardware', name: 'Printers and cash drawer', description: 'Print receipts straight to a USB receipt printer, open the cash drawer, and send orders to kitchen and bar printers.' },
+      { code: 'pos_advanced.hardware', name: 'Printers and devices', description: 'Print receipts and labels, open the cash drawer, send orders to kitchen printers or kitchen screens, show the sale on a customer screen and weigh on a scale.' },
       { code: 'pos_advanced.recipes', name: 'Recipes and ingredients', description: 'Products made to order use up their ingredients, and options can add or swap ingredients.' },
     ],
   },

@@ -483,6 +483,8 @@ export const kitchenStations = pgTable(
     name: text().notNull(),
     categoryIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
     sortOrder: integer().notNull().default(0),
+    /** Shows its tickets on a kitchen screen (bumped when done) instead of printing them. */
+    display: boolean().notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -516,9 +518,12 @@ export const kitchenTickets = pgTable(
     label: text().notNull(),
     kind: text().$type<'order' | 'void'>().notNull().default('order'),
     items: jsonb().$type<KitchenTicketItem[]>().notNull(),
-    status: text().$type<'pending' | 'printed'>().notNull().default('pending'),
+    /** pending → printed (a printer collected it) or bumped (done on a kitchen screen). */
+    status: text().$type<'pending' | 'printed' | 'bumped'>().notNull().default('pending'),
     printedAt: tstz(),
     printedBy: text().references(() => user.id),
+    bumpedAt: tstz(),
+    bumpedBy: text().references(() => user.id),
     createdBy: text()
       .notNull()
       .references(() => user.id),

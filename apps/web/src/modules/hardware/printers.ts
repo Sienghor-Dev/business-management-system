@@ -9,6 +9,7 @@ import { PAPER_DOTS, job, type PaperWidth } from './escpos';
 import { offlineReceiptDoc, receiptDoc, testDoc, ticketDoc } from './documents';
 import { render, type PrintDoc } from './print-doc';
 import { send, serialSupported, usbSupported, type PrinterRef } from './transport';
+import type { ScaleSetup } from './scale';
 
 /** A printer this device uses and the width of its paper. */
 export interface PrinterSetup { ref: PrinterRef; paper: PaperWidth }
@@ -22,9 +23,15 @@ export interface DeviceSettings {
   drawer: boolean;
   /** Stations this device prints tickets for: on the receipt printer or a printer of their own. */
   kitchen: Record<string, PrinterSetup | 'receipt'>;
+  /** A weighing scale on this device (items sold by weight are weighed when added). */
+  scale: ScaleSetup | null;
+  /** Label size for product labels, in millimetres. */
+  label: { width: number; height: number };
+  /** Stations this device's kitchen screen shows. */
+  screenStations: string[];
 }
 
-const fresh = (): DeviceSettings => ({ receipt: null, autoPrint: 'ask', drawer: true, kitchen: {} });
+const fresh = (): DeviceSettings => ({ receipt: null, autoPrint: 'ask', drawer: true, kitchen: {}, scale: null, label: { width: 50, height: 30 }, screenStations: [] });
 const key = (orgId: string) => `bms.hardware.${orgId}`;
 const store = reactive<Record<string, DeviceSettings>>({});
 function load(orgId: string): DeviceSettings {

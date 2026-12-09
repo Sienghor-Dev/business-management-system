@@ -122,3 +122,6 @@ Tables laid out on a **floor plan** per area (drag or arrow keys, size, square o
 
 ## More offline ✅ (branch `feature-backlog`)
 Offline the till now also **adds new customers** (created with their first sale, or matched by phone), sells on **pay later**, uses **loyalty points** (priced from the saved balance; points gone meanwhile become a flagged discount), **voids** a sale still waiting or one already recorded today, **refunds** from today's recorded sales (once per key, dated when done), and keeps **editing the open bill** (saved on reconnect; changes merged onto a newer copy instead of lost). Inside Pro feature `pos_advanced.offline`, migration `0023`. Plan: `docs/plans/offline-more.md`.
+
+## Devices in the browser ✅ (branch `feature-backlog`)
+**Kitchen screen** with bump (stations set to show on a screen instead of printing; Done or keys 1–9; bring back; permission `kitchen.display`), **customer screen** in a second window (cart, total, thanks and change; works offline), **labels** with Code 128 barcodes through the print dialog at any label size, and a **scale** over Web Serial that weighs items sold by weight as they are added. Inside Pro feature `pos_advanced.hardware` (now "Printers and devices"), migration `0024`. Not included: card terminals, network printers. Plan: `docs/plans/hardware-extras.md`.

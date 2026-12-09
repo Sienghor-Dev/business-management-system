@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, ChefHat, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Merge, Minus, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, ShoppingCart, Split, Trash2, User, Utensils, Vault, X } from 'lucide-vue-next';
+import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, ChefHat, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Merge, Minus, Monitor, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, Scale, ShoppingCart, Split, Trash2, User, Utensils, Vault, X } from 'lucide-vue-next';
 import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, UiTextarea, formatMoney, formatQuantity, useConfirm, useToast } from '@bms/ui';
 import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
 import type { OpenBillSummary } from '@/app/types';
@@ -27,6 +27,9 @@ import BillTargetModal from './tables/BillTargetModal.vue';
 import PayPartModal from './tables/PayPartModal.vue';
 import { usePrinters } from '../hardware/printers';
 import OpenDrawerModal from '../hardware/OpenDrawerModal.vue';
+import { openDisplayChannel, openDisplayWindow, type DisplayMessage } from '../hardware/customer-display';
+import { readWeight } from '../hardware/scale';
+import { soldByWeight, weightIn } from '../hardware/scale-parse';
 
 /** A manual discount is typed as an amount or a percentage; `discountAmount` holds whichever the mode says. */
 type DiscountMode = 'amount' | 'percent';
@@ -151,8 +154,15 @@ function addLine(p: Product, options: string[], note: string) {
   if (productQty(p.id) + 1 > available(p) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${p.name}: ${formatQuantity(p.onHand)} available`);
   const key = lineKey(p.id, options, note);
   const line = cart.value.find((l) => l.key === key);
-  if (line) line.quantity = String(Number(line.quantity) + 1);
-  else cart.value.push({ key, product: p, quantity: '1', discountAmount: '', discountMode: 'amount', options, note });
+  // Sold by weight with a scale here: what is on the scale is the quantity (another bag adds its weight).
+  const weighed = scaleOn.value && soldByWeight(p.unitCode);
+  if (line) {
+    if (weighed) return void weigh(line, true);
+    line.quantity = String(Number(line.quantity) + 1);
+  } else {
+    cart.value.push({ key, product: p, quantity: '1', discountAmount: '', discountMode: 'amount', options, note });
+    if (weighed) void weigh(cart.value[cart.value.length - 1]!);
+  }
 }
 /** A product with options opens the picker; a scan adds it with its default choices when they suffice. */
 async function addProduct(p: Product, viaScan = false) {
@@ -357,6 +367,49 @@ const kitchenStations = useApiQuery(['kitchen-stations'], () => api.get<{ data: 
 const kitchenOn = computed(() => printers.on.value && !!kitchenStations.data.value?.length);
 /** "Ask": after a sale, Print receipt comes first (Enter prints and starts the next sale). */
 const askPrint = computed(() => printers.receiptReady.value && printers.settings.value.autoPrint === 'ask');
+// Customer display (Pro): a second window facing the customer shows the cart, the total and the change.
+const displayOn = computed(() => printers.on.value);
+const business = computed(() => session.organization?.name ?? '');
+const paidShown = ref<DisplayMessage | null>(null);
+const display = openDisplayChannel(session.organizationId ?? 'none', (m) => m.kind === 'hello' && displayOn.value && display.post(displayState()));
+function displayState(): DisplayMessage {
+  if (!cart.value.length) return paidShown.value ?? { kind: 'idle', business: business.value };
+  const t = cartTotals.value;
+  return {
+    kind: 'cart', business: business.value, currency: currency.value, customerName: customer.value?.name ?? (customerName.value.trim() || null),
+    lines: t.lines.map((l, i) => ({ name: cart.value[i]?.product.name ?? 'Service charge', detail: cart.value[i] ? optionsLabel(cart.value[i]!) : '', quantity: cart.value[i]?.quantity ?? '1', lineTotal: l.lineTotal })),
+    discountTotal: t.discountTotal, taxTotal: t.taxTotal, total: t.total, totalInSecond: totalInSecond.value, secondCurrency: second.value,
+  };
+}
+watch(() => (displayOn.value ? JSON.stringify(displayState()) : ''), (v) => v && display.post(JSON.parse(v) as DisplayMessage));
+watch(() => cart.value.length, (n) => n && (paidShown.value = null));
+/** The display thanks the customer and shows their change until the next sale starts. */
+function showPaid(payments: { amount: string; currency: string }[]) {
+  if (!displayOn.value) return;
+  paidShown.value = { kind: 'paid', business: business.value, currency: currency.value, total: totals.value.total, paid: payments.map((p) => ({ amount: p.amount, currency: p.currency })), change: method.value === 'cash' ? changePreview.value : [] };
+}
+onBeforeUnmount(() => display.close());
+
+// Scale (Pro): items sold by weight are weighed as they are added, or again with Weigh.
+const scaleOn = computed(() => printers.on.value && !!printers.settings.value.scale);
+const weighing = ref<string | null>(null);
+async function weigh(line: CartLine, add = false) {
+  const setup = printers.settings.value.scale;
+  if (!setup || weighing.value) return;
+  weighing.value = line.key;
+  try {
+    const w = await readWeight(setup);
+    const q = weightIn(line.product.unitCode, w.grams);
+    if (q && Number(q) > 0) line.quantity = add ? String(Math.round((Number(line.quantity) + Number(q)) * 1000) / 1000) : q;
+    else toast.warning('Nothing on the scale', 'Put the item on the scale and press Weigh.');
+  } catch (e) {
+    toast.error('Not weighed', errorMessage(e));
+  } finally {
+    weighing.value = null;
+  }
+}
+const weighable = (l: CartLine) => scaleOn.value && soldByWeight(l.product.unitCode);
+
 /** After a sale: print the receipt if this device always does, and open the drawer for cash. */
 function afterSale(print: (drawer: boolean) => Promise<boolean>, cash: boolean) {
   if (!printers.receiptReady.value) return;
@@ -722,6 +775,7 @@ async function saveOffline(payments: { method: string; amount: string; currency:
     body: { ...body, ...newCustomer, ...(redeemPoints ? { redeemPoints } : {}), lines: body.lines.map((l, i) => ({ ...l, unitPrice: unitPrices[i] })), note: note.value || null, payments, ...extra, offline: { ref, soldAt, chargedTotal: t.total } },
   });
   completedOffline.value = receipt;
+  showPaid(payments);
   afterSale((drawer) => printers.printOfflineReceipt(receipt, { drawer }), payments.some((p) => p.method === 'cash'));
   checkoutOpen.value = false;
   resetSale();
@@ -761,6 +815,7 @@ async function complete() {
     const res = await api.post<{ data: SaleDetail }>('/sales', { ...body, redeemPoints, note: note.value || null, payments, ...extra }, { 'Idempotency-Key': idempotencyKey.value });
     completed.value = res.data;
     void remember(res.data);
+    showPaid(payments);
     afterSale((drawer) => printers.printReceipt(res.data.id, { drawer }), payments.some((p) => p.method === 'cash'));
     checkoutOpen.value = false;
     const wasBill = !!bill.value;
@@ -861,6 +916,7 @@ async function complete() {
       <header v-else class="cart__head">
         <h2><ShoppingCart /> Current sale</h2>
         <div class="bill-head__actions">
+          <UiButton v-if="displayOn" size="sm" variant="ghost" icon-only :icon="Monitor" label="Open the customer screen" @click="openDisplayWindow()" />
           <UiButton v-if="canOpenDrawer" size="sm" variant="ghost" icon-only :icon="Vault" label="Open the cash drawer" :disabled="!online" @click="drawerOpen = true" />
           <UiButton v-if="cart.length" size="sm" variant="ghost" :icon="X" @click="cart = []; orderDiscount = ''; orderDiscountMode = 'amount'">Clear</UiButton>
         </div>
@@ -899,7 +955,9 @@ async function complete() {
                 <button type="button" class="qty-btn" :aria-label="`Decrease ${l.product.name}`" :disabled="Number(l.quantity) <= 1" @click="setQty(l, Number(l.quantity) - 1)"><Minus /></button>
                 <input class="qty-input tabular" :value="formatQuantity(l.quantity)" inputmode="decimal" :aria-label="`Quantity of ${l.product.name}`" @change="setQty(l, Number(($event.target as HTMLInputElement).value) || 0)" />
                 <button type="button" class="qty-btn" :aria-label="`Increase ${l.product.name}`" @click="setQty(l, Number(l.quantity) + 1)"><Plus /></button>
+                <span v-if="weighable(l)" class="unit-tag">{{ l.product.unitCode }}</span>
               </div>
+              <UiButton v-if="weighable(l)" size="sm" variant="ghost" :icon="Scale" :loading="weighing === l.key" :aria-label="`Weigh ${l.product.name}`" @click="weigh(l)">Weigh</UiButton>
               <div v-if="canDiscount" class="line__disc">
                 <button type="button" class="unit" :aria-label="`Discount in ${l.discountMode === 'percent' ? 'percent' : currency}; switch`" @click="toggleMode(l)">{{ l.discountMode === 'percent' ? '%' : symbol }}</button>
                 <UiDecimalInput v-if="l.discountMode === 'percent'" v-model="l.discountAmount" suffix="%" aria-label="Line discount percent" placeholder="Discount" />
@@ -1173,6 +1231,7 @@ async function complete() {
 @media (pointer: coarse) { .qty-btn { width: 38px; height: 38px; } .qty-input { height: 38px; } .line__remove { width: 38px; height: 38px; } .line__disc :deep(.ui-control), .line__disc .unit { height: 38px; } }
 .qty-btn svg { width: 14px; height: 14px; }
 .qty-input { width: 44px; height: 30px; padding: 0; border: 0; text-align: center; background: var(--surface); outline: none; }
+.unit-tag { padding: 0 6px; font-size: var(--text-xs); color: var(--text-muted); }
 .line__remove { display: grid; place-items: center; flex-shrink: 0; margin-left: auto; width: 32px; height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-subtle); cursor: pointer; }
 .line__remove:hover, .line__remove:focus-visible { background: var(--danger-soft); color: var(--danger-text); }
 .line__remove svg { width: 16px; height: 16px; }

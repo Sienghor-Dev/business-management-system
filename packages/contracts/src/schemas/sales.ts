@@ -275,6 +275,13 @@ export const kitchenStationSchema = z.object({
   name: requiredText(40),
   categoryIds: z.array(uuid).max(200).default([]),
   sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
+  /** Shown on a kitchen screen instead of printed. */
+  display: z.boolean().default(false),
+});
+/** A kitchen screen: the stations it shows (comma-separated ids). */
+export const kitchenDisplayQuery = z.object({
+  stationIds: z.string().max(800).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)).pipe(z.array(uuid).min(1).max(20)),
+  locationId: uuid.optional(),
 });
 /** A device collects the waiting tickets of the stations it prints for. */
 export const kitchenClaimSchema = z.object({ stationIds: z.array(uuid).min(1).max(20), locationId: uuid.optional() });

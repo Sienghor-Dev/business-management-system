@@ -113,12 +113,12 @@ export interface QuoteLoyalty { balance: number; spendPerPoint: string; pointVal
 /** A printable receipt: the sale with the business's details and receipt texts. */
 export interface ReceiptData { business: { name: string; legalName: string | null; address: string | null; phone: string | null; taxId: string | null }; header: string | null; footer: string; sale: SaleDetail; timezone: string }
 /** Printers and cash drawer (Advanced POS): a kitchen or bar station and the categories it makes. */
-export interface KitchenStation { id: string; name: string; categoryIds: string[]; sortOrder: number }
+export interface KitchenStation { id: string; name: string; categoryIds: string[]; sortOrder: number; /** Shown on a kitchen screen instead of printed. */ display?: boolean }
 /** Items for a station to make (or, `void`, to stop making). */
 export interface KitchenTicket {
   id: string; locationId: string; stationId: string | null; stationName: string; openOrderId: string | null; saleId: string | null; label: string; kind: 'order' | 'void';
   items: { key: string; productId: string; name: string; options: string[]; note: string | null; quantity: string }[];
-  status: 'pending' | 'printed'; printedAt: string | null; createdAt: string;
+  status: 'pending' | 'printed' | 'bumped'; printedAt: string | null; bumpedAt?: string | null; createdAt: string;
 }
 
 /** Recipes (Pro): an ingredient line as the API returns it. */

@@ -169,6 +169,13 @@
       "when": 1796831636921,
       "tag": "0023_offline_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796841131819,
+      "tag": "0024_kitchen_screen_devices",
+      "breakpoints": true
     }
   ]
 }
