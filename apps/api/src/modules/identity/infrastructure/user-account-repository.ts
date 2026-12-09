@@ -19,6 +19,12 @@ export class UserAccountRepository {
       .orderBy(m.createdAt);
   }
 
+  /** How this person can sign in: with a password, with Google, or both. */
+  async signInMethods() {
+    const rows = await this.db.select({ providerId: tables.account.providerId }).from(tables.account).where(eq(tables.account.userId, this.userId));
+    return { password: rows.some((r) => r.providerId === 'credential'), google: rows.some((r) => r.providerId === 'google') };
+  }
+
   async platformRole() {
     const [a] = await this.db.select().from(tables.platformAdmins).where(eq(tables.platformAdmins.userId, this.userId)).limit(1);
     return a?.role ?? null;

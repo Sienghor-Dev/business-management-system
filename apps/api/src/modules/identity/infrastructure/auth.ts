@@ -5,6 +5,9 @@ import { and, eq } from 'drizzle-orm';
 import type { Env } from '../../../config/env';
 import { emailLayout, type EmailSender } from '../../../shared/email';
 
+/** True when "Continue with Google" is configured. */
+export const googleSignInEnabled = (env: Pick<Env, 'GOOGLE_CLIENT_ID' | 'GOOGLE_CLIENT_SECRET'>) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+
 export function createAuth(db: Database, env: Env, email: EmailSender) {
   const secure = env.ENVIRONMENT === 'production' || env.ENVIRONMENT === 'staging';
   return betterAuth({
@@ -47,6 +50,34 @@ export function createAuth(db: Database, env: Env, email: EmailSender) {
       async onPasswordReset({ user }) {
         // A password chosen through the emailed link replaces any temporary password.
         await db.update(tables.organizationMembers).set({ mustChangePassword: false }).where(eq(tables.organizationMembers.userId, user.id));
+      },
+    },
+    // "Continue with Google": signs in a new or existing user. A Google account whose address Google has verified
+    // joins the existing user with that email, so it is also how someone who forgot their password gets back in.
+    socialProviders: googleSignInEnabled(env)
+      ? { google: { clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!, prompt: 'select_account' } }
+      : undefined,
+    account: {
+      // Our email/password accounts are never verified (no email provider), so linking cannot require it; the
+      // hook below makes that safe. Google must still say the address is verified (no trustedProviders).
+      accountLinking: { enabled: true, requireLocalEmailVerified: false },
+    },
+    databaseHooks: {
+      account: {
+        create: {
+          async after(account) {
+            if (account.providerId === 'credential') return;
+            // Joining Google to an account whose email was never proven: the password may have been set by
+            // someone else (who registered with this address first, or the administrator who chose a temporary
+            // password). Remove it and end its sessions, so only the Google owner of the address can sign in.
+            // They can set a new password from Account settings.
+            const [u] = await db.select({ emailVerified: tables.user.emailVerified }).from(tables.user).where(eq(tables.user.id, account.userId));
+            if (!u || u.emailVerified) return;
+            await db.delete(tables.account).where(and(eq(tables.account.userId, account.userId), eq(tables.account.providerId, 'credential')));
+            await db.delete(tables.session).where(eq(tables.session.userId, account.userId));
+            await db.update(tables.organizationMembers).set({ mustChangePassword: false }).where(eq(tables.organizationMembers.userId, account.userId));
+          },
+        },
       },
     },
     session: {

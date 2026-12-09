@@ -1,18 +1,22 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Lock, Mail } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiFormField, UiTextInput } from '@bms/ui';
 import { api, errorMessage } from '@/app/api';
 import { useSession } from '@/app/session';
+import GoogleButton from './GoogleButton.vue';
+import { googleErrorMessage, signInOptions, type SignInOptions } from './google';
 
 const router = useRouter();
 const route = useRoute();
 const session = useSession();
 const email = ref('');
 const password = ref('');
-const error = ref<string | null>(null);
+const error = ref<string | null>(googleErrorMessage(route.query.error as string | undefined));
 const loading = ref(false);
+const options = ref<SignInOptions | null>(null);
+onMounted(async () => (options.value = await signInOptions()));
 
 async function submit() {
   error.value = null;
@@ -37,6 +41,10 @@ async function submit() {
       <p class="muted">Sign in to manage your business.</p>
     </div>
     <UiAlert v-if="error" tone="danger">{{ error }}</UiAlert>
+    <template v-if="options?.google">
+      <GoogleButton :redirect="(route.query.redirect as string) || '/'" @error="(m) => (error = m)" />
+      <p class="or" aria-hidden="true"><span>or with your password</span></p>
+    </template>
     <UiFormField label="Email" required>
       <template #default="{ id }"><UiTextInput :id="id" v-model="email" :icon="Mail" type="email" autocomplete="email" autofocus required /></template>
     </UiFormField>
@@ -51,5 +59,7 @@ async function submit() {
 <style scoped>
 .title { font-size: var(--text-2xl); letter-spacing: -0.03em; margin-bottom: 4px; }
 .center { text-align: center; }
+.or { display: flex; align-items: center; gap: var(--space-3); margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
+.or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 .forgot { align-self: flex-end; font-size: var(--text-sm); margin-top: calc(-1 * var(--space-3)); }
 </style>

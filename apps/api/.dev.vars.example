@@ -3,3 +3,6 @@ BETTER_AUTH_SECRET=replace-with-at-least-32-random-characters
 # Optional: real email delivery (otherwise emails are printed to the wrangler log in development).
 # RESEND_API_KEY=re_...
 # EMAIL_FROM=Business Management <no-reply@yourdomain.com>
+# Optional "Continue with Google" (docs/plans/google-sign-in.md). Redirect URI: http://localhost:5180/api/v1/auth/callback/google
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=

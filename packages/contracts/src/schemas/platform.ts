@@ -19,6 +19,9 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(10, 'Use at least 10 characters').max(128),
 });
 
+/** A first password for someone who signs in with Google only. */
+export const setPasswordSchema = changePasswordSchema.pick({ newPassword: true });
+
 export const onboardingSchema = z.object({
   legalName: optionalText(200),
   taxId: optionalText(40),

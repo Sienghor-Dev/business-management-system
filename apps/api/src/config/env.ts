@@ -22,6 +22,9 @@ export interface Env {
   /** Transactional email (optional). Without it, staff onboarding uses temporary passwords. */
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  /** "Continue with Google" (optional): an OAuth client from Google Cloud. Without both, the button is hidden. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   /** Sentry DSN (secret). Absent locally → monitoring disabled; required in staging/production (Phase 8). */
   SENTRY_DSN?: string;
   /** Release identifier (git SHA), set at deploy time with `--var SENTRY_RELEASE:<sha>`. */

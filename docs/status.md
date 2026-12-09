@@ -75,6 +75,7 @@ Reports: `docs/reports/` (implementation, regression, staging, production blocke
 * Create R2 buckets `bms-files` and `bms-backups` (+ lifecycle rule ≥ 7 years on backups).
 * Add the GitHub `production` environment secrets/variables listed in `docs/deployment-guide.md`, and required reviewers.
 * Optional: a Resend account and verified sender domain for email (`RESEND_API_KEY`, `EMAIL_FROM`).
+* Optional: a Google OAuth client for "Continue with Google" (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`; free; steps in `docs/plans/google-sign-in.md`).
 * Have a Cambodian tax adviser review the seeded tax configuration (`docs/cambodia-tax-configuration.md`) before relying on it for filings — the system does not claim GDT certification.
 
 ## Possible next steps
@@ -105,3 +106,6 @@ Every paid plan also has a riel price (Pro ៛36,000, Business ៛100,000, Multi
 
 ## Three plans ✅ (branch `three-plans-google-sign-in`)
 Packaging simplified to three plans: **Free**, **Pro** $9/month (every feature for one branch; 20 users) and **Multi-branch** $19/month (every feature, unlimited branches and users); riel ៛36,000 and ៛76,000; yearly ten months. Migration `0019` gives Pro everything Business sold, moves live Business subscriptions to Pro (`plan_changed` event), moves open requests, archives Business, and turns Multi-branch from an add-on into the top plan with versioned new prices (existing Multi-branch subscribers keep their old price until renewed). Plan: `docs/plans/three-plans.md`.
+
+## Continue with Google ✅ (branch `three-plans-google-sign-in`)
+Staging and production have no email provider, so "Forgot password?" emails were never sent, but the page still said "Check your email". Now: **Continue with Google** on sign-in and **Sign up with Google** on registration (Better Auth Google provider, shown only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set; public `GET /sign-in-options`). A Google account whose address Google has verified opens the existing account with that email; because our passwords were never email-verified, linking removes the old password and its sessions (and clears temporary-password flags), so nobody who registered with someone else's address keeps access. **My account** lets a Google-only user set a password (`POST /me/password/new`). When email cannot be delivered, Forgot password explains the ways that work (Google, or ask the owner to reset a staff password) instead of pretending to send a link. Plan: `docs/plans/google-sign-in.md`.
