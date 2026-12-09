@@ -41,7 +41,7 @@ async function copy(text: string) {
 }
 
 // A new message
-const groups = useApiQuery(['customer-groups'], () => api.get<{ data: CustomerGroup[] }>('/customer-groups').then((r) => r.data), { enabled: () => !!s.value?.connected });
+const groups = useApiQuery(['customer-groups'], () => api.get<{ data: CustomerGroup[] }>('/customer-groups').then((r) => r.data), { enabled: () => !!s.value?.connected && session.hasFeature('crm.groups') });
 const draft = reactive({ to: 'all', body: '' });
 const toOptions = computed(() => [
   { value: 'all', label: `Everyone who joined (${s.value?.linkedCount ?? 0})` },

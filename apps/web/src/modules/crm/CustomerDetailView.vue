@@ -69,8 +69,8 @@ const receive = useApiMutation(() => api.post('/finance/customer-payments', { sa
 const editOpen = ref(false);
 const toast = useToast();
 
-// Groups (free): tick the groups this customer belongs to.
-const allGroups = useApiQuery(['customer-groups'], () => api.get<{ data: CustomerGroup[] }>('/customer-groups').then((r) => r.data));
+// Groups (Pro): tick the groups this customer belongs to.
+const allGroups = useApiQuery(['customer-groups'], () => api.get<{ data: CustomerGroup[] }>('/customer-groups').then((r) => r.data), { enabled: () => session.hasFeature('crm.groups') });
 const memberOf = computed(() => new Set((profile.data.value?.groups ?? []).map((g) => g.id)));
 const savingGroups = ref(false);
 async function toggleGroup(groupId: string, on: boolean) {
@@ -247,7 +247,7 @@ const birthdaySoon = computed(() => {
             </template>
           </div>
         </UiCard>
-        <UiCard v-if="allGroups.data.value?.length" title="Groups">
+        <UiCard v-if="session.hasFeature('crm.groups') && allGroups.data.value?.length" title="Groups">
           <div v-if="session.can('customers.manage')" class="groups">
             <UiCheckbox v-for="g in allGroups.data.value" :key="g.id" :model-value="memberOf.has(g.id)" :label="g.name" :disabled="savingGroups" @update:model-value="(v: boolean) => toggleGroup(g.id, v)" />
           </div>

@@ -17,6 +17,7 @@ const groups = (c: Parameters<typeof scopeOf>[0]) => new CustomerGroupService(sc
 export const messaging = (c: Parameters<typeof scopeOf>[0]) =>
   new MessagingService(scopeOf(c), { telegram: c.get('telegram'), serverSecret: c.env.BETTER_AUTH_SECRET, appUrl: c.env.APP_URL });
 const messagingOn = requiresFeature('crm.messaging');
+const groupsOn = requiresFeature('crm.groups');
 
 /** Customer profiles (Free plan) and loyalty points (CRM & Loyalty add-on). Credit stays under /finance/customers. */
 export const crmRoutes = new Hono<AppEnv>()
@@ -50,18 +51,18 @@ export const crmRoutes = new Hono<AppEnv>()
   )
   .get('/loyalty/settings', requires('loyalty.manage'), async (c) => ok(c, await loyalty(c).settings()))
   .put('/loyalty/settings', requires('loyalty.manage'), validate('json', loyaltySettingsSchema), async (c) => ok(c, await loyalty(c).saveSettings(c.req.valid('json'))))
-  // Customer groups (free with profiles)
-  .get('/customer-groups', requires('customers.view'), async (c) => ok(c, await groups(c).list()))
-  .post('/customer-groups', requires('customers.manage'), validate('json', customerGroupSchema), async (c) => created(c, await groups(c).create(c.req.valid('json'))))
-  .put('/customer-groups/:id', requires('customers.manage'), validate('param', idParam), validate('json', customerGroupSchema), async (c) => ok(c, await groups(c).update(c.req.valid('param').id, c.req.valid('json'))))
-  .delete('/customer-groups/:id', requires('customers.manage'), validate('param', idParam), async (c) => ok(c, await groups(c).remove(c.req.valid('param').id)))
-  .post('/customer-groups/:id/members', requires('customers.manage'), validate('param', idParam), validate('json', customerGroupMembersSchema), async (c) =>
+  // Customer groups (Pro)
+  .get('/customer-groups', requires('customers.view'), groupsOn, async (c) => ok(c, await groups(c).list()))
+  .post('/customer-groups', requires('customers.manage'), groupsOn, validate('json', customerGroupSchema), async (c) => created(c, await groups(c).create(c.req.valid('json'))))
+  .put('/customer-groups/:id', requires('customers.manage'), groupsOn, validate('param', idParam), validate('json', customerGroupSchema), async (c) => ok(c, await groups(c).update(c.req.valid('param').id, c.req.valid('json'))))
+  .delete('/customer-groups/:id', requires('customers.manage'), groupsOn, validate('param', idParam), async (c) => ok(c, await groups(c).remove(c.req.valid('param').id)))
+  .post('/customer-groups/:id/members', requires('customers.manage'), groupsOn, validate('param', idParam), validate('json', customerGroupMembersSchema), async (c) =>
     ok(c, await groups(c).addMembers(c.req.valid('param').id, c.req.valid('json').customerIds)),
   )
-  .post('/customer-groups/:id/members/remove', requires('customers.manage'), validate('param', idParam), validate('json', customerGroupMembersSchema), async (c) =>
+  .post('/customer-groups/:id/members/remove', requires('customers.manage'), groupsOn, validate('param', idParam), validate('json', customerGroupMembersSchema), async (c) =>
     ok(c, await groups(c).removeMembers(c.req.valid('param').id, c.req.valid('json').customerIds)),
   )
-  .put('/customers/:id/groups', requires('customers.manage'), validate('param', idParam), validate('json', customerGroupsOfSchema), async (c) =>
+  .put('/customers/:id/groups', requires('customers.manage'), groupsOn, validate('param', idParam), validate('json', customerGroupsOfSchema), async (c) =>
     ok(c, await groups(c).setGroupsOf(c.req.valid('param').id, c.req.valid('json').groupIds)),
   )
   // Telegram messages (Pro)

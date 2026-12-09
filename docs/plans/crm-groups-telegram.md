@@ -1,10 +1,11 @@
 # Customer groups and Telegram messages
 
-Status: built on branch `feature-backlog`. Groups are free with customer profiles; Telegram messages are the
-Pro feature `crm.messaging` (Pro and Multi-branch; no new plan or add-on). SMS is **not** included: it costs
+Status: built on branch `feature-backlog`. Both are paid, as the owner decided for CRM (profiles free; loyalty
+and groups paid): groups are the Pro feature `crm.groups` (migration `0026`), Telegram messages the Pro feature
+`crm.messaging` (migration `0025`); both in Pro and Multi-branch, no new plan or add-on. SMS is **not** included: it costs
 money per message, while Telegram is free and widely used in Cambodia.
 
-## Customer groups (free)
+## Customer groups (Pro)
 
 * A group is a name (unique, case ignored) and an optional description: VIP, Wholesale, Office lunch.
 * **Customers → Groups** lists them with how many customers are in each (and how many of those are on
@@ -13,6 +14,7 @@ money per message, while Telegram is free and widely used in Cambodia.
   shown to a group** adds the current page (after search and filters) at once (up to 500 per call; already in = skipped).
 * The list filters by group and, with Telegram, by "On Telegram" / "Not on Telegram".
 * Viewing needs `customers.view`; changing needs `customers.manage`. Audited (`customer_group.*`).
+* When the plan ends, groups and their members are kept but hidden; they come back with Pro.
 * API: `GET/POST /customer-groups`, `PUT/DELETE /customer-groups/:id`, `POST /customer-groups/:id/members`,
   `POST /customer-groups/:id/members/remove`, `PUT /customers/:id/groups`; `GET /customers?groupId=&telegram=`.
 * Not included yet: prices or discounts by group (later, through promotions).
@@ -65,7 +67,7 @@ money per message, while Telegram is free and widely used in Cambodia.
 The bot stays connected and customers stay linked (so nothing is lost on renewal), but nothing can be sent
 and the Telegram page is locked. The webhook keeps answering customers (linking, /stop).
 
-## Tables (migration `0025`)
+## Tables (migrations `0025`, `0026`)
 
 `customer_groups`, `customer_group_members`, `telegram_bots` (one per business), `customer_messages`,
 `customer_message_recipients`; `customers.telegram_chat_id / telegram_linked_at / telegram_link_code`.

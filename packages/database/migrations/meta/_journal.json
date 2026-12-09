@@ -183,6 +183,13 @@
       "when": 1796841808738,
       "tag": "0025_customer_groups_telegram",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796842973173,
+      "tag": "0026_crm_groups_pro",
+      "breakpoints": true
     }
   ]
 }

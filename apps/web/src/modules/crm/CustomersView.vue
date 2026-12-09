@@ -28,7 +28,8 @@ const page = ref(1);
 watch([search, tag, sort, status, groupId, telegram], () => (page.value = 1));
 const query = computed(() => ({ page: page.value, pageSize: 25, search: search.value, tag: tag.value, sort: sort.value, status: status.value, groupId: groupId.value, telegram: telegram.value }));
 const messaging = computed(() => session.hasFeature('crm.messaging'));
-const groups = useApiQuery(['customer-groups'], () => api.get<{ data: CustomerGroup[] }>('/customer-groups').then((r) => r.data));
+const groupsOn = computed(() => session.hasFeature('crm.groups'));
+const groups = useApiQuery(['customer-groups'], () => api.get<{ data: CustomerGroup[] }>('/customer-groups').then((r) => r.data), { enabled: () => groupsOn.value });
 const groupsOpen = ref(false);
 // Many at once: the customers shown (this page) go into a group.
 const toast = useToast();
@@ -74,7 +75,7 @@ const onCreated = (c: Customer) => router.push(`/customers/${c.id}`);
       <template #actions>
         <UiButton :icon="Download" @click="api.download('/customers/export', {}, 'customers.csv')">Export</UiButton>
         <UiPermissionGate permission="customers.manage"><UiButton :icon="Upload" @click="importOpen = true">Import</UiButton></UiPermissionGate>
-        <UiButton :icon="UsersRound" @click="groupsOpen = true">Groups</UiButton>
+        <UiButton v-if="groupsOn" :icon="UsersRound" @click="groupsOpen = true">Groups</UiButton>
         <UiPermissionGate v-if="messaging" :permission="['customers.message']"><UiButton :icon="Send" @click="router.push('/customers/telegram')">Telegram</UiButton></UiPermissionGate>
         <UiPermissionGate v-if="loyalty" permission="loyalty.manage"><UiButton :icon="Gift" @click="loyaltyOpen = true">Loyalty rules</UiButton></UiPermissionGate>
         <UiPermissionGate :permission="['customers.create', 'customers.manage']"><UiButton variant="primary" :icon="Plus" @click="formOpen = true">New customer</UiButton></UiPermissionGate>
@@ -90,7 +91,7 @@ const onCreated = (c: Customer) => router.push(`/customers/${c.id}`);
       <UiFilterPanel :active-count="[tag, groupId, telegram, sort !== 'name', status !== 'active'].filter(Boolean).length" @clear="tag = null; groupId = null; telegram = null; sort = 'name'; status = 'active'">
         <template #search><UiSearchInput v-model="search" placeholder="Name, phone or email" /></template>
         <UiSelect v-if="tags.data.value?.length" v-model="tag" :options="tags.data.value.map((t) => ({ value: t.tag, label: `${t.tag} (${t.count})` }))" placeholder="All tags" aria-label="Tag" />
-        <UiSelect v-if="groups.data.value?.length" v-model="groupId" :options="groups.data.value.map((g) => ({ value: g.id, label: `${g.name} (${g.memberCount})` }))" placeholder="All groups" aria-label="Group" />
+        <UiSelect v-if="groupsOn && groups.data.value?.length" v-model="groupId" :options="groups.data.value.map((g) => ({ value: g.id, label: `${g.name} (${g.memberCount})` }))" placeholder="All groups" aria-label="Group" />
         <UiSelect v-if="messaging" v-model="telegram" :options="[{ value: 'linked', label: 'On Telegram' }, { value: 'not_linked', label: 'Not on Telegram' }]" placeholder="Telegram: any" aria-label="Telegram" />
         <UiSelect v-model="sort" :options="[{ value: 'name', label: 'By name' }, { value: 'recent', label: 'Recent visits' }, { value: 'spent', label: 'Top spenders' }]" aria-label="Sort" />
         <UiSelect v-model="status" :options="[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }, { value: 'all', label: 'All' }]" aria-label="Status" />
@@ -112,9 +113,9 @@ const onCreated = (c: Customer) => router.push(`/customers/${c.id}`);
       <UiPagination v-if="list.data.value?.meta.total" v-model:page="page" :page-size="25" :total="list.data.value.meta.total" />
     </UiCard>
     <UiPermissionGate permission="customers.manage">
-      <div v-if="groups.data.value?.length && list.data.value?.data.length" class="bulk"><UiButton size="sm" variant="ghost" :icon="FolderPlus" @click="bulkGroup = null; bulkOpen = true">{{ list.data.value.data.length === 1 ? 'Add this customer to a group' : `Add the ${list.data.value.data.length} customers shown to a group` }}</UiButton></div>
+      <div v-if="groupsOn && groups.data.value?.length && list.data.value?.data.length" class="bulk"><UiButton size="sm" variant="ghost" :icon="FolderPlus" @click="bulkGroup = null; bulkOpen = true">{{ list.data.value.data.length === 1 ? 'Add this customer to a group' : `Add the ${list.data.value.data.length} customers shown to a group` }}</UiButton></div>
     </UiPermissionGate>
-    <GroupsDrawer v-model:open="groupsOpen" @show="(g) => (groupId = g.id)" />
+    <GroupsDrawer v-if="groupsOn" v-model:open="groupsOpen" @show="(g) => (groupId = g.id)" />
     <UiModal v-model:open="bulkOpen" title="Add to a group" :description="`The ${list.data.value?.data.length ?? 0} customers shown on this page.`" size="sm">
       <UiFormField label="Group"><template #default="{ id }"><UiSelect :id="id" v-model="bulkGroup" :options="(groups.data.value ?? []).map((g) => ({ value: g.id, label: g.name }))" placeholder="Choose a group" /></template></UiFormField>
       <template #footer><UiButton @click="bulkOpen = false">Cancel</UiButton><UiButton variant="primary" :disabled="!bulkGroup" :loading="bulkSaving" @click="addShown">Add</UiButton></template>

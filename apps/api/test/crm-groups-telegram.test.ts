@@ -1,4 +1,4 @@
-/** Customer groups (free) and Telegram messages (Pro): docs/plans/crm-groups-telegram.md. */
+/** Customer groups and Telegram messages (both Pro): docs/plans/crm-groups-telegram.md. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { tables } from '@bms/database';
@@ -51,7 +51,10 @@ describe('customer groups', () => {
     }
   });
 
-  it('are free: named lists of customers, found by group', async () => {
+  it('are part of Pro: named lists of customers, found by group', async () => {
+    expect((await owner.post('/customer-groups', { name: 'VIP' })).status).toBe(402);
+    expect(ok(await owner.get(`/customers/${ids.Dara}`)).groups).toEqual([]);
+    ok(await owner.post('/subscription/trials', { planCode: 'pro' }), 201);
     const vip = ok(await owner.post('/customer-groups', { name: 'VIP', description: 'Our best customers' }), 201);
     expect((await owner.post('/customer-groups', { name: 'vip' })).status).toBe(409);
     expect(ok(await owner.post(`/customer-groups/${vip.id}/members`, { customerIds: [ids.Dara, ids.Sophea, ids.Dara] }))).toEqual({ added: 2 });

@@ -1,7 +1,7 @@
 import { expect, test, type Route } from '@playwright/test';
 
 /**
- * Customer groups (free) end to end, and the Telegram screens (Pro). The Worker would call the real Telegram, so
+ * Customer groups (Pro) end to end, and the Telegram screens (Pro). The Worker would call the real Telegram, so
  * here the browser's /telegram and /customer-messages calls are answered by the test; the API tests
  * (apps/api/test/crm-groups-telegram.test.ts) cover the server side with a fake Telegram.
  */
@@ -27,7 +27,11 @@ test('customer groups and Telegram messages', async ({ page }) => {
     ids[name] = (await r.json()).data.id;
   }
 
-  // Free: make a group.
+  // Free: no groups yet. Pro: make a group.
+  await page.goto('/customers');
+  await expect(page.getByRole('heading', { name: 'Customers', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Groups' })).toHaveCount(0);
+  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pro' } })).status()).toBe(201);
   await page.goto('/customers');
   await page.getByRole('button', { name: 'Groups' }).click();
   const drawer = page.getByRole('dialog', { name: 'Customer groups' });
@@ -58,8 +62,7 @@ test('customer groups and Telegram messages', async ({ page }) => {
   await expect(page.locator('tbody')).toContainText('Dara');
   await expect(page.locator('tbody')).toContainText('Sophea');
 
-  // Pro: Telegram. Connect the bot, then send a message in two batches.
-  expect((await page.request.post('/api/v1/subscription/trials', { headers, data: { planCode: 'pro' } })).status()).toBe(201);
+  // Telegram: connect the bot, then send a message in two batches.
   let connected = false;
   const json = (route: Route, data: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ data }) });
   const status = () => ({ connected, username: connected ? 'groupmart_bot' : null, joinLink: connected ? 'https://t.me/groupmart_bot?start=join' : null, linkedCount: connected ? 2 : 0 });

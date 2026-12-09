@@ -6,7 +6,7 @@ import { GroupRepository } from '../infrastructure/group-repository';
 import { CrmRepository } from '../infrastructure/crm-repository';
 
 /**
- * Customer groups (free with customer profiles): named lists such as VIP or Wholesale, to find customers and
+ * Customer groups (Pro feature crm.groups): named lists such as VIP or Wholesale, to find customers and
  * to send them a Telegram message together. A customer can be in several groups.
  */
 export class CustomerGroupService {

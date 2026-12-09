@@ -128,7 +128,7 @@ export interface KitchenTicket {
 export interface RecipeLine { ingredientId: string; name: string; sku: string; unitCode: string | null; quantity: string; onHand: string; averageCost?: string; cost?: string }
 export interface Recipe { productId: string; lines: RecipeLine[]; usedAsIngredient: boolean; cost?: string }
 
-/** Customer groups (free with profiles). */
+/** Customer groups (Pro). */
 export interface CustomerGroup { id: string; name: string; description: string | null; memberCount: number; telegramCount: number }
 /** The business's Telegram bot (Pro). */
 export interface TelegramStatus { connected: boolean; username: string | null; joinLink: string | null; linkedCount: number; connectedAt?: string }

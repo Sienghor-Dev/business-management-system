@@ -40,7 +40,7 @@ export class CrmCustomerService {
     void _code;
     return {
       customer: { ...rest, telegramLinked: !!telegramChatId },
-      groups: await new GroupRepository(this.scope.db, t.organizationId).groupsOf(id),
+      groups: hasFeature(t, 'crm.groups', 'read') ? await new GroupRepository(this.scope.db, t.organizationId).groupsOf(id) : [],
       stats: hasFeature(t, 'finance.receivables', 'read') ? stats : { ...stats, balanceDue: undefined },
       topProducts,
       loyalty: loyalty ? { enabled: loyalty.enabled, points: customer.loyaltyPoints, pointValue: loyalty.pointValue } : null,
