@@ -20,7 +20,7 @@ Decided 2026-12-09.
 1. Go to <https://console.cloud.google.com/>, create a project (e.g. "Business Management").
 2. **APIs & Services → OAuth consent screen**: choose *External*, fill in the app name and support email, and add the scopes `openid`, `email` and `profile` (no Google review is needed for these). Then **Publish app**. Until it is published, only the test users you list can sign in.
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID** → *Web application*.
-   * Authorised JavaScript origins: `https://business-management-system-staging.sienghor.workers.dev`, `https://business-management-system-production.sienghor.workers.dev`, `http://localhost:5180`
+   * Authorised JavaScript origins: `https://business-management-system-staging.sienghor.workers.dev`, `https://business-management-system.sienghor.workers.dev`, `http://localhost:5180`
    * Authorised redirect URIs: the same origins followed by `/api/v1/auth/callback/google`
 4. Copy the client ID and secret into the Worker:
    ```sh

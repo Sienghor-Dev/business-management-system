@@ -22,7 +22,7 @@ Tests: `pnpm test` (unit, PGlite integration, API, component; concurrency suite 
 
 | Piece | Value |
 |---|---|
-| Worker | `business-management-system-production` → https://business-management-system-production.sienghor.workers.dev |
+| Worker | `business-management-system` (set by `env.production.name`) → https://business-management-system.sienghor.workers.dev |
 | Database | Neon project `bms-production` (`aws-ap-southeast-1`, PostgreSQL 18), migrated and seeded |
 | Hyperdrive | `bms-db` `c60c69ee2ec14be694ba86864c0b7b85`, caching **disabled** |
 | File storage | **off** (`vars.FILE_STORAGE = "disabled"`): R2 needs billing on the account. Attachments answer 503; the nightly R2 backup skips with a notice. Neon point-in-time restore is the safety net until R2 is enabled. |
