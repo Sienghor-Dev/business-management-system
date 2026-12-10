@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { Archive, ArchiveRestore, ArrowUp, Coins, Layers, Pencil, Plus, Receipt, Trash2, Truck } from 'lucide-vue-next';
+import { Archive, ArchiveRestore, ArrowUp, Coins, Layers, Pencil, Plus, Receipt, Tag, Trash2, Truck } from 'lucide-vue-next';
 import { UiButton, UiCard, UiDataTable, UiFormField, UiModal, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiTextInput, UiCurrencyInput, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
 import { api, type Paged } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
@@ -22,6 +22,8 @@ const editOpen = ref(false);
 
 // Item options (Advanced POS): the groups this product offers at the till, in order.
 const optionsOn = computed(() => session.hasFeature('pos_advanced.options'));
+// Labels (Pro): this product's, or each of its variants'.
+const labelsOn = computed(() => session.hasFeature('pos_advanced.hardware'));
 const productOptions = useApiQuery(computed(() => ['product-options', id.value]), () => api.get<{ data: OptionGroup[] }>(`/products/${id.value}/option-groups`).then((r) => r.data), { enabled: () => optionsOn.value });
 const allGroups = useApiQuery(['option-groups'], () => api.get<{ data: OptionGroup[] }>('/option-groups').then((r) => r.data), { enabled: () => optionsOn.value && session.can('options.manage') });
 const editingOptions = ref(false);
@@ -95,6 +97,7 @@ const createVariants = useApiMutation(
         <template #actions>
           <UiPermissionGate :permission="['sales.view', 'sales.view_all']"><RouterLink :to="`/sales?productId=${p.id}`" class="ui-btn"><Receipt /> Sales</RouterLink></UiPermissionGate>
           <UiPermissionGate permission="stock.receive"><RouterLink v-if="p.trackInventory && !p.hasVariants" :to="`/inventory/operations/new?type=receipt&productId=${p.id}`" class="ui-btn"><Truck /> Receive</RouterLink></UiPermissionGate>
+          <RouterLink v-if="labelsOn" :to="`/labels?ids=${(p.hasVariants && p.variants?.length ? p.variants.map((v) => v.id) : [p.id]).join(',')}`" class="ui-btn"><Tag /> Print labels</RouterLink>
           <UiButton v-if="canRevalue" :icon="Coins" @click="revalueOpen = true">Revalue</UiButton>
           <UiPermissionGate permission="products.create"><UiButton v-if="!p.parentId && p.productType === 'stock'" :icon="Layers" @click="openVariants">Add variants</UiButton></UiPermissionGate>
           <UiPermissionGate permission="products.deactivate">

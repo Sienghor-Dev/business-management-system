@@ -3,14 +3,15 @@ import { defineConfig, type Plugin } from 'vite';
 /**
  * Offline selling (Advanced POS): a service worker that keeps the app's own files (HTML, scripts, styles,
  * fonts) on the device, so the till opens without a connection. API responses are never cached. Built with
- * the list of this build's files; a new build replaces the old cache.
+ * the list of this build's files; a new build replaces the old cache. The camera's barcode reader (.wasm, about
+ * 400 KB) is kept only once a device has used it, not fetched by every device up front.
  */
 function serviceWorker(): Plugin {
   return {
     name: 'bms-service-worker',
     apply: 'build',
     generateBundle(_, bundle) {
-      const files = Object.keys(bundle).filter((f) => !f.endsWith('.map') && f !== 'index.html').map((f) => `/${f}`);
+      const files = Object.keys(bundle).filter((f) => !f.endsWith('.map') && !f.endsWith('.wasm') && f !== 'index.html').map((f) => `/${f}`);
       const version = Date.now().toString(36);
       this.emitFile({
         type: 'asset',
@@ -36,8 +37,11 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(req).catch(() => caches.open(CACHE).then((c) => c.match('/'))));
     return;
   }
-  // Build files never change (their names carry a hash): the saved copy first.
-  e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req))));
+  // Build files never change (their names carry a hash): the saved copy first. Kept on first use: .wasm.
+  e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((res) => {
+    if (res.ok && url.pathname.endsWith('.wasm')) c.put(req, res.clone());
+    return res;
+  }))));
 });
 `,
       });

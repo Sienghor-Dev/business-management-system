@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { Minus, Plus, Printer, Tag, Trash2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiEmptyState, UiFormField, UiNumberInput, UiPageHeader, UiSearchInput, UiSelect, formatMoney, useToast } from '@bms/ui';
 import { api, type Paged } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import type { Product } from '@/app/types';
-import { encodable } from './code128';
-import { labelsHtml, type LabelItem } from './labels';
+import { LABEL_SHEETS, labelsHtml, printable, type LabelItem, type LabelLayout } from './labels';
+import { createScanCatcher } from './scan-catcher';
+import { findByCode } from './find-by-code';
 import { usePrinters } from './printers';
 
 /**
- * Product labels (Pro): name, price and a barcode (the product's barcode, or its SKU), printed on a label
- * printer through the print dialog. The label size is kept on this device.
+ * Product labels (Pro): name, price and a barcode (the product's barcode, or its SKU), printed through the
+ * print dialog on a label printer or on A4 sticker sheets. The paper and label size are kept on this device.
  */
 const route = useRoute();
 const toast = useToast();
@@ -29,6 +30,14 @@ watch(preset, (v) => {
   printers.settings.value.label = { width: w!, height: h! };
 });
 const showPrice = ref(true);
+const paper = computed({
+  get: () => printers.settings.value.labelSheet ?? 'roll',
+  set: (v: string) => (printers.settings.value.labelSheet = v === 'roll' ? null : v),
+});
+const paperOptions = [{ value: 'roll', label: 'Label printer' }, ...LABEL_SHEETS.map((s) => ({ value: s.id, label: `A4 sheet: ${s.name}` }))];
+const sheet = computed(() => LABEL_SHEETS.find((s) => s.id === paper.value) ?? null);
+/** Labels already peeled off the first sheet (a sheet used before). */
+const skip = ref('0');
 const mm = (key: 'width' | 'height') => computed({
   get: () => String(size.value[key]),
   set: (v: string) => {
@@ -58,7 +67,17 @@ const found = useApiQuery(
 );
 const codeOf = (p: Product) => p.barcode || p.sku;
 const total = computed(() => rows.value.reduce((s, r) => s + Math.max(0, Number(r.copies) || 0), 0));
-const unprintable = computed(() => rows.value.filter((r) => !encodable(codeOf(r.product))).map((r) => r.product.name));
+const unprintable = computed(() => rows.value.filter((r) => !printable(codeOf(r.product))).map((r) => r.product.name));
+
+// A scanner adds the product it reads (scan what is on the shelf).
+const stopScan = createScanCatcher(window, {
+  onScan: async (code) => {
+    const p = await findByCode(code).catch(() => null);
+    if (p) add(p);
+    else toast.warning('No product with this barcode', code);
+  },
+});
+onBeforeUnmount(stopScan);
 
 function print() {
   const items: LabelItem[] = rows.value.map((r) => ({
@@ -67,7 +86,8 @@ function print() {
   const w = window.open('', 'bms-labels', 'popup,width=480,height=640');
   if (!w) return toast.error('Labels not printed', 'Allow pop-ups for this site, then try again.');
   w.document.open();
-  w.document.write(labelsHtml(items, size.value, `${total.value} labels`));
+  const layout: LabelLayout = sheet.value ? { kind: 'sheet', sheet: sheet.value, skip: Number(skip.value) || 0 } : { kind: 'roll', ...size.value };
+  w.document.write(labelsHtml(items, layout, `${total.value} labels`));
   w.document.close();
   w.focus();
   setTimeout(() => w.print(), 300);
@@ -75,18 +95,22 @@ function print() {
 </script>
 <template>
   <div class="page page--narrow">
-    <UiPageHeader title="Labels" description="Price labels with a barcode for shelves and products, on a label printer installed on this computer." />
+    <UiPageHeader title="Labels" description="Price labels with a barcode for shelves and products, on a label printer or on A4 sticker sheets." />
     <div class="ui-stack">
       <UiCard title="Label">
         <div class="form-grid">
-          <UiFormField label="Size"><template #default="{ id }"><UiSelect :id="id" v-model="preset" :options="presets" /></template></UiFormField>
-          <template v-if="preset === 'custom'">
+          <UiFormField label="Print on"><template #default="{ id }"><UiSelect :id="id" v-model="paper" :options="paperOptions" /></template></UiFormField>
+          <UiFormField v-if="sheet" label="Labels already used" :hint="`On the first sheet (0 to ${sheet.cols * sheet.rows - 1}), counted along the rows`"><template #default="{ id }"><UiNumberInput :id="id" v-model="skip" /></template></UiFormField>
+          <UiFormField v-else label="Size"><template #default="{ id }"><UiSelect :id="id" v-model="preset" :options="presets" /></template></UiFormField>
+          <template v-if="!sheet && preset === 'custom'">
             <UiFormField label="Width (mm)"><template #default="{ id }"><UiNumberInput :id="id" v-model="widthMm" /></template></UiFormField>
             <UiFormField label="Height (mm)"><template #default="{ id }"><UiNumberInput :id="id" v-model="heightMm" /></template></UiFormField>
           </template>
         </div>
         <UiCheckbox v-model="showPrice" label="Show the price" />
-        <p class="hint">In the print dialog choose the label printer, set margins to none and scale to 100%. The barcode is the product's barcode, or its SKU when it has none.</p>
+        <p v-if="sheet" class="hint">Put the sticker sheet in an ordinary printer. In the print dialog choose A4, margins none and scale 100% (not "Fit to page"). Print one sheet on plain paper first and hold it against a sticker sheet to check.</p>
+        <p v-else class="hint">In the print dialog choose the label printer, set margins to none and scale to 100%.</p>
+        <p class="hint">The barcode is the product's barcode, or its SKU when it has none. A product without a barcode can get one: Edit product, then Generate. Scan a product with a barcode scanner to add it here.</p>
       </UiCard>
 
       <UiCard title="Products">
