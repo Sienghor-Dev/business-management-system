@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AnimatePresence, motion } from 'motion-v';
-import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, ChefHat, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Merge, Minus, Monitor, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, Scale, ShoppingCart, Split, Trash2, User, Utensils, Vault, X } from 'lucide-vue-next';
+import { ArrowLeftRight, ArrowRightLeft, BadgePercent, Ban, Banknote, ChefHat, Clock, CloudOff, Coins, CreditCard, Landmark, LayoutGrid, Merge, Minus, Monitor, PackageSearch, Plus, Printer, QrCode, Receipt, RefreshCw, Scale, ScanBarcode, ShoppingCart, Split, Trash2, User, Utensils, Vault, X } from 'lucide-vue-next';
 import { UiButton, UiCurrencyInput, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiSearchInput, UiSkeleton, UiSwitch, UiTextInput, UiTextarea, formatMoney, formatQuantity, useConfirm, useToast } from '@bms/ui';
 import { CURRENCIES, add, currencyDecimals, gt, mul, round, roundCash, roundCashUp, sub, toMoney, dec } from '@bms/shared';
 import type { OpenBillSummary } from '@/app/types';
@@ -30,6 +30,10 @@ import OpenDrawerModal from '../hardware/OpenDrawerModal.vue';
 import { openDisplayChannel, openDisplayWindow, type DisplayMessage } from '../hardware/customer-display';
 import { readWeight } from '../hardware/scale';
 import { soldByWeight, weightIn } from '../hardware/scale-parse';
+import { createScanCatcher } from '../hardware/scan-catcher';
+import { findByCode, matchesCode } from '../hardware/find-by-code';
+import { cameraSupported } from '../hardware/camera-scan';
+import CameraScanModal from '../hardware/CameraScanModal.vue';
 
 /** A manual discount is typed as an amount or a percentage; `discountAmount` holds whichever the mode says. */
 type DiscountMode = 'amount' | 'percent';
@@ -199,19 +203,44 @@ function setQty(line: CartLine, qty: number) {
   if (productQty(line.product.id) - Number(line.quantity) + qty > available(line.product) && !session.context?.settings.allowNegativeStock) return toast.warning('Not enough stock', `${formatQuantity(line.product.onHand)} available`);
   line.quantity = String(qty);
 }
-// Barcode scanners type fast and end with Enter: add on exact SKU/barcode match.
-async function onScan() {
-  const q = search.value.trim();
-  if (!q) return;
-  const found = offline.value
-    ? (snapshot.value?.products ?? []).filter((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase()).map(asProduct)
-    : (await api.get<Paged<Product>>('/products', { search: q, pageSize: 5, includeVariantParents: false, forSale: 'true', status: 'active' })).data;
-  const exact = found.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase());
-  if (exact) {
-    addProduct(exact, true);
-    search.value = '';
+/**
+ * A barcode or SKU, from a scanner, the camera or typed with Enter: the product goes into the sale. A scan
+ * that matches nothing says so; typed text that matches nothing stays a search.
+ */
+async function addByCode(code: string, scanned: boolean) {
+  const q = code.trim();
+  if (!q) return false;
+  let found: Product | null;
+  try {
+    found = offline.value
+      ? ((snapshot.value?.products ?? []).filter((p) => matchesCode(p, q)).map(asProduct)[0] ?? null)
+      : await findByCode(q, { includeVariantParents: false, forSale: 'true', status: 'active' });
+  } catch (e) {
+    if (scanned) toast.error('Item not added', errorMessage(e));
+    return false;
   }
+  if (found) {
+    void addProduct(found, true);
+    return true;
+  }
+  if (scanned) toast.warning('No product with this barcode', `${q}. Add it to the product, or check the item is for sale.`);
+  return false;
 }
+// Enter in the search box (a SKU typed in, or a scanner when its burst is too slow to be caught as a scan).
+async function onSearchEnter(e: KeyboardEvent) {
+  const box = e.target as HTMLInputElement;
+  if (await addByCode(box.value, false)) search.value = '';
+}
+// A scanner anywhere on the page (the cursor in a quantity, or nowhere): not while a dialog is open.
+const stopScan = createScanCatcher(window, {
+  onScan: (code) => void addByCode(code, true),
+  enabled: () => !document.querySelector('[role="dialog"][aria-modal="true"]'),
+});
+onBeforeUnmount(stopScan);
+const camera = cameraSupported();
+const cameraOpen = ref(false);
+// An item whose options must be chosen opens its picker: the camera steps aside for it.
+watch(() => picker.value, (p) => p && (cameraOpen.value = false));
 
 /**
  * Unit price in the sale currency (B4: a $2.50 item in a riel shop costs 10,250 ៛ at 4,100), converted with
@@ -869,7 +898,8 @@ async function complete() {
       />
       <template v-else>
       <div class="pos__search">
-        <UiSearchInput v-model="search" placeholder="Search products or scan a barcode" hotkey autofocus :debounce="150" @keydown.enter="onScan" />
+        <UiSearchInput v-model="search" placeholder="Search products or scan a barcode" hotkey autofocus :debounce="150" @keydown.enter="onSearchEnter" />
+        <UiButton v-if="camera" variant="secondary" icon-only :icon="ScanBarcode" label="Scan with the camera" @click="cameraOpen = true" />
       </div>
       <div class="chips" role="tablist" aria-label="Categories">
         <button type="button" class="chip" :class="{ active: !categoryId }" @click="categoryId = null">All</button>
@@ -1149,6 +1179,7 @@ async function complete() {
       </template>
     </UiModal>
     <OpenDrawerModal v-model:open="drawerOpen" />
+    <CameraScanModal v-model:open="cameraOpen" continuous @scan="(code) => void addByCode(code, true)" />
     <DeviceSalesModal v-model:open="deviceSalesOpen" />
   </div>
 </template>
@@ -1156,7 +1187,8 @@ async function complete() {
 <style scoped>
 .pos { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: calc(100vh - var(--topbar-h)); height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top)); }
 .pos__catalog { display: flex; flex-direction: column; min-width: 0; padding: var(--space-5) var(--space-6); overflow: hidden; }
-.pos__search { max-width: 560px; }
+.pos__search { max-width: 560px; display: flex; gap: var(--space-2); }
+.pos__search > :first-child { flex: 1; min-width: 0; }
 .chips { display: flex; gap: var(--space-2); overflow-x: auto; padding: var(--space-4) 0; scrollbar-width: none; flex-shrink: 0; }
 .chip { height: 34px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-weight: var(--weight-medium); cursor: pointer; white-space: nowrap; transition: background-color var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast), transform var(--duration-fast) var(--ease-out); }
 @media (hover: hover) { .chip:hover { border-color: var(--border-strong); color: var(--text); } }

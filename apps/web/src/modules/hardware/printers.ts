@@ -27,11 +27,13 @@ export interface DeviceSettings {
   scale: ScaleSetup | null;
   /** Label size for product labels, in millimetres. */
   label: { width: number; height: number };
+  /** Labels on A4 sticker sheets (a sheet from LABEL_SHEETS) instead of a label printer. */
+  labelSheet: string | null;
   /** Stations this device's kitchen screen shows. */
   screenStations: string[];
 }
 
-const fresh = (): DeviceSettings => ({ receipt: null, autoPrint: 'ask', drawer: true, kitchen: {}, scale: null, label: { width: 50, height: 30 }, screenStations: [] });
+const fresh = (): DeviceSettings => ({ receipt: null, autoPrint: 'ask', drawer: true, kitchen: {}, scale: null, label: { width: 50, height: 30 }, labelSheet: null, screenStations: [] });
 const key = (orgId: string) => `bms.hardware.${orgId}`;
 const store = reactive<Record<string, DeviceSettings>>({});
 function load(orgId: string): DeviceSettings {

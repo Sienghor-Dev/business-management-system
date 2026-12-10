@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
+import { Barcode, ScanBarcode } from 'lucide-vue-next';
 import { UiButton, UiCurrencyInput, UiDrawer, UiFormField, UiNumberInput, UiSelect, UiSwitch, UiTextInput, UiTextarea } from '@bms/ui';
 import { createProductSchema } from '@bms/contracts';
 import { CURRENCIES, secondCurrencyFor } from '@bms/shared';
@@ -7,6 +8,9 @@ import { api, firstPerField } from '@/app/api';
 import { fieldErrors, useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { Category, Product, Unit } from '@/app/types';
+import { newStoreBarcode } from '../hardware/ean13';
+import { cameraSupported } from '../hardware/camera-scan';
+import CameraScanModal from '../hardware/CameraScanModal.vue';
 
 const open = defineModel<boolean>('open', { required: true });
 const props = defineProps<{ product?: Product | null }>();
@@ -39,6 +43,11 @@ const categoryOptions = computed(() => {
     list.filter((c) => c.parentId === pid).flatMap((c) => [{ value: c.id, label: `${'— '.repeat(depth)}${c.name}` }, ...byParent(c.id, depth + 1)]);
   return byParent(null, 0);
 });
+
+// Barcode: the one printed on the item (typed, scanned with a scanner or the camera), or a new store code.
+const camera = cameraSupported();
+const cameraOpen = ref(false);
+const generateBarcode = () => (form.barcode = newStoreBarcode());
 
 const save = useApiMutation(
   async () => {
@@ -82,7 +91,15 @@ watch(save.error, (e) => {
       <UiFormField label="Name" :error="errors.name" required><template #default="{ id, invalid }"><UiTextInput :id="id" v-model="form.name" :invalid="invalid" autofocus /></template></UiFormField>
       <div class="form-grid">
         <UiFormField label="SKU" :error="errors.sku" required hint="Your unique item code"><template #default="{ id, invalid }"><UiTextInput :id="id" v-model="form.sku" :invalid="invalid" class="mono" /></template></UiFormField>
-        <UiFormField label="Barcode" :error="errors.barcode"><template #default="{ id, invalid }"><UiTextInput :id="id" v-model="form.barcode" :invalid="invalid" inputmode="numeric" /></template></UiFormField>
+        <UiFormField label="Barcode" :error="errors.barcode" :hint="form.barcode ? undefined : 'Scan the item, or generate one to print'">
+          <template #default="{ id, invalid }">
+            <div class="with-actions">
+              <UiTextInput :id="id" v-model="form.barcode" :invalid="invalid" inputmode="numeric" class="mono" @keydown.enter.prevent />
+              <UiButton v-if="camera" icon-only :icon="ScanBarcode" label="Scan the barcode with the camera" @click="cameraOpen = true" />
+              <UiButton v-if="!form.barcode" icon-only :icon="Barcode" label="Generate a barcode" @click="generateBarcode" />
+            </div>
+          </template>
+        </UiFormField>
       </div>
       <div class="form-grid">
         <UiFormField label="Selling price" :error="errors.sellingPrice" required><template #default="{ id, invalid }"><UiCurrencyInput :id="id" v-model="form.sellingPrice" :currency="priceCurrency" :invalid="invalid" /></template></UiFormField>
@@ -113,4 +130,9 @@ watch(save.error, (e) => {
       <UiButton variant="primary" type="submit" form="product-form" :loading="save.isPending.value">{{ editing ? 'Save changes' : 'Create product' }}</UiButton>
     </template>
   </UiDrawer>
+  <CameraScanModal v-model:open="cameraOpen" title="Scan the item's barcode" @scan="(code) => (form.barcode = code)" />
 </template>
+<style scoped>
+.with-actions { display: flex; gap: var(--space-2); }
+.with-actions > :first-child { flex: 1; min-width: 0; }
+</style>
