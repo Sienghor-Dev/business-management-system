@@ -35,6 +35,8 @@ const productBase = z.object({
 export const createProductSchema = productBase.extend({
   initialStock: nonNegativeQuantity.optional(),
   initialStockLocationId: uuid.optional(),
+  /** What one unit of the initial stock cost, in base currency (requires inventory costing). Without it the stock has no value. */
+  initialUnitCost: nonNegativeMoney.optional(),
 });
 export const updateProductSchema = patchSchema(productBase);
 export type CreateProductInput = z.infer<typeof createProductSchema>;
