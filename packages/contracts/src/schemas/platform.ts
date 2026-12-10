@@ -73,6 +73,8 @@ export const organizationSettingsSchema = z.object({
   serviceChargePercent: z.string().trim().regex(/^\d{1,2}(\.\d{1,3})?$/, 'Use a percentage such as 10 or 12.5').optional(),
   serviceChargeScope: z.enum(['bills', 'all']).optional(),
   tipsEnabled: z.boolean().optional(),
+  /** Menu items the business turned off, by path (e.g. '/payroll'). */
+  hiddenMenus: z.array(z.string().regex(/^\/[a-z0-9/-]*$/, 'Not a menu path').max(80)).max(100).optional(),
 });
 
 export const locationSchema = z.object({

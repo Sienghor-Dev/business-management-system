@@ -8,6 +8,7 @@ import { api } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import { colorMode, themeConfig } from '@/app/theme';
+import { NAVIGATION } from '@/app/navigation';
 import type { Location } from '@/app/types';
 
 const session = useSession();
@@ -19,22 +20,31 @@ const tabs = [
   { key: 'branding', label: 'Branding' },
   { key: 'locations', label: 'Locations' },
   { key: 'sales', label: 'Inventory & POS' },
+  { key: 'menu', label: 'Menu' },
   { key: 'rates', label: 'Exchange rates' },
 ];
 
-interface Profile { organization: { name: string; legalName: string | null; taxId: string | null; phone: string | null; email: string | null; address: string | null; timezone: string; baseCurrency: string }; settings: { allowNegativeStock: boolean; lowStockNotifications: boolean; receiptHeader: string | null; receiptFooter: string | null; theme: ThemeConfig } }
+interface Profile { organization: { name: string; legalName: string | null; taxId: string | null; phone: string | null; email: string | null; address: string | null; timezone: string; baseCurrency: string }; settings: { allowNegativeStock: boolean; lowStockNotifications: boolean; receiptHeader: string | null; receiptFooter: string | null; hiddenMenus?: string[]; theme: ThemeConfig } }
 const profile = useApiQuery(['organization'], () => api.get<{ data: Profile }>('/organization').then((r) => r.data));
 const biz = reactive({ name: '', legalName: '', taxId: '', phone: '', email: '', address: '', timezone: 'Asia/Phnom_Penh' });
 const pos = reactive({ allowNegativeStock: false, lowStockNotifications: true, receiptHeader: '', receiptFooter: '' });
 const theme = reactive<ThemeConfig>({ ...DEFAULT_THEME });
+// Menu: the business turns off sidebar items it doesn't use, for everyone. Pages still open from links.
+const hiddenMenus = ref<string[]>([]);
+const setMenuShown = (to: string, shown: boolean) => {
+  hiddenMenus.value = shown ? hiddenMenus.value.filter((x) => x !== to) : [...hiddenMenus.value, to];
+};
+const menuNote = (feature?: string) => (feature && session.feature(feature) === 'none' ? 'Not in your plan yet: shows with a lock' : undefined);
 watch(profile.data, (p) => {
   if (!p) return;
   Object.assign(biz, Object.fromEntries(Object.keys(biz).map((k) => [k, (p.organization as Record<string, unknown>)[k] ?? ''])));
   Object.assign(pos, { allowNegativeStock: p.settings.allowNegativeStock, lowStockNotifications: p.settings.lowStockNotifications, receiptHeader: p.settings.receiptHeader ?? '', receiptFooter: p.settings.receiptFooter ?? '' });
   Object.assign(theme, p.settings.theme ?? DEFAULT_THEME);
+  hiddenMenus.value = [...(p.settings.hiddenMenus ?? [])];
 }, { immediate: true });
 
 const saveBiz = useApiMutation(() => api.patch('/organization', { ...biz, email: biz.email || null }), { success: 'Business profile saved', invalidate: [['organization']], onSuccess: () => session.loadContext() });
+const saveMenu = useApiMutation(() => api.patch('/organization/settings', { hiddenMenus: hiddenMenus.value }), { success: 'Menu saved for everyone in the business', invalidate: [['organization']], onSuccess: () => session.loadContext() });
 const saveTheme = useApiMutation(() => api.put('/organization/theme', theme), { success: 'Branding saved for everyone in the business', invalidate: [['organization']], onSuccess: () => session.loadContext() });
 // Live preview: apply while editing, revert if the page is left unsaved.
 watch(theme, (t) => (themeConfig.value = { ...t }), { deep: true });
@@ -166,6 +176,29 @@ const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${
       </form>
     </UiCard>
 
+    <UiCard v-else-if="tab === 'menu'" title="Menu" description="Turn off what your business doesn't use, so the sidebar shows only what matters. Applies to everyone; people still see only what their role allows, and pages stay reachable from links.">
+      <form class="ui-stack" @submit.prevent="saveMenu.mutate(undefined)">
+        <section v-for="(s, n) in NAVIGATION" :key="n" class="menu-group">
+          <h3 class="menu-group__title">{{ s.label ?? 'General' }}</h3>
+          <div class="menu-grid">
+            <UiSwitch
+              v-for="i in s.items"
+              :key="i.to"
+              :model-value="i.alwaysShown || !hiddenMenus.includes(i.to)"
+              :disabled="!canManage || i.alwaysShown"
+              :label="i.label"
+              :description="i.alwaysShown ? 'Always shown' : menuNote(i.feature)"
+              @update:model-value="(v: boolean) => setMenuShown(i.to, v)"
+            />
+          </div>
+        </section>
+        <div v-if="canManage" class="actions">
+          <UiButton type="button" :disabled="!hiddenMenus.length" @click="hiddenMenus = []">Show everything</UiButton>
+          <UiButton type="submit" variant="primary" :loading="saveMenu.isPending.value">Save menu</UiButton>
+        </div>
+      </form>
+    </UiCard>
+
     <div v-else class="ui-stack">
       <UiCard v-if="canManage" title="Set an exchange rate" description="Used to accept foreign-currency cash at the POS and to convert foreign-currency documents.">
         <form class="rate-form" @submit.prevent="saveRate.mutate(undefined)">
@@ -219,6 +252,10 @@ const deleteRate = useApiMutation((id: string) => api.delete(`/exchange-rates/${
 .color { display: flex; gap: var(--space-2); align-items: center; }
 .color input[type='color'] { width: 44px; height: var(--control-h); padding: 3px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; }
 .preview { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-sunken); border: 1px solid var(--border); }
+.menu-group + .menu-group { padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.menu-group__title { margin: 0 0 var(--space-3); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--text-subtle); text-transform: uppercase; letter-spacing: 0.05em; }
+.menu-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); }
+@media (max-width: 720px) { .menu-grid { grid-template-columns: minmax(0, 1fr); } }
 .rate-form { display: grid; grid-template-columns: 120px minmax(0, 1fr) 180px auto; gap: var(--space-3); align-items: end; }
 @media (max-width: 720px) { .rate-form { grid-template-columns: minmax(0, 1fr); } }
 </style>

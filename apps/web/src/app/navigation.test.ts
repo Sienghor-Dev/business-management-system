@@ -27,4 +27,16 @@ describe('buildNavigation', () => {
     expect(labels).not.toContain('Purchases');
     expect(sections.every((s) => s.items.length > 0)).toBe(true);
   });
+
+  it('leaves out items the business turned off, but never Settings', () => {
+    const hidden = ['/payroll', '/tables', '/reports', '/settings'];
+    const sections = buildNavigation(() => true, () => 'full', hidden);
+    const labels = flat(sections).map((i) => i.label);
+    expect(labels).not.toContain('Payroll');
+    expect(labels).not.toContain('Tables');
+    expect(labels).toContain('Settings');
+    expect(labels).toContain('Point of sale');
+    // A section with every item turned off disappears.
+    expect(sections.map((s) => s.label)).not.toContain('Insights');
+  });
 });

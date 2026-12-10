@@ -44,6 +44,8 @@ export const organizationSettings = pgTable('organization_settings', {
   serviceChargeScope: text().$type<'bills' | 'all'>().notNull().default('bills'),
   /** The till offers a tip when taking payment. */
   tipsEnabled: boolean().notNull().default(false),
+  /** Sidebar items the business turned off (their paths, e.g. '/payroll'). Hides them from the menu for everyone. */
+  hiddenMenus: jsonb().$type<string[]>().notNull().default([]),
   theme: jsonb().$type<ThemeJson>(),
   updatedAt: updatedAt(),
 });

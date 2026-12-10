@@ -16,6 +16,8 @@ export interface NavDefinition {
   feature?: string;
   /** Hide the item instead of showing it locked (screens that mean nothing without the feature). */
   hideWhenLocked?: boolean;
+  /** The business can't turn it off in Settings → Menu (Settings itself, so the menu can always be restored). */
+  alwaysShown?: boolean;
   exact?: boolean;
 }
 
@@ -72,7 +74,7 @@ export const NAVIGATION: { label?: string; items: NavDefinition[] }[] = [
       { label: 'Users & roles', to: '/settings/users', icon: UserCog, permissions: ['users.view', 'roles.manage'] },
       { label: 'Subscription', to: '/settings/subscription', icon: Store, permissions: ['subscription.view', 'subscription.manage'] },
       { label: 'Audit log', to: '/settings/audit', icon: FileClock, permissions: ['audit.view'] },
-      { label: 'Settings', to: '/settings', icon: Settings, permissions: ['settings.view', 'settings.manage'], exact: true },
+      { label: 'Settings', to: '/settings', icon: Settings, permissions: ['settings.view', 'settings.manage'], exact: true, alwaysShown: true },
     ],
   },
 ];
@@ -88,10 +90,16 @@ export const PLATFORM_NAVIGATION: NavSection[] = [
   },
 ];
 
-export function buildNavigation(can: (p: string[]) => boolean, feature: (f: string) => string): NavSection[] {
+/**
+ * The sidebar for one user: what their permissions allow, minus what the business turned off in
+ * Settings → Menu (`hidden`, by path). Turning an item off only tidies the menu: its page still opens from links.
+ */
+export function buildNavigation(can: (p: string[]) => boolean, feature: (f: string) => string, hidden: readonly string[] = []): NavSection[] {
+  const off = new Set(hidden);
   return NAVIGATION.map((s) => ({
     label: s.label,
     items: s.items
+      .filter((i) => i.alwaysShown || !off.has(i.to))
       .filter((i) => can(i.permissions) && !(i.hideWhenLocked && i.feature && feature(i.feature) === 'none'))
       .map((i) => {
         const access = i.feature ? feature(i.feature) : 'full';

@@ -21,7 +21,7 @@ export interface TenantContextDto {
     subscriptions: { id: string; planCode: string; planName: string; status: string; currentPeriodEnd: string | null; trialEndsAt: string | null }[];
   };
   theme: ThemeConfig;
-  settings: { allowNegativeStock: boolean; receiptHeader?: string | null; receiptFooter?: string | null; serviceChargePercent?: string; serviceChargeScope?: 'bills' | 'all'; tipsEnabled?: boolean };
+  settings: { allowNegativeStock: boolean; receiptHeader?: string | null; receiptFooter?: string | null; serviceChargePercent?: string; serviceChargeScope?: 'bills' | 'all'; tipsEnabled?: boolean; hiddenMenus?: string[] };
   capabilities: { email: boolean; attachments: boolean };
 }
 

@@ -129,10 +129,13 @@ export class OrganizationService {
 
   async updateSettings(input: {
     allowNegativeStock?: boolean; receiptHeader?: string | null; receiptFooter?: string | null; lowStockNotifications?: boolean;
-    serviceChargePercent?: string; serviceChargeScope?: 'bills' | 'all'; tipsEnabled?: boolean;
+    serviceChargePercent?: string; serviceChargeScope?: 'bills' | 'all'; tipsEnabled?: boolean; hiddenMenus?: string[];
   }) {
     if (input.allowNegativeStock !== undefined && !can(this.scope.tenant, 'stock.settings')) {
       throw new BusinessRuleError('Changing the negative stock policy requires the "stock.settings" permission');
+    }
+    if (input.hiddenMenus !== undefined && !can(this.scope.tenant, 'settings.manage')) {
+      throw new ForbiddenError('Changing the menu requires the "settings.manage" permission');
     }
     // Service charge and tips belong to tables and open bills (Pro); managers who set up tables change them.
     if (input.serviceChargePercent !== undefined || input.serviceChargeScope !== undefined || input.tipsEnabled !== undefined) {
@@ -142,13 +145,13 @@ export class OrganizationService {
     return this.scope.db.transaction(async (tx) => {
       const repo = this.repo(tx);
       const before = await repo.settings();
-      const patch = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+      const patch = Object.fromEntries(Object.entries({ ...input, hiddenMenus: input.hiddenMenus && [...new Set(input.hiddenMenus)].sort() }).filter(([, v]) => v !== undefined));
       if (Object.keys(patch).length) await repo.updateSettings(patch);
       await audit(tx, this.scope, {
         action: input.allowNegativeStock !== undefined ? 'settings.negative_stock_policy' : 'settings.updated',
         entityType: 'organization_settings',
         entityId: this.orgId,
-        summary: input.allowNegativeStock !== undefined ? `Negative stock ${input.allowNegativeStock ? 'allowed' : 'prevented'}` : 'Settings updated',
+        summary: input.allowNegativeStock !== undefined ? `Negative stock ${input.allowNegativeStock ? 'allowed' : 'prevented'}` : input.hiddenMenus !== undefined ? 'Menu updated' : 'Settings updated',
         changes: diff(before as unknown as Record<string, unknown>, patch),
       });
       return this.getProfile(tx);
