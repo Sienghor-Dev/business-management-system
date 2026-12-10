@@ -65,7 +65,10 @@
     "production": {
       // Free Cloudflare plan for now (2026-12-06): no R2, so file storage is declared off. When R2 is enabled,
       // remove FILE_STORAGE and add "r2_buckets": [{ "binding": "FILES", "bucket_name": "bms-files" }].
-      "vars": { "ENVIRONMENT": "production", "APP_URL": "https://business-management-system-production.sienghor.workers.dev", "SENTRY_TRACES_SAMPLE_RATE": "0.1", "FILE_STORAGE": "disabled" },
+      // Production uses the plain name, so its address is https://business-management-system.sienghor.workers.dev
+      // (without it, wrangler would name the Worker "business-management-system-production").
+      "name": "business-management-system",
+      "vars": { "ENVIRONMENT": "production", "APP_URL": "https://business-management-system.sienghor.workers.dev", "SENTRY_TRACES_SAMPLE_RATE": "0.1", "FILE_STORAGE": "disabled" },
       // bms-db → Neon project bms-production (aws-ap-southeast-1), created with --caching-disabled; the deploy job verifies it.
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c60c69ee2ec14be694ba86864c0b7b85" }],
       "ratelimits": [
