@@ -14,19 +14,22 @@ const emit = defineEmits<{ saved: [Product] }>();
 const session = useSession();
 const editing = computed(() => !!props.product);
 
-const blank = () => ({ name: '', sku: '', barcode: '', description: '', categoryId: null as string | null, unitId: null as string | null, productType: 'stock' as 'stock' | 'service', sellingPrice: '', currency: '', trackInventory: true, forSale: true, minStock: '0', initialStock: '' });
+const blank = () => ({ name: '', sku: '', barcode: '', description: '', categoryId: null as string | null, unitId: null as string | null, productType: 'stock' as 'stock' | 'service', sellingPrice: '', currency: '', trackInventory: true, forSale: true, minStock: '0', initialStock: '', initialUnitCost: '' });
 const form = reactive(blank());
 const errors = ref<Record<string, string>>({});
 watch(open, (v) => {
   if (!v) return;
   errors.value = {};
-  Object.assign(form, blank(), props.product ? { ...props.product, barcode: props.product.barcode ?? '', description: props.product.description ?? '', sellingPrice: String(Number(props.product.sellingPrice)), minStock: String(Number(props.product.minStock)), initialStock: '' } : {});
+  Object.assign(form, blank(), props.product ? { ...props.product, barcode: props.product.barcode ?? '', description: props.product.description ?? '', sellingPrice: String(Number(props.product.sellingPrice)), minStock: String(Number(props.product.minStock)), initialStock: '', initialUnitCost: '' } : {});
 });
 
 /** B4: a price can be in the base currency or the business's other cash currency (e.g. dollars in a riel shop). */
 const second = computed(() => secondCurrencyFor(session.currency));
 const priceCurrency = computed(() => form.currency || session.currency);
 const currencyOptions = computed(() => [session.currency, second.value].filter((c): c is string => !!c).map((c) => ({ value: c, label: `${c} — ${CURRENCIES[c]?.name ?? c}` })));
+
+// Inventory costing: the opening stock gets a value, so its sales record what they cost (not shown on Free).
+const canCost = computed(() => session.hasFeature('finance.costing', 'write') && session.can('costing.manage'));
 
 const categories = useApiQuery(['categories'], () => api.get<{ data: Category[] }>('/categories').then((r) => r.data));
 const units = useApiQuery(['units'], () => api.get<{ data: Unit[] }>('/units').then((r) => r.data));
@@ -47,6 +50,7 @@ const save = useApiMutation(
       currency: priceCurrency.value,
       minStock: form.minStock || '0',
       initialStock: !editing.value && form.initialStock ? form.initialStock : undefined,
+      initialUnitCost: !editing.value && canCost.value && Number(form.initialStock) > 0 && form.initialUnitCost ? form.initialUnitCost : undefined,
     };
     const parsed = createProductSchema.safeParse(body);
     if (!parsed.success) {
@@ -54,8 +58,8 @@ const save = useApiMutation(
       throw new Error('Please fix the highlighted fields');
     }
     errors.value = {};
-    const { initialStock, initialStockLocationId: _l, ...rest } = parsed.data;
-    const res = editing.value ? await api.patch<{ data: Product }>(`/products/${props.product!.id}`, rest) : await api.post<{ data: Product }>('/products', { ...rest, initialStock });
+    const { initialStock, initialUnitCost, initialStockLocationId: _l, ...rest } = parsed.data;
+    const res = editing.value ? await api.patch<{ data: Product }>(`/products/${props.product!.id}`, rest) : await api.post<{ data: Product }>('/products', { ...rest, initialStock, initialUnitCost });
     return res.data;
   },
   {
@@ -98,6 +102,7 @@ watch(save.error, (e) => {
         <div v-if="form.trackInventory" class="form-grid">
           <UiFormField label="Minimum stock" hint="Alert when stock falls to this level" :error="errors.minStock"><template #default="{ id, invalid }"><UiNumberInput :id="id" v-model="form.minStock" :invalid="invalid" /></template></UiFormField>
           <UiFormField v-if="!editing && session.can('stock.receive')" label="Initial stock" hint="Recorded as opening stock" :error="errors.initialStock"><template #default="{ id, invalid }"><UiNumberInput :id="id" v-model="form.initialStock" :invalid="invalid" /></template></UiFormField>
+          <UiFormField v-if="!editing && session.can('stock.receive') && canCost && Number(form.initialStock) > 0" label="Cost per unit" hint="What one unit cost you. Without it, sales of this stock record no cost." :error="errors.initialUnitCost"><template #default="{ id, invalid }"><UiCurrencyInput :id="id" v-model="form.initialUnitCost" :currency="session.currency" :invalid="invalid" /></template></UiFormField>
         </div>
       </template>
       <UiSwitch v-model="form.forSale" label="Sold at the till" description="Turn off for ingredients and supplies, such as milk or cups: they keep stock but are not offered for sale." />

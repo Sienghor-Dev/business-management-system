@@ -11,7 +11,7 @@ import { CatalogRepository } from '../infrastructure/catalog-repository';
 import { ProductRepository, type ProductListFilter } from '../infrastructure/product-repository';
 import { RecipeRepository } from '../infrastructure/recipe-repository';
 
-type ProductPatch = Partial<Omit<CreateProductInput, 'initialStock' | 'initialStockLocationId'>>;
+type ProductPatch = Partial<Omit<CreateProductInput, 'initialStock' | 'initialStockLocationId' | 'initialUnitCost'>>;
 
 export class ProductService {
   constructor(private readonly scope: ServiceScope) {}
@@ -109,7 +109,7 @@ export class ProductService {
           locationId: input.initialStockLocationId,
           reason: 'Initial stock',
           reference: null,
-          lines: [{ productId: product.id, quantity: input.initialStock, note: null }],
+          lines: [{ productId: product.id, quantity: input.initialStock, unitCost: input.initialUnitCost, note: null }],
         });
       }
       return this.present(product);

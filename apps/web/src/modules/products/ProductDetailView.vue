@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { Archive, ArchiveRestore, ArrowUp, Layers, Pencil, Plus, Receipt, Trash2, Truck } from 'lucide-vue-next';
+import { Archive, ArchiveRestore, ArrowUp, Coins, Layers, Pencil, Plus, Receipt, Trash2, Truck } from 'lucide-vue-next';
 import { UiButton, UiCard, UiDataTable, UiFormField, UiModal, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiTextInput, UiCurrencyInput, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
 import { api, type Paged } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
@@ -9,6 +9,7 @@ import { useSession } from '@/app/session';
 import type { Movement, OptionGroup, ProductDetail, Recipe } from '@/app/types';
 import IngredientsEditor, { type IngredientRow } from './recipes/IngredientsEditor.vue';
 import ProductFormDrawer from './ProductFormDrawer.vue';
+import RevalueStockModal from '../finance/RevalueStockModal.vue';
 import { MOVEMENT_LABELS } from '../inventory/labels';
 
 const route = useRoute();
@@ -61,6 +62,9 @@ async function askSaveRecipe() {
 }
 const p = computed(() => product.data.value);
 const total = computed(() => p.value?.balances.reduce((s, b) => s + Number(b.quantity), 0) ?? 0);
+// Inventory costing: correct what the stock on hand cost (e.g. stock added without a cost).
+const canRevalue = computed(() => !!p.value?.trackInventory && !p.value.hasVariants && total.value > 0 && session.hasFeature('finance.costing', 'write') && session.can('costing.manage'));
+const revalueOpen = ref(false);
 
 const toggle = useApiMutation((active: boolean) => api.post(`/products/${id.value}/${active ? 'activate' : 'deactivate'}`), { success: 'Product updated', invalidate: [['product'], ['products']] });
 async function setActive(active: boolean) {
@@ -91,6 +95,7 @@ const createVariants = useApiMutation(
         <template #actions>
           <UiPermissionGate :permission="['sales.view', 'sales.view_all']"><RouterLink :to="`/sales?productId=${p.id}`" class="ui-btn"><Receipt /> Sales</RouterLink></UiPermissionGate>
           <UiPermissionGate permission="stock.receive"><RouterLink v-if="p.trackInventory && !p.hasVariants" :to="`/inventory/operations/new?type=receipt&productId=${p.id}`" class="ui-btn"><Truck /> Receive</RouterLink></UiPermissionGate>
+          <UiButton v-if="canRevalue" :icon="Coins" @click="revalueOpen = true">Revalue</UiButton>
           <UiPermissionGate permission="products.create"><UiButton v-if="!p.parentId && p.productType === 'stock'" :icon="Layers" @click="openVariants">Add variants</UiButton></UiPermissionGate>
           <UiPermissionGate permission="products.deactivate">
             <UiButton v-if="p.status === 'active'" :icon="Archive" @click="setActive(false)">Deactivate</UiButton>
@@ -107,6 +112,8 @@ const createVariants = useApiMutation(
         <div v-if="p.lastPurchaseCost !== undefined" class="ui-card fact"><span class="muted">Last purchase cost</span><strong>{{ p.lastPurchaseCost ? formatMoney(p.lastPurchaseCost, session.currency) : '—' }}</strong></div>
         <div v-if="p.balances[0]?.averageCost !== undefined" class="ui-card fact"><span class="muted">Average cost</span><strong>{{ formatMoney(p.balances[0]?.averageCost, session.currency) }}</strong></div>
       </section>
+
+      <RevalueStockModal v-if="canRevalue" v-model:open="revalueOpen" :product-id="p.id" />
 
       <div class="split">
         <div class="ui-stack">
