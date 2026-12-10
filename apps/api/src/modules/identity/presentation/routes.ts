@@ -77,6 +77,7 @@ export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
       settings: {
         allowNegativeStock: settings?.allowNegativeStock ?? false, receiptHeader: settings?.receiptHeader, receiptFooter: settings?.receiptFooter,
         serviceChargePercent: settings?.serviceChargePercent ?? '0', serviceChargeScope: settings?.serviceChargeScope ?? 'bills', tipsEnabled: settings?.tipsEnabled ?? false,
+        hiddenMenus: settings?.hiddenMenus ?? [],
       },
       capabilities: { email: c.get('email').deliverable, attachments: !!c.get('storage') },
     });

@@ -25,7 +25,7 @@ const router = useRouter();
 const qc = useQueryClient();
 const collapsed = ref(localStorage.getItem('bms.sidebar') === 'collapsed');
 const mobileOpen = ref(false);
-const sections = computed(() => buildNavigation((p) => session.can(p), (f) => session.feature(f)));
+const sections = computed(() => buildNavigation((p) => session.can(p), (f) => session.feature(f), session.context?.settings.hiddenMenus));
 const setCollapsed = (v: boolean) => {
   collapsed.value = v;
   localStorage.setItem('bms.sidebar', v ? 'collapsed' : 'expanded');

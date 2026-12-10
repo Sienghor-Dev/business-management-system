@@ -1,0 +1,1 @@
+ALTER TABLE "organization_settings" ADD COLUMN "hidden_menus" jsonb DEFAULT '[]'::jsonb NOT NULL;
