@@ -76,6 +76,8 @@ export async function postSaleCompleted(tx: DbExecutor, scope: ServiceScope, sal
   if (!isZero(sale.changeRounding)) out.push({ account: { key: 'cash_over_short' }, amount: neg(sale.changeRounding), description: 'Change rounding' });
   if (!isZero(sale.balanceDue)) out.push({ account: { key: 'accounts_receivable' }, amount: sale.balanceDue, partyType: 'customer', partyId: sale.customerId, description: 'Credit sale' });
   out.push({ account: { key: 'sales_revenue' }, amount: neg(sum(lines.map((l) => l.netAmount))), description: 'Sales revenue' });
+  // Tips are paid with the sale but owed to staff.
+  if (!isZero(sale.tipAmount)) out.push({ account: { key: 'tips_payable' }, amount: neg(sale.tipAmount), description: 'Tips owed to staff' });
   for (const l of lines) {
     if (isZero(l.taxAmount)) continue;
     const acc = l.taxCodeId ? taxes.get(l.taxCodeId)?.output : null;

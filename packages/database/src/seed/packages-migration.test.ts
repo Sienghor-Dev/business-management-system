@@ -75,7 +75,8 @@ beforeAll(async () => {
     SELECT p.id, f.id FROM plans p JOIN features f ON
       (p.code = 'finance' AND (f.code LIKE 'finance.%' OR f.code LIKE 'tax.%' OR f.code = 'payroll.core'))
       OR (p.code = 'crm' AND f.code = 'crm.loyalty')
-      OR (p.code = 'pos_advanced' AND f.code LIKE 'pos_advanced.%');
+      -- Features added after 0017 (recipes, 0020) were never on the old add-on.
+      OR (p.code = 'pos_advanced' AND f.code LIKE 'pos_advanced.%' AND f.code <> 'pos_advanced.recipes');
     INSERT INTO plan_limits (plan_id, limit_key, limit_value) SELECT id, 'users.max', 15 FROM plans WHERE code = 'finance';
     INSERT INTO plan_prices (plan_id, currency, amount, interval)
     SELECT id, 'USD', CASE code WHEN 'finance' THEN 29 WHEN 'crm' THEN 9 ELSE 12 END, 'month' FROM plans WHERE code IN ('finance', 'crm', 'pos_advanced');

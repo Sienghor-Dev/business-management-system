@@ -141,6 +141,55 @@
       "when": 1796823864664,
       "tag": "0019_three_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796828689386,
+      "tag": "0020_recipes",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796829515092,
+      "tag": "0021_restaurant_extras",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796831009779,
+      "tag": "0022_option_promotions_tax",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796831636921,
+      "tag": "0023_offline_returns",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796841131819,
+      "tag": "0024_kitchen_screen_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796841808738,
+      "tag": "0025_customer_groups_telegram",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796842973173,
+      "tag": "0026_crm_groups_pro",
+      "breakpoints": true
     }
   ]
 }

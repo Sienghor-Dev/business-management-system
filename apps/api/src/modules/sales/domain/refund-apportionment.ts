@@ -65,3 +65,13 @@ export function apportionRefundLine(line: RefundableLine, prior: PriorRefunds, q
   const net = sub(amount, tax);
   return { amount: amount.toFixed(4), tax: tax.toFixed(4), net: net.toFixed(4), cost: cost.toFixed(4) };
 }
+
+/**
+ * Quantity of an ingredient returned when `quantity` units of a line that used `used` of it in total are
+ * refunded, after `prior` units were refunded already. Telescopes on cumulative quantity, so successive
+ * refunds return exactly what the line used.
+ */
+export function ingredientShare(used: DecimalInput, lineQuantity: DecimalInput, prior: DecimalInput, quantity: DecimalInput) {
+  const at = (q: DecimalInput) => round(mul(used, div(q, lineQuantity)), 6);
+  return at(dec(prior).plus(dec(quantity))).minus(at(prior)).toFixed(6);
+}

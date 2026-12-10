@@ -66,6 +66,10 @@ export const products = pgTable(
     sellingPrice: money().notNull().default('0'),
     currency: text().notNull().default('KHR'),
     trackInventory: boolean().notNull().default(true),
+    /** Shown at the till. Ingredients and supplies (milk, cups) are stocked but not sold. */
+    forSale: boolean().notNull().default(true),
+    /** Products the system keeps for itself (e.g. 'service_charge'): hidden from lists, sold only as such. */
+    systemKey: text(),
     minStock: quantity().notNull().default('0'),
     /** Last purchase unit cost in base currency — informational only, never used for COGS. */
     lastPurchaseCost: money(),
@@ -77,6 +81,7 @@ export const products = pgTable(
   },
   (t) => [
     uniqueIndex('products_unique_sku').on(t.organizationId, sql`lower(${t.sku})`),
+    uniqueIndex('products_unique_system_key').on(t.organizationId, t.systemKey).where(sql`${t.systemKey} IS NOT NULL`),
     uniqueIndex('products_unique_barcode').on(t.organizationId, t.barcode).where(sql`${t.barcode} IS NOT NULL`),
     index().on(t.organizationId, t.categoryId),
     index().on(t.organizationId, t.parentId),
@@ -121,6 +126,8 @@ export const options = pgTable(
     isDefault: boolean().notNull().default(false),
     active: boolean().notNull().default(true),
     sortOrder: integer().notNull().default(0),
+    /** When chosen, the item is taxed with this code instead of its own (e.g. "Take away"). */
+    taxCodeId: uuid().references(() => taxCodes.id),
   },
   (t) => [index().on(t.groupId)],
 );
@@ -143,3 +150,48 @@ export const productOptionGroups = pgTable(
   (t) => [primaryKey({ columns: [t.productId, t.groupId] }), index().on(t.groupId)],
 );
 
+
+/**
+ * Recipes (Pro): what one unit of a product made to order uses, e.g. a latte = 18 g coffee + 0.2 L milk.
+ * Selling the product takes these ingredients off the stock of the store that sold it.
+ */
+export const recipeLines = pgTable(
+  'recipe_lines',
+  {
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    productId: uuid()
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    ingredientId: uuid()
+      .notNull()
+      .references(() => products.id),
+    /** Per unit of the product, in the ingredient's unit. */
+    quantity: quantity().notNull(),
+    sortOrder: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.productId, t.ingredientId] }), index().on(t.organizationId, t.ingredientId), check('recipe_lines_quantity_positive', sql`${t.quantity} > 0`)],
+);
+
+/**
+ * Ingredients an item option adds to (or, when negative, takes from) the recipe, per unit of the item:
+ * "Large" = +0.1 L milk, "Extra pearls" = +30 g pearls, "Oat milk" = -0.2 L milk and +0.2 L oat milk.
+ */
+export const optionIngredients = pgTable(
+  'option_ingredients',
+  {
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    optionId: uuid()
+      .notNull()
+      .references(() => options.id, { onDelete: 'cascade' }),
+    ingredientId: uuid()
+      .notNull()
+      .references(() => products.id),
+    quantity: quantity().notNull(),
+    sortOrder: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.optionId, t.ingredientId] }), index().on(t.organizationId, t.ingredientId), check('option_ingredients_quantity_nonzero', sql`${t.quantity} <> 0`)],
+);

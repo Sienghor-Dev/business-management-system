@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { Plus, Rows3, Utensils } from 'lucide-vue-next';
-import { UiButton, UiCard, UiEmptyState, UiFormField, UiModal, UiNumberInput, UiPageHeader, UiSelect, UiSkeleton, UiSwitch, UiTabs, UiTextInput, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
+import { UiButton, UiCard, UiDecimalInput, UiEmptyState, UiFormField, UiModal, UiNumberInput, UiPageHeader, UiSelect, UiSkeleton, UiSwitch, UiTabs, UiTextInput, formatDateTime, formatMoney, formatQuantity, useConfirm } from '@bms/ui';
 import { api } from '@/app/api';
 import { fieldErrors, useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import type { CancelledBill, DiningTable, Location } from '@/app/types';
+import FloorPlanEditor, { type Placement } from './tables/FloorPlanEditor.vue';
 
-/** Tables and open bills (Advanced POS): the tables of each store by area, and bills cancelled without payment. */
+/** Tables and open bills (Pro): the tables of each store by area, their floor plan, service charge and tips, and bills cancelled without payment. */
 const session = useSession();
 const confirm = useConfirm();
-const tab = ref<'tables' | 'cancelled'>('tables');
+const tab = ref<'tables' | 'floor' | 'charges' | 'cancelled'>('tables');
 
 const locations = useApiQuery(['locations'], () => api.get<{ data: Location[] }>('/locations').then((r) => r.data));
 const stores = computed(() => (locations.data.value ?? []).filter((l) => l.active && l.type === 'store'));
@@ -50,15 +51,15 @@ const bulkPreview = computed(() => {
 // One table: add or change.
 const editOpen = ref(false);
 const editing = ref<DiningTable | null>(null);
-const form = reactive({ name: '', area: '', active: true });
+const form = reactive({ name: '', area: '', active: true, shape: 'square' as 'square' | 'round', seats: '' });
 function edit(t?: DiningTable) {
   editing.value = t ?? null;
-  Object.assign(form, { name: t?.name ?? '', area: t?.area ?? areas.value.at(-1)?.area ?? '', active: t?.active ?? true });
+  Object.assign(form, { name: t?.name ?? '', area: t?.area ?? areas.value.at(-1)?.area ?? '', active: t?.active ?? true, shape: t?.shape ?? 'square', seats: t?.seats ? String(t.seats) : '' });
   editOpen.value = true;
 }
 const save = useApiMutation(
   () => {
-    const body = { locationId: locationId.value, name: form.name.trim(), area: form.area.trim() || null, active: form.active };
+    const body = { locationId: locationId.value, name: form.name.trim(), area: form.area.trim() || null, active: form.active, shape: form.shape, seats: Number(form.seats) > 0 ? Number(form.seats) : null };
     return editing.value ? api.put(`/tables/${editing.value.id}`, body) : api.post('/tables', body);
   },
   { success: 'Table saved', invalidate: [['tables']], onSuccess: () => (editOpen.value = false) },
@@ -77,10 +78,25 @@ const cancelled = useApiQuery(computed(() => ['open-orders', 'cancelled', pageSi
   enabled: () => tab.value === 'cancelled',
   keepPrevious: true,
 });
-const tabs = computed(() => [{ key: 'tables', label: 'Tables' }, { key: 'cancelled', label: 'Cancelled bills' }]);
+// Floor plan: one area at a time.
+const floorArea = ref<string | null>(null);
+watch(areas, (a) => (floorArea.value === null || !a.some((x) => x.area === floorArea.value)) && (floorArea.value = a[0]?.area ?? null), { immediate: true });
+const floorTables = computed(() => areas.value.find((a) => a.area === floorArea.value)?.list ?? []);
+const saveLayout = useApiMutation((tables: Placement[]) => api.put('/tables/layout', { tables }), { success: 'Floor plan saved', invalidate: [['tables']] });
+
+// Service charge and tips.
+const charges = reactive({ serviceChargePercent: '', serviceChargeScope: 'bills' as 'bills' | 'all', tipsEnabled: false });
+watch(() => session.context?.settings, (st) => st && Object.assign(charges, { serviceChargePercent: Number(st.serviceChargePercent ?? 0) ? String(Number(st.serviceChargePercent)) : '', serviceChargeScope: st.serviceChargeScope ?? 'bills', tipsEnabled: !!st.tipsEnabled }), { immediate: true });
+const saveCharges = useApiMutation(() => api.patch('/organization/settings', { serviceChargePercent: charges.serviceChargePercent || '0', serviceChargeScope: charges.serviceChargeScope, tipsEnabled: charges.tipsEnabled }), {
+  success: 'Service charge and tips saved', invalidate: [['organization']], onSuccess: () => session.loadContext(),
+});
+const chargeErrors = computed(() => fieldErrors(saveCharges.error.value));
+const scopeOptions = [{ value: 'bills', label: 'Bills kept on a table or a name' }, { value: 'all', label: 'Every sale' }];
+
+const tabs = computed(() => [{ key: 'tables', label: 'Tables' }, { key: 'floor', label: 'Floor plan' }, { key: 'charges', label: 'Service charge & tips' }, { key: 'cancelled', label: 'Cancelled bills' }]);
 </script>
 <template>
-  <div class="page page--narrow">
+  <div class="page" :class="{ 'page--narrow': tab !== 'floor' }">
     <UiPageHeader title="Tables" description="Tables at the till, grouped by area. A bill can be kept open on a table and paid at the end.">
       <template #actions>
         <UiButton :icon="Plus" @click="edit()">Add a table</UiButton>
@@ -89,7 +105,7 @@ const tabs = computed(() => [{ key: 'tables', label: 'Tables' }, { key: 'cancell
     </UiPageHeader>
     <div class="toolbar">
       <UiTabs v-model="tab" :tabs="tabs" />
-      <UiSelect v-if="stores.length > 1 && tab === 'tables'" v-model="locationId" :options="stores.map((l) => ({ value: l.id, label: l.name }))" aria-label="Store" class="toolbar__store" />
+      <UiSelect v-if="stores.length > 1 && (tab === 'tables' || tab === 'floor')" v-model="locationId" :options="stores.map((l) => ({ value: l.id, label: l.name }))" aria-label="Store" class="toolbar__store" />
     </div>
 
     <template v-if="tab === 'tables'">
@@ -108,6 +124,37 @@ const tabs = computed(() => [{ key: 'tables', label: 'Tables' }, { key: 'cancell
           </div>
         </UiCard>
       </div>
+    </template>
+
+    <template v-else-if="tab === 'floor'">
+      <div v-if="tables.isLoading.value" class="ui-card pad"><UiSkeleton :lines="4" /></div>
+      <UiCard v-else-if="!tables.data.value?.length" flush>
+        <UiEmptyState :icon="Utensils" title="No tables yet" description="Add your tables first, then lay them out the way the room looks." />
+      </UiCard>
+      <UiCard v-else title="Floor plan" description="Lay out each area the way the room looks. The till shows tables where they stand; tables left off the plan are listed below it.">
+        <div v-if="areas.length > 1" class="area-chips" role="tablist" aria-label="Area">
+          <button v-for="a in areas" :key="a.area" type="button" role="tab" class="chip" :aria-selected="floorArea === a.area" :class="{ active: floorArea === a.area }" @click="floorArea = a.area">{{ a.area || 'No area' }}</button>
+        </div>
+        <FloorPlanEditor :key="`${locationId}:${floorArea}`" :tables="floorTables" :saving="saveLayout.isPending.value" @save="(t) => saveLayout.mutate(t)" />
+      </UiCard>
+    </template>
+
+    <template v-else-if="tab === 'charges'">
+      <UiCard title="Service charge & tips" description="A service charge is added as its own line, with VAT like any other sale; it counts as sales revenue. Tips are paid on top and owed to your staff.">
+        <form class="ui-stack" @submit.prevent="saveCharges.mutate(undefined)">
+          <div class="form-grid">
+            <UiFormField label="Service charge" hint="Leave empty for none" :error="chargeErrors.serviceChargePercent">
+              <template #default="{ id }"><UiDecimalInput :id="id" v-model="charges.serviceChargePercent" suffix="%" placeholder="e.g. 10" /></template>
+            </UiFormField>
+            <UiFormField label="Added to" :error="chargeErrors.serviceChargeScope">
+              <template #default="{ id }"><UiSelect :id="id" v-model="charges.serviceChargeScope" :options="scopeOptions" :disabled="!Number(charges.serviceChargePercent)" /></template>
+            </UiFormField>
+          </div>
+          <p class="muted small">Cashiers who may give discounts can take it off a sale, and anyone can add it to a counter sale. Sales made offline have none.</p>
+          <UiSwitch v-model="charges.tipsEnabled" label="Take tips at the till" description="The cashier types the tip at payment; it is paid on top of the total. Tips are not refunded and show per cashier in the Cashiers report." />
+          <div><UiButton variant="primary" :loading="saveCharges.isPending.value" @click="saveCharges.mutate(undefined)">Save</UiButton></div>
+        </form>
+      </UiCard>
     </template>
 
     <template v-else>
@@ -158,6 +205,10 @@ const tabs = computed(() => [{ key: 'tables', label: 'Tables' }, { key: 'cancell
       <form class="ui-stack" @submit.prevent="save.mutate(undefined)">
         <UiFormField label="Name" required :error="errors.name"><template #default="{ id }"><UiTextInput :id="id" v-model="form.name" maxlength="40" autofocus placeholder="e.g. 7, T7, Bar 2" /></template></UiFormField>
         <UiFormField label="Area" :error="errors.area"><template #default="{ id }"><UiTextInput :id="id" v-model="form.area" list="table-areas" maxlength="60" /></template></UiFormField>
+        <div class="form-grid">
+          <UiFormField label="Shape"><template #default="{ id }"><UiSelect :id="id" v-model="form.shape" :options="[{ value: 'square', label: 'Square' }, { value: 'round', label: 'Round' }]" /></template></UiFormField>
+          <UiFormField label="Seats" :error="errors.seats"><template #default="{ id }"><UiNumberInput :id="id" v-model="form.seats" :decimals="0" :min="1" placeholder="Optional" /></template></UiFormField>
+        </div>
         <UiSwitch v-if="editing" v-model="form.active" label="In use" description="Turn off to hide it at the till without deleting it." />
       </form>
       <template #footer>
@@ -172,6 +223,10 @@ const tabs = computed(() => [{ key: 'tables', label: 'Tables' }, { key: 'cancell
 <style scoped>
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
 .toolbar__store { max-width: 240px; }
+.area-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+.chip { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius-full, 999px); background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.chip.active { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface)); color: var(--primary-text, var(--primary)); }
+.small { font-size: var(--text-sm); margin: 0; }
 .tables { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .table {
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 64px; height: 56px; padding: 0 var(--space-3);

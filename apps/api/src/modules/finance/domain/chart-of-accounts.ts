@@ -5,7 +5,7 @@ export const MAPPING_KEYS = [
   'employee_advances', 'accounts_payable', 'output_vat', 'withholding_tax_payable', 'salary_tax_payable', 'fringe_benefit_tax_payable',
   'social_security_payable', 'salaries_payable', 'retained_earnings', 'opening_balance_equity', 'sales_revenue', 'sales_returns',
   'other_income', 'cogs', 'inventory_adjustment', 'salary_expense', 'employer_contribution_expense', 'fringe_benefit_expense',
-  'cash_over_short', 'fx_gain_loss',
+  'cash_over_short', 'fx_gain_loss', 'tips_payable',
   // Phase 8 (F-13): prepayment of tax on income and annual settlement.
   'income_tax_prepaid', 'income_tax_prepayment_payable', 'income_tax_payable', 'income_tax_expense',
 ] as const;
@@ -58,6 +58,7 @@ export const CAMBODIA_COA: AccountTemplate[] = [
   { code: '2251', name: 'Prepayment of tax on income payable', type: 'liability', subtype: 'tax', parent: '2200', mapping: 'income_tax_prepayment_payable' },
   { code: '2300', name: 'Salaries payable', type: 'liability', parent: '2000', mapping: 'salaries_payable' },
   { code: '2400', name: 'Customer deposits', type: 'liability', parent: '2000' },
+  { code: '2410', name: 'Tips owed to staff', type: 'liability', parent: '2000', mapping: 'tips_payable' },
   { code: '2500', name: 'Loans payable', type: 'liability', subtype: 'loan', parent: '2000' },
   { code: '3000', name: 'Equity', type: 'equity', header: true },
   { code: '3100', name: "Owner's capital", type: 'equity', parent: '3000' },

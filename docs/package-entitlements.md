@@ -53,11 +53,14 @@ Three plans (migration `0019`, rules in `docs/plans/three-plans.md`): **Free**, 
 | sales.pos / sales.refunds | ✓ | | | |
 | reports.basic | ✓ | | | |
 | crm.customers (profiles, purchase history, CSV import/export, customer at the till) | ✓ | | | |
-| pos_advanced.offline (sell without internet; sales sync later) | | ✓ | ✓ | |
-| pos_advanced.options (item options such as size and toppings, a note per item, options report) | | ✓ | ✓ | |
-| pos_advanced.tables (tables by area, open bills shared across devices, pay a bill whole or by item) | | ✓ | ✓ | |
-| pos_advanced.hardware (USB receipt printer, cash drawer, kitchen and bar tickets) | | ✓ | ✓ | |
+| pos_advanced.offline (sell without internet; sales sync later; voids, refunds, new customers, pay later and points offline) | | ✓ | ✓ | |
+| pos_advanced.options (item options such as size and toppings, a note per item, options report, promotions on options, tax by option) | | ✓ | ✓ | |
+| pos_advanced.tables (tables by area and on a floor plan, open bills shared across devices, pay a bill whole, by item or split evenly, merge bills, service charge and tips) | | ✓ | ✓ | |
+| pos_advanced.hardware (USB receipt printer, cash drawer, kitchen tickets or kitchen screen, customer screen, labels, scale) | | ✓ | ✓ | |
+| pos_advanced.recipes (recipes and option ingredients; selling uses up ingredients) | | ✓ | ✓ | |
 | crm.loyalty (points earned and spent at the till) | | ✓ | ✓ | |
+| crm.groups (customer groups: VIP, Wholesale…; filter and message by group) | | ✓ | ✓ | |
+| crm.messaging (Telegram: the business's own bot, messages to all, a group or one customer, receipts) | | ✓ | ✓ | |
 | finance.purchasing / costing / expenses / ledger / cash_bank / cash_closing / closing / receivables / reports | | ✓ | ✓ | |
 | tax.engine / tax.reports | | ✓ | ✓ | |
 | payroll.core | | ✓ | ✓ | ✓ |
@@ -78,7 +81,15 @@ Item options are the second piece (`pos_advanced.options`). Migration `0014` add
 
 Tables and open bills are the third piece (`pos_advanced.tables`). Migration `0015` adds the feature to the existing Advanced POS plan and `tables.manage` (Admin and Manager roles). Anyone who can sell (`sales.create`) opens, adds to, moves, pays and cancels bills. When the add-on ends, bills already open can still be listed, paid (items at their own price, without options) and cancelled; new bills cannot be opened or changed. Rules: `docs/plans/tables-open-orders.md`.
 
-Printers and cash drawer are the fourth piece (`pos_advanced.hardware`). Migration `0016` adds the feature to the existing Advanced POS plan, `drawer.open` (Cashier, Manager, Admin: open the drawer without a sale, logged with a reason) and `printers.manage` (Manager, Admin: kitchen and bar stations). Anyone who can sell sends bills to the kitchen and sees today's tickets. When the add-on ends the till prints with the print dialog again, no tickets are made, and the drawer cannot be opened without a sale. Rules: `docs/plans/printers-drawers.md`.
+Printers and cash drawer are the fourth piece (`pos_advanced.hardware`). Migration `0016` adds the feature to the existing Advanced POS plan, `drawer.open` (Cashier, Manager, Admin: open the drawer without a sale, logged with a reason) and `printers.manage` (Manager, Admin: kitchen and bar stations). Anyone who can sell sends bills to the kitchen and sees today's tickets. When the add-on ends the till prints with the print dialog again, no tickets are made, and the drawer cannot be opened without a sale. Rules: `docs/plans/printers-drawers.md`. Migration `0024` adds the kitchen screen (`kitchen.display`: Cashier, Manager, Admin), customer screen, labels and scale to the same feature (`docs/plans/hardware-extras.md`).
+
+Promotions on options and tax by option are part of `pos_advanced.options` (migration `0022`). Rules: `docs/plans/option-extras.md`.
+
+Restaurant extras (floor plan, merging bills, split evenly, service charge, tips) are part of `pos_advanced.tables` (migration `0021` updates its description; no new feature). Rules: `docs/plans/restaurant-extras.md`.
+
+Customer groups and Telegram messages (migrations `0025`, `0026`): **groups** are `crm.groups` in Pro and Multi-branch (the owner's CRM decision: profiles free, loyalty and groups paid; changing them needs `customers.manage`). **Telegram** is `crm.messaging` in Pro and Multi-branch, with the permission `customers.message` (Manager, Admin). When the plan ends the bot stays connected and customers stay linked, but nothing can be sent. Rules: `docs/plans/crm-groups-telegram.md`.
+
+Recipes and ingredients (`pos_advanced.recipes`) came after the three plans: migration `0020` adds the feature to Pro and Multi-branch and `recipes.manage` (Manager, Admin). Recipes keep working when the plan ends (sales still use up ingredients, so stock stays right); only changing them needs the feature. Rules: `docs/plans/recipes.md`.
 
 ## Activation at registration and on plan changes (Phase 8)
 

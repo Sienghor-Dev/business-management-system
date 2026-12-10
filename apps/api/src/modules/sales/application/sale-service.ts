@@ -13,10 +13,14 @@ import { nextDocumentNumber } from '../../../shared/sequences';
 import { resolveLocation } from '../../tenancy/application/organization-service';
 import { applyStockMovements } from '../../inventory/application/stock-ledger';
 import { OptionService, resolveLineOptions, type ChosenOption } from '../../products/application/option-service';
+import { resolveIngredients } from '../../products/application/recipe-service';
+import { ingredientShare } from '../domain/refund-apportionment';
 import { convertWith, lookupExchangeRate, type FoundRate } from '../../currency/infrastructure/exchange-rates';
 import { PromotionRepository } from '../infrastructure/promotion-repository';
 import { apportionRefundLine } from '../domain/refund-apportionment';
-import { getCashSessionLocator, getLoyaltyProgram, getSaleTaxResolver } from './ports';
+import { getCashSessionLocator, getCustomerDirectory, getCustomerMessenger, getLoyaltyProgram, getSaleTaxResolver } from './ports';
+import { receiptText } from '../domain/receipt-text';
+import type { TelegramApi } from '../../../shared/telegram';
 import { SaleRepository } from '../infrastructure/sale-repository';
 import { OfflineSaleRepository, OfflineSnapshotRepository } from '../infrastructure/offline-sale-repository';
 import { OpenOrderRepository, type OrderLineRow, type OrderRow } from '../infrastructure/open-order-repository';
@@ -32,6 +36,11 @@ const inSecond = (amount: ReturnType<typeof dec>, currency: string) => roundCash
 const OFFLINE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 /** A device clock a little ahead of the server's is tolerated. */
 const OFFLINE_CLOCK_SKEW_MS = 10 * 60 * 1000;
+/** A void or refund done offline is refused when its time is in the future or more than 3 days ago, like a sale. */
+function assertOfflineTime(at: Date, what: string) {
+  if (at.getTime() > Date.now() + OFFLINE_CLOCK_SKEW_MS) throw new BusinessRuleError(`The ${what}'s time is in the future: check the device's clock`);
+  if (Date.now() - at.getTime() > OFFLINE_MAX_AGE_MS) throw new BusinessRuleError(`The ${what} is more than 3 days old`);
+}
 /** The server has kept an offline sale it could not record; the till can let go of it. */
 const refused = (issueId: string, reason: string) => new BusinessRuleError(`Offline sale kept for a manager to review: ${reason}`, { issueId, reason }, 'OFFLINE_SALE_REFUSED');
 
@@ -47,7 +56,7 @@ export class SaleService {
       const priced = await this.price(tx, (await this.withOpenOrder(tx, input, false)).input, { clampPoints: true });
       // Never persist a quote.
       return {
-        ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount,
+        ...priced.totals, currency: priced.currency, pricesIncludeTax: priced.pricesIncludeTax, orderDiscount: priced.orderDiscount, serviceCharge: priced.serviceCharge,
         ...this.secondView(priced.second, priced.totals.total),
         loyalty: priced.loyalty.rules && input.customerId
           ? {
@@ -56,7 +65,7 @@ export class SaleService {
             }
           : null,
         lines: priced.totals.lines.map((l, i) => ({
-          ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku,
+          ...l, name: priced.products[i]!.name, sku: priced.products[i]!.sku, kind: priced.products[i]!.systemKey === 'service_charge' ? ('service_charge' as const) : ('item' as const),
           promotionId: priced.promos[i]!.promotionId, promotionName: priced.promos[i]!.promotionName, promotionDiscount: priced.promos[i]!.discount, promotionUnits: priced.promos[i]!.units,
           manualDiscount: priced.manual[i]!,
           ...priced.originals[i]!,
@@ -99,6 +108,7 @@ export class SaleService {
       id: r.id, name: r.name, discountType: r.discountType, discountValue: r.discountValue, appliesTo: r.appliesTo,
       productIds: new Set(targets.filter((t) => t.promotionId === r.id && t.productId).map((t) => t.productId!)),
       categoryIds: new Set(targets.filter((t) => t.promotionId === r.id && t.categoryId).map((t) => t.categoryId!)),
+      optionIds: new Set(targets.filter((t) => t.promotionId === r.id && t.optionId).map((t) => t.optionId!)),
       remainingUnits: r.maxTotalUnits === null ? null : sub(r.maxTotalUnits, r.unitsUsed).toString(),
       maxUnitsPerSale: r.maxUnitsPerSale,
     }));
@@ -124,6 +134,7 @@ export class SaleService {
       if (!p) throw new NotFoundError('Product');
       if (p.status !== 'active') throw new BusinessRuleError(`"${p.name}" is inactive and cannot be sold`);
       if (p.hasVariants) throw new BusinessRuleError(`Choose a variant of "${p.name}"`);
+      if (p.systemKey) throw new BusinessRuleError(`"${p.name}" is added by the till, not sold as an item`);
       return p;
     });
     // Prices listed in another currency (B4: a $2.50 item in a riel shop) are converted at the day's rate,
@@ -169,6 +180,7 @@ export class SaleService {
       input.lines.map((l, i) => ({
         productId: l.productId, parentId: products[i]!.parentId, quantity: l.quantity, unitPrice: unitPrices[i]!, discountAmount: l.discountAmount, discountPercent: l.discountPercent,
         categoryId: products[i]!.categoryId ?? (products[i]!.parentId ? (parentCategory.get(products[i]!.parentId!) ?? null) : null),
+        options: lineOptions[i]!.map((o) => ({ id: o.optionId, priceDelta: o.priceDelta })),
       })),
       await this.activePromotions(tx, businessDate, !!opts.lockPromotions),
       { orderDiscount: input.orderDiscount, orderDiscountPercent: input.orderDiscountPercent, decimals },
@@ -178,31 +190,84 @@ export class SaleService {
     // Loyalty (CRM): points used on this sale become an order discount worth points × point value. They are
     // the customer's own credit, so a cashier may use them without the discount permission.
     const amountLeft = dec(cart.amountLeft);
-    const loyalty = await this.loyaltyFor(tx, input, amountLeft, decimals, { lock: !!opts.lockLoyalty, clamp: !!opts.clampPoints });
+    const loyalty = await this.loyaltyFor(tx, input, amountLeft, decimals, { lock: !!opts.lockLoyalty, clamp: !!opts.clampPoints, offline: !!opts.offline });
 
+    // Tax per line: the item's own code, or the code of a chosen option that sets one (e.g. "Take away").
+    const lineTaxCodes = products.map((p, i) => {
+      const set = [...new Set(lineOptions[i]!.map((o) => o.taxCodeId).filter((x): x is string => !!x))];
+      if (set.length > 1) throw new BusinessRuleError(`The options chosen for "${p.name}" set different taxes`);
+      return set[0] ?? p.taxCodeId;
+    });
     let pricesIncludeTax = false;
-    let taxes = new Map<string, { taxCodeId: string | null; rate: string }>();
+    const lineTaxes: { taxCodeId: string | null; rate: string }[] = products.map(() => ({ taxCodeId: null, rate: '0' }));
     const resolver = getSaleTaxResolver();
     if (resolver && hasFeature(this.t, 'tax.engine')) {
-      const r = await resolver.resolve(tx, this.scope, products.map((p) => ({ id: p.id, taxCodeId: p.taxCodeId })), businessDate);
+      const r = await resolver.resolve(tx, this.scope, products.map((_, i) => ({ id: String(i), taxCodeId: lineTaxCodes[i]! })), businessDate);
       pricesIncludeTax = r.pricesIncludeTax;
-      taxes = r.byProduct;
+      products.forEach((_, i) => (lineTaxes[i] = r.byProduct.get(String(i)) ?? lineTaxes[i]!));
     }
-    const totals = calculateSale(
+    let totals = calculateSale(
       input.lines.map((l, i) => ({
         productId: l.productId,
         quantity: l.quantity,
         unitPrice: unitPrices[i]!,
         lineDiscount: lineDiscounts[i]!,
-        taxRate: taxes.get(l.productId)?.rate ?? '0',
+        taxRate: lineTaxes[i]!.rate,
       })),
       dec(orderDiscount).plus(loyalty.discount).plus(opts.extraDiscount ?? 0).toFixed(4),
       { pricesIncludeTax, decimals },
     );
+    // Service charge (tables): a percentage of what the items come to after every discount, as a line of its own
+    // taxed at the business's standard rate, so receipts, refunds, reports and the ledger treat it as a sale.
+    let serviceCharge: { percent: string; amount: string } | null = null;
+    const sc = await this.serviceChargeRule(tx, input, !!opts.offline);
+    if (sc) {
+      const base = pricesIncludeTax ? dec(totals.total) : sum(totals.lines.map((l) => l.netAmount));
+      const amount = round(mul(base, div(sc.percent, 100)), decimals);
+      if (amount.gt(0)) {
+        const product = await this.repo(tx).serviceChargeProduct();
+        let tax = { taxCodeId: null as string | null, rate: '0' };
+        if (resolver && hasFeature(this.t, 'tax.engine')) tax = (await resolver.resolve(tx, this.scope, [{ id: product.id, taxCodeId: product.taxCodeId }], businessDate)).byProduct.get(product.id) ?? tax;
+        lineTaxes.push(tax);
+        totals = calculateSale(
+          [
+            ...totals.lines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, lineDiscount: l.discountAmount, taxRate: l.taxRate })),
+            { productId: product.id, quantity: '1', unitPrice: toMoney(amount), lineDiscount: '0', taxRate: tax.rate },
+          ],
+          '0',
+          { pricesIncludeTax, decimals },
+        );
+        products.push(product);
+        promos.push({ promotionId: null, promotionName: null, units: '0', discount: '0' } as (typeof promos)[number]);
+        manual.push('0');
+        originals.push({ priceCurrency: null, originalUnitPrice: null });
+        lineOptions.push([]);
+        optionTotals.push(dec(0));
+        serviceCharge = { percent: dec(sc.percent).toString(), amount: toMoney(amount) };
+      }
+    }
     const second = await this.secondCurrency(tx, businessDate);
     const earn = loyalty.rules && input.customerId ? pointsEarned(totals.total, loyalty.rules) : 0;
-    const options = lineOptions.map((os, i) => ({ chosen: os, total: toMoney(optionTotals[i]!), note: input.lines[i]!.note ?? null }));
-    return { totals, products, currency, decimals, pricesIncludeTax, taxes, promos, manual, orderDiscount, second, originals, options, priceChanged, businessDate, loyalty: { ...loyalty, earn } };
+    const options = lineOptions.map((os, i) => ({ chosen: os, total: toMoney(optionTotals[i]!), note: input.lines[i]?.note ?? null }));
+    return { totals, products, currency, decimals, pricesIncludeTax, lineTaxes, promos, manual, orderDiscount, second, originals, options, priceChanged, businessDate, serviceCharge, loyalty: { ...loyalty, earn } };
+  }
+
+  /**
+   * Whether this sale carries the service charge, and at what percentage. By the business's rule it is on open
+   * bills (or on every sale); taking it off where the rule puts it is a discount. Offline sales add it only
+   * when the till says so.
+   */
+  private async serviceChargeRule(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, offline: boolean) {
+    if (!hasFeature(this.t, 'pos_advanced.tables')) {
+      if (input.serviceCharge) throw new FeatureLockedError('Tables and open bills');
+      return null;
+    }
+    const s = await this.repo(tx).saleSettings();
+    if (!gt(s.serviceChargePercent, 0)) return null;
+    const byRule = !offline && (s.serviceChargeScope === 'all' || !!input.openOrder);
+    const wanted = input.serviceCharge ?? byRule;
+    if (byRule && !wanted && !can(this.t, 'sales.discount')) throw new ForbiddenError('Taking off the service charge requires the "sales.discount" permission');
+    return wanted ? { percent: s.serviceChargePercent } : null;
   }
 
   /**
@@ -210,13 +275,15 @@ export class SaleService {
    * many of the requested points as it can, so the till can ask for "all my points"; a sale must ask for
    * exactly what is allowed — the till sends what its fresh quote applied.
    */
-  private async loyaltyFor(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, amountLeft: ReturnType<typeof dec>, decimals: number, opts: { lock: boolean; clamp: boolean }) {
+  private async loyaltyFor(tx: DbExecutor, input: Omit<CompleteSaleInput, 'payments'>, amountLeft: ReturnType<typeof dec>, decimals: number, opts: { lock: boolean; clamp: boolean; offline?: boolean }) {
     const program = getLoyaltyProgram();
     const rules = input.customerId && program ? await program.rules(tx, this.scope) : null;
     const balance = rules && input.customerId ? await program!.balance(tx, this.scope, input.customerId, { lock: opts.lock }) : null;
     const maxRedeem = rules && balance !== null ? maxRedeemablePoints(balance, amountLeft, rules) : 0;
     const requested = input.redeemPoints ?? 0;
-    const redeem = opts.clamp ? (rules && Math.min(requested, maxRedeem) >= Math.max(1, rules.minRedeemPoints) ? Math.min(requested, maxRedeem) : 0) : requested;
+    // A quote uses as many as allowed; an offline sale uses what the customer still has (they may have used
+    // points elsewhere since the till's copy was saved): the rest of that discount is covered and flagged.
+    const redeem = opts.clamp || opts.offline ? (rules && Math.min(requested, maxRedeem) >= Math.max(1, rules.minRedeemPoints) ? Math.min(requested, maxRedeem) : 0) : requested;
     if (redeem > 0) {
       if (!input.customerId) throw new BusinessRuleError('Choose the customer whose points are used');
       if (!hasFeature(this.t, 'crm.loyalty')) throw new FeatureLockedError('Loyalty points');
@@ -227,7 +294,7 @@ export class SaleService {
       if (redeem > maxRedeem) throw new BusinessRuleError(`At most ${maxRedeem} points can be used on this sale`);
     }
     const discount = redeem && rules ? toMoney(redemptionValue(redeem, rules, decimals)) : '0.0000';
-    return { rules, balance, maxRedeem, redeem, discount };
+    return { rules, balance, maxRedeem, redeem, discount, short: redeem < requested };
   }
 
   async complete(input: CompleteSaleInput, idempotencyKey?: string | null) {
@@ -262,7 +329,7 @@ export class SaleService {
   private async completeOffline(input: CompleteSaleInput & { offline: OfflineSaleInfo }, idempotencyKey?: string | null) {
     if (!idempotencyKey) throw new BusinessRuleError('An offline sale must be sent with its Idempotency-Key');
     const existing = await this.repo().findByIdempotencyKey(idempotencyKey);
-    if (existing) return { ...(await this.get(existing.id)), replayed: true };
+    if (existing) return this.afterOffline(existing.id, input.offline, true);
     const offline = this.offlineRepo();
     const known = await offline.findIssueByKey(idempotencyKey);
     if (known) throw refused(known.id, known.reason);
@@ -278,12 +345,12 @@ export class SaleService {
     if (!reason) {
       try {
         const saleId = await this.insertSale(input, idempotencyKey, soldAt);
-        return { ...(await this.get(saleId)), replayed: false };
+        return this.afterOffline(saleId, input.offline, false);
       } catch (err) {
         const pg = findPgError(err);
         if (pg?.code === '23505' && (pg.constraint_name ?? pg.constraint) === 'sales_idempotency') {
           const winner = await this.repo().findByIdempotencyKey(idempotencyKey);
-          if (winner) return { ...(await this.get(winner.id)), replayed: true };
+          if (winner) return this.afterOffline(winner.id, input.offline, true);
         }
         if (!(err instanceof AppError)) throw err;
         reason = err.message;
@@ -306,6 +373,35 @@ export class SaleService {
       return row;
     });
     throw refused(issue.id, issue.reason);
+  }
+
+  /**
+   * An offline sale the cashier voided on the device before it was sent is voided as of that moment. If it
+   * cannot be (no void permission, a refund since …), the sale stays and is flagged for a manager.
+   */
+  private async afterOffline(saleId: string, info: OfflineSaleInfo, replayed: boolean) {
+    if (info.voided) {
+      let failed = !can(this.t, 'sales.void');
+      if (!failed) {
+        try {
+          await this.void(saleId, info.voided.reason, { at: info.voided.at });
+        } catch (err) {
+          if (!(err instanceof AppError)) throw err;
+          failed = true;
+        }
+      }
+      if (failed) {
+        await this.scope.db.transaction(async (tx) => {
+          const sale = await this.lockSale(tx, saleId);
+          const flags = sale.offlineFlags ?? [];
+          if (!flags.includes('void_failed')) {
+            await this.offlineRepo(tx).flag(saleId, [...flags, 'void_failed']);
+            await this.offlineRepo(tx).notifyReview();
+          }
+        });
+      }
+    }
+    return { ...(await this.get(saleId)), replayed };
   }
 
   private offlineRepo(db: DbExecutor = this.scope.db) {
@@ -342,11 +438,15 @@ export class SaleService {
       return [{ ...p, listPrice, taxRate: taxes.get(p.id)?.rate ?? '0', optionGroupIds: [] as string[] }];
     });
     // Item options (Advanced POS): active groups with their active options, and which products offer them.
-    let optionGroups: Awaited<ReturnType<OptionService['forTill']>>['groups'] = [];
+    type TillGroup = Awaited<ReturnType<OptionService['forTill']>>['groups'][number];
+    let optionGroups: (Omit<TillGroup, 'options'> & { options: (TillGroup['options'][number] & { taxRate: string | null })[] })[] = [];
     if (hasFeature(this.t, 'pos_advanced.options')) {
       const till = await new OptionService(this.scope).forTill(products.map((p) => p.id));
-      optionGroups = till.groups;
       for (const p of products) p.optionGroupIds = till.byProduct[p.id] ?? [];
+      // An option that taxes the item with another code carries that code's rate today.
+      const taxed = till.groups.flatMap((g) => g.options.filter((o) => o.taxCodeId).map((o) => ({ id: o.id, taxCodeId: o.taxCodeId })));
+      const rates = resolver && hasFeature(this.t, 'tax.engine') && taxed.length ? (await resolver.resolve(db, this.scope, taxed, businessDate)).byProduct : new Map<string, { rate: string }>();
+      optionGroups = till.groups.map((g) => ({ ...g, options: g.options.map((o) => ({ ...o, taxRate: o.taxCodeId ? (rates.get(o.id)?.rate ?? '0') : null })) }));
     }
     const promoRepo = new PromotionRepository(db, this.t.organizationId);
     const promoRows = await promoRepo.activeOn(businessDate);
@@ -355,14 +455,18 @@ export class SaleService {
       id: r.id, name: r.name, discountType: r.discountType, discountValue: r.discountValue, appliesTo: r.appliesTo, endsOn: r.endsOn,
       productIds: targets.filter((t) => t.promotionId === r.id && t.productId).map((t) => t.productId!),
       categoryIds: targets.filter((t) => t.promotionId === r.id && t.categoryId).map((t) => t.categoryId!),
+      optionIds: targets.filter((t) => t.promotionId === r.id && t.optionId).map((t) => t.optionId!),
       remainingUnits: r.maxTotalUnits === null ? null : sub(r.maxTotalUnits, r.unitsUsed).toString(),
       maxUnitsPerSale: r.maxUnitsPerSale,
     }));
     const second = await this.secondCurrency(db, businessDate);
     const customers = hasFeature(this.t, 'crm.customers') && can(this.t, 'customers.view') ? await snap.customers() : [];
+    // Points can be used offline from the saved balances, priced with these rules.
+    const program = getLoyaltyProgram();
+    const loyalty = customers.length && program && hasFeature(this.t, 'crm.loyalty') ? await program.rules(db, this.scope) : null;
     return {
       generatedAt: new Date().toISOString(), businessDate, currency, timezone: this.t.organization.timezone, pricesIncludeTax,
-      products, categories, promotions, customers, optionGroups,
+      products, categories, promotions, customers, optionGroups, loyalty,
       second: { currency: second.currency, rate: second.rate, perBase: second.perBase, rateDate: second.rateDate },
     };
   }
@@ -463,7 +567,7 @@ export class SaleService {
     // What the rest comes to now (for the bill's tile); if it cannot be priced, it is priced when paid.
     let total: string | null = null;
     try {
-      total = (await this.price(tx, { lines: rest.map((l) => ({ productId: l.productId, quantity: l.quantity, discountAmount: l.discountPercent !== null ? '0' : l.discountAmount, ...(l.discountPercent !== null ? { discountPercent: dec(l.discountPercent).toString() } : {}), options: optionsOnFor(this.t) ? l.optionIds : [], note: optionsOnFor(this.t) ? l.note : null })), orderDiscount: '0', redeemPoints: 0, note: null, customerName: null })).totals.total;
+      total = (await this.price(tx, { lines: rest.map((l) => ({ productId: l.productId, quantity: l.quantity, discountAmount: l.discountPercent !== null ? '0' : l.discountAmount, ...(l.discountPercent !== null ? { discountPercent: dec(l.discountPercent).toString() } : {}), options: optionsOnFor(this.t) ? l.optionIds : [], note: optionsOnFor(this.t) ? l.note : null })), orderDiscount: '0', redeemPoints: 0, tip: '0', note: null, customerName: null })).totals.total;
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
     }
@@ -474,15 +578,25 @@ export class SaleService {
     const orgId = this.t.organizationId;
     const offline = saleInput.offline;
     return this.scope.db.transaction(async (tx) => {
-      const { input, bill } = await this.withOpenOrder(tx, saleInput, true);
+      const opened = await this.withOpenOrder(tx, saleInput, true);
+      const bill = opened.bill;
+      let input = opened.input;
+      // A customer added on the till while offline arrives with the sale (or is matched by phone).
+      if (input.newCustomer) {
+        if (!offline) throw new BusinessRuleError('Add the customer first: new customers come with offline sales only');
+        if (!hasFeature(this.t, 'crm.customers')) throw new FeatureLockedError('Customer profiles');
+        if (!can(this.t, 'customers.create') && !can(this.t, 'customers.manage')) throw new ForbiddenError('Adding customers requires the "customers.create" permission');
+        const c = await getCustomerDirectory()!.ensure(tx, this.scope, { id: input.newCustomer.id, name: input.newCustomer.name, phone: input.newCustomer.phone ?? null });
+        input = { ...input, customerId: c.id };
+      }
       const location = await resolveLocation(tx, orgId, bill ? bill.order.locationId : input.locationId);
-      if (offline && (input.redeemPoints ?? 0) > 0) throw new BusinessRuleError('Loyalty points cannot be used offline');
       let priced = await this.price(tx, input, { lockPromotions: true, lockLoyalty: true, at: soldAt, offline: !!offline });
       // Offline: the customer paid what the till showed. If the server's total is higher (a promotion ran
       // out or changed while the till was offline), the difference becomes a discount; either way it is flagged.
       const flags: string[] = [];
       if (offline) {
         if (priced.priceChanged) flags.push('price_changed');
+        if (priced.loyalty.short) flags.push('points_short');
         if (!dec(priced.totals.total).eq(offline.chargedTotal)) {
           flags.push('total_differs');
           const over = sub(priced.totals.total, offline.chargedTotal);
@@ -514,13 +628,19 @@ export class SaleService {
         }
         tenders.push({ method: p.method, amount: p.amount, rate, currency: pc, reference: p.reference ?? null });
       }
-      const applied = applyTenders(totals.total, tenders, decimals);
+      // Tips (tables): on top of the total, owed to staff. The payments cover both; a sale paid later takes no tip.
+      const tip = toMoney(input.tip ?? '0');
+      if (gt(tip, 0)) {
+        if (!hasFeature(this.t, 'pos_advanced.tables')) throw new FeatureLockedError('Tables and open bills');
+        if (!(await this.repo(tx).saleSettings()).tipsEnabled) throw new BusinessRuleError('Tips are switched off. A manager can switch them on in Settings.');
+      }
+      const applied = applyTenders(dec(totals.total).plus(tip).toFixed(4), tenders, decimals);
+      if (gt(tip, 0) && gt(applied.balanceDue, 0)) throw new BusinessRuleError('A tip cannot be added to a sale paid later');
       // Change: in riel by default where the business handles riel (decision 5), rounded to cash steps.
       const second = { currency: priced.second.currency, rate: secondRate, perBase: secondPerBase };
       const defaultChange = currency === 'KHR' || (second.currency === 'KHR' && second.rate) ? 'KHR' : currency;
       const change = makeChange(applied.change, { base: currency, second: second.currency, secondRate: second.rate, secondPerBase: second.perBase, changeIn: input.changeIn ?? defaultChange });
       if (gt(applied.balanceDue, 0)) {
-        if (offline) throw new BusinessRuleError('Pay later is not available offline, and the payments do not cover the total');
         if (!hasFeature(this.t, 'finance.receivables')) throw new FeatureLockedError('Customers & receivables');
         if (!input.customerId) throw new BusinessRuleError('Select a customer for a credit sale');
       }
@@ -551,7 +671,8 @@ export class SaleService {
           discountTotal: totals.discountTotal,
           taxTotal: totals.taxTotal,
           total: totals.total,
-          amountPaid: applied.paid,
+          amountPaid: toMoney(sub(applied.paid, tip)),
+          tipAmount: tip,
           changeDue: applied.change,
           secondCurrency: second.rate ? second.currency : null,
           secondRate: second.rate,
@@ -574,11 +695,14 @@ export class SaleService {
             : {}),
         });
 
-      // Deduct stock in the same transaction — a failure anywhere rolls back the sale.
+      // Deduct stock in the same transaction — a failure anywhere rolls back the sale. Recipes (Pro): items made
+      // to order also use up their ingredients (and whatever their options add) from this store.
+      const used = await resolveIngredients(tx, orgId, totals.lines.map((l, i) => ({ productId: l.productId, quantity: toQuantity(l.quantity), optionIds: priced.options[i]!.chosen.map((o) => o.optionId) })));
+      const usedFlat = used.flatMap((list, i) => list.map((u) => ({ ...u, line: i })));
       const movements = await applyStockMovements(
         tx,
         this.scope,
-        totals.lines.map((l) => ({
+        [...totals.lines.map((l) => ({
           productId: l.productId,
           locationId: location.id,
           type: 'sale' as const,
@@ -591,24 +715,40 @@ export class SaleService {
           // Offline: the goods are gone already; record the sale even if stock runs below zero (flagged).
           ...(offline ? { bypassNegativeCheck: true, occurredAt: soldAt } : {}),
         })),
+        ...usedFlat.map((u) => ({
+          productId: u.ingredientId,
+          locationId: location.id,
+          type: 'sale' as const,
+          quantity: u.quantity,
+          cost: { kind: 'issue' as const },
+          reason: `Sale ${saleNo}: ${products[u.line]!.name}`,
+          referenceType: 'sale',
+          referenceId: sale.id,
+          referenceNo: saleNo,
+          ...(offline ? { bypassNegativeCheck: true, occurredAt: soldAt } : {}),
+        }))],
       );
+      const ingredientCosts = movements.slice(totals.lines.length).map((m) => toMoney(dec(m.valueChange).abs()));
+      const lineCosts = totals.lines.map((_, i) => dec(toMoney(dec(movements[i]!.valueChange).abs())));
+      usedFlat.forEach((u, k) => (lineCosts[u.line] = lineCosts[u.line]!.plus(ingredientCosts[k]!)));
       if (offline && movements.some((m) => m.tracked && dec(m.quantityAfter).lt(0)) && !(await this.offlineRepo(tx).allowsNegativeStock())) flags.push('stock_below_zero');
       const lineIds = await repo.insertLines(
         sale.id,
         totals.lines.map((l, i) => ({
           lineNo: i + 1,
+          kind: products[i]!.systemKey === 'service_charge' ? ('service_charge' as const) : ('item' as const),
           productId: l.productId,
           productName: products[i]!.name,
           sku: products[i]!.sku,
           quantity: toQuantity(l.quantity),
           unitPrice: toMoney(l.unitPrice),
           discountAmount: l.discountAmount,
-          taxCodeId: priced.taxes.get(l.productId)?.taxCodeId ?? null,
+          taxCodeId: priced.lineTaxes[i]?.taxCodeId ?? null,
           taxRate: l.taxRate,
           taxAmount: l.taxAmount,
           netAmount: l.netAmount,
           lineTotal: l.lineTotal,
-          costTotal: toMoney(dec(movements[i]!.valueChange).abs()),
+          costTotal: toMoney(lineCosts[i]!),
           promotionId: priced.promos[i]!.promotionId,
           promotionDiscount: priced.promos[i]!.discount,
           promotionQuantity: toQuantity(priced.promos[i]!.units),
@@ -617,6 +757,7 @@ export class SaleService {
           note: priced.options[i]!.note,
         })),
       );
+      await repo.insertLineIngredients(usedFlat.map((u, k) => ({ saleLineId: lineIds[u.line]!, productId: u.ingredientId, quantity: u.quantity, costTotal: ingredientCosts[k]! })));
       await repo.insertLineOptions(
         priced.options.flatMap((o, i) => o.chosen.map((c) => ({ saleLineId: lineIds[i]!, optionId: c.optionId, groupName: c.groupName, optionName: c.optionName, priceDelta: c.priceDelta, sortOrder: c.sortOrder }))),
       );
@@ -669,37 +810,56 @@ export class SaleService {
   }
 
   /** Void (cancel) a sale on its business day: full reversal of stock, never a delete. */
-  async void(id: string, reason: string) {
+  /** `at`: voided on a till while offline, sent later (same rules, as of that moment; sending it again is harmless). */
+  async void(id: string, reason: string, opts: { at?: string } = {}) {
+    const at = opts.at ? new Date(opts.at) : null;
+    if (at) assertOfflineTime(at, 'void');
     await this.scope.db.transaction(async (tx) => {
       const sale = await this.lockSale(tx, id);
+      if (at && sale.status === 'voided') return;
       if (sale.status !== 'completed') throw new ConflictError('This sale has already been voided');
       if (gt(sale.refundedTotal, 0)) throw new BusinessRuleError('Sales with refunds cannot be voided; refund the remaining items instead');
       // Customer payments are separate documents with their own journal entries; a void would strand them (F-08).
       if (gt(sale.amountPaid, await this.repo(tx).paidAtSale(id))) {
         throw new BusinessRuleError('The customer has already paid part of this credit sale. Refund the items instead of voiding the sale.');
       }
-      const today = toBusinessDate(new Date(), this.t.organization.timezone);
+      const today = toBusinessDate(at ?? new Date(), this.t.organization.timezone);
       if (sale.businessDate !== today) throw new BusinessRuleError('Only sales from today can be voided. Use a refund for earlier sales.');
       if (sale.cashierId !== this.t.userId && !can(this.t, 'sales.view_all')) throw new ForbiddenError("You cannot void another cashier's sale");
       const lines = await this.repo(tx).lines(id);
       // A voided sale never happened: its promotion units become available again.
       for (const l of lines) if (l.promotionId && gt(l.promotionQuantity, 0)) await new PromotionRepository(tx, this.t.organizationId).addUnitsUsed(l.promotionId, dec(l.promotionQuantity).neg().toString());
+      // Ingredients the items used (recipes) go back at the cost they left at.
+      const used = await this.repo(tx).lineIngredients(lines.map((l) => l.id));
+      const ownCost = (l: (typeof lines)[number]) => toMoney(used.filter((u) => u.saleLineId === l.id).reduce((s, u) => s.minus(u.costTotal), dec(l.costTotal)));
+      const back = (cost: string, quantity: string) => (isZero(cost) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(cost, quantity).toFixed(8) });
       await applyStockMovements(
         tx,
         this.scope,
-        lines.map((l) => ({
+        [...lines.map((l) => ({
           productId: l.productId,
           locationId: sale.locationId,
           type: 'sale_void' as const,
           quantity: l.quantity,
-          cost: isZero(l.costTotal) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(l.costTotal, l.quantity).toFixed(8) },
+          cost: back(ownCost(l), l.quantity),
           reason: `Void of ${sale.saleNo}: ${reason}`,
           referenceType: 'sale',
           referenceId: sale.id,
           referenceNo: sale.saleNo,
         })),
+        ...used.map((u) => ({
+          productId: u.productId,
+          locationId: sale.locationId,
+          type: 'sale_void' as const,
+          quantity: u.quantity,
+          cost: back(u.costTotal, u.quantity),
+          reason: `Void of ${sale.saleNo}: ${reason}`,
+          referenceType: 'sale',
+          referenceId: sale.id,
+          referenceNo: sale.saleNo,
+        }))],
       );
-      await this.repo(tx).update(id, { status: 'voided', voidedAt: new Date(), voidedBy: this.t.userId, voidReason: reason });
+      await this.repo(tx).update(id, { status: 'voided', voidedAt: at ?? new Date(), voidedBy: this.t.userId, voidReason: reason });
       await audit(tx, this.scope, { action: 'sale.voided', entityType: 'sale', entityId: id, summary: `Sale ${sale.saleNo} voided: ${reason}` });
       await publish(tx, this.scope, 'sale.voided', { saleId: id });
     });
@@ -707,8 +867,30 @@ export class SaleService {
   }
 
   /** Return items from a completed sale; optionally restock them at their original cost. */
-  async refund(id: string, input: { reason: string; restock: boolean; method: string; lines: { saleLineId: string; quantity: string }[] }) {
-    const refundId = await this.scope.db.transaction(async (tx) => {
+  async refund(id: string, input: { reason: string; restock: boolean; method: string; lines: { saleLineId: string; quantity: string }[]; offline?: { at: string } }, idempotencyKey?: string | null) {
+    // The same key again (a lost answer, or a refund made offline sent twice) is the same refund.
+    if (idempotencyKey) {
+      const known = await this.repo().findRefundByKey(idempotencyKey);
+      if (known) return known;
+    }
+    const at = input.offline ? new Date(input.offline.at) : null;
+    if (at) assertOfflineTime(at, 'refund');
+    let refundId: string;
+    try {
+      refundId = await this.insertRefund(id, input, at, idempotencyKey ?? null);
+    } catch (err) {
+      const pg = findPgError(err);
+      if (idempotencyKey && pg?.code === '23505' && (pg.constraint_name ?? pg.constraint) === 'sale_refunds_idempotency') {
+        const winner = await this.repo().findRefundByKey(idempotencyKey);
+        if (winner) return winner;
+      }
+      throw err;
+    }
+    return (await this.repo().findRefund(refundId))!;
+  }
+
+  private insertRefund(id: string, input: { reason: string; restock: boolean; method: string; lines: { saleLineId: string; quantity: string }[] }, at: Date | null, idempotencyKey: string | null) {
+    return this.scope.db.transaction(async (tx) => {
       const sale = await this.lockSale(tx, id);
       if (sale.status !== 'completed') throw new BusinessRuleError('Voided sales cannot be refunded');
       if (input.method === 'credit') throw new BusinessRuleError('Choose how the refund is paid out');
@@ -740,7 +922,12 @@ export class SaleService {
       if (payout.gt(dec(sale.amountPaid).minus(alreadyPaidOut))) throw new BusinessRuleError('Refund exceeds the amount the customer has paid on this sale');
       const refundNo = await nextDocumentNumber(tx, this.t.organizationId, 'refund');
       const locator = getCashSessionLocator();
-      const cashSessionId = locator && input.method === 'cash' && payout.gt(0) && hasFeature(this.t, 'finance.cash_closing') ? await locator.openSessionFor(tx, this.scope) : null;
+      // Cash paid out goes to the register open now; one done offline, to the register open then (if still open).
+      let cashSessionId: string | null = null;
+      if (locator && input.method === 'cash' && payout.gt(0) && hasFeature(this.t, 'finance.cash_closing')) {
+        const then = at ? await locator.sessionAt(tx, this.scope, at) : null;
+        cashSessionId = at ? (then?.open ? then.id : null) : await locator.openSessionFor(tx, this.scope);
+      }
       const refund = await repo.insertRefund(
         {
           saleId: id,
@@ -754,7 +941,9 @@ export class SaleService {
           receivableCredit: toMoney(receivableCredit),
           costTotal: toMoney(sum(computed.map((c) => c.cost))),
           cashSessionId,
-          businessDate: toBusinessDate(new Date(), this.t.organization.timezone),
+          businessDate: toBusinessDate(at ?? new Date(), this.t.organization.timezone),
+          idempotencyKey,
+          refundedOfflineAt: at,
           createdBy: this.t.userId,
         },
         computed.map((c) => ({
@@ -772,20 +961,26 @@ export class SaleService {
       }
       await repo.update(id, { refundedTotal: toMoney(dec(sale.refundedTotal).plus(total)), balanceDue: toMoney(dec(sale.balanceDue).minus(receivableCredit)) });
       if (input.restock) {
+        // Restocking an item made from a recipe returns its share of the ingredients it used.
+        const used = await repo.lineIngredients(computed.map((c) => c.line.id));
+        const back = (cost: string, quantity: string) => (isZero(cost) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(cost, quantity).toFixed(8) });
+        const returned = computed.flatMap((c) =>
+          used.filter((u) => u.saleLineId === c.line.id).map((u) => ({ u, quantity: ingredientShare(u.quantity, c.line.quantity, c.line.refundedQuantity, c.quantity) })),
+        ).filter((r) => gt(r.quantity, 0));
+        const ownCost = (c: (typeof computed)[number]) => toMoney(used.filter((u) => u.saleLineId === c.line.id).reduce((s, u) => s.minus(u.costTotal), dec(c.line.costTotal)));
+        const ref = { reason: `Refund ${refundNo} of ${sale.saleNo}: ${input.reason}`, referenceType: 'refund', referenceId: refund.id, referenceNo: refundNo };
         await applyStockMovements(
           tx,
           this.scope,
-          computed.map((c) => ({
+          [...computed.map((c) => ({
             productId: c.line.productId,
             locationId: sale.locationId,
             type: 'sale_return' as const,
             quantity: c.quantity,
-            cost: isZero(c.line.costTotal) ? { kind: 'average' as const } : { kind: 'cost' as const, unitCost: div(c.line.costTotal, c.line.quantity).toFixed(8) },
-            reason: `Refund ${refundNo} of ${sale.saleNo}: ${input.reason}`,
-            referenceType: 'refund',
-            referenceId: refund.id,
-            referenceNo: refundNo,
+            cost: back(ownCost(c), c.line.quantity),
+            ...ref,
           })),
+          ...returned.map((r) => ({ productId: r.u.productId, locationId: sale.locationId, type: 'sale_return' as const, quantity: r.quantity, cost: back(r.u.costTotal, r.u.quantity), ...ref }))],
         );
       }
       const split = receivableCredit.gt(0) ? ` (${toMoney(receivableCredit)} credited to the customer's balance, ${toMoney(payout)} paid by ${input.method})` : '';
@@ -793,7 +988,6 @@ export class SaleService {
       await publish(tx, this.scope, 'sale.refunded', { saleId: id, refundId: refund.id });
       return refund.id;
     });
-    return (await this.repo().findRefund(refundId))!;
   }
 
   async get(id: string) {
@@ -811,12 +1005,15 @@ export class SaleService {
     }
     // Tables and open bills: the table or name of the bill this sale paid, for the receipt.
     const order = row.sale.openOrderId ? await new OpenOrderRepository(this.scope.db, this.t.organizationId).findOrder(row.sale.openOrderId) : null;
+    // Recipes: the ingredients each line used (cost only for those who see costs).
+    const used = await this.repo().lineIngredients(lines.map((l) => l.id));
+    const usedBy = (lineId: string) => used.filter((u) => u.saleLineId === lineId).map((u) => ({ productId: u.productId, name: u.name, quantity: u.quantity, ...(showCosts ? { costTotal: u.costTotal } : {}) }));
     return {
       ...row.sale,
       cashierName: row.cashierName,
       locationName: row.locationName,
       bill: order ? { id: order.id, label: billLabel(order), tableName: order.tableName, name: order.name } : null,
-      lines: lines.map((l) => ({ ...(showCosts ? l : { ...l, costTotal: undefined }), promotionName: l.promotionId ? (promoNames.get(l.promotionId) ?? null) : null })),
+      lines: lines.map((l) => ({ ...(showCosts ? l : { ...l, costTotal: undefined }), promotionName: l.promotionId ? (promoNames.get(l.promotionId) ?? null) : null, ingredients: usedBy(l.id) })),
       payments,
       change,
       totalInSecond: row.sale.secondCurrency && row.sale.secondRate ? inSecond(div(row.sale.total, row.sale.secondRate), row.sale.secondCurrency) : null,
@@ -825,6 +1022,15 @@ export class SaleService {
   }
 
   /** Data for a printable receipt. */
+  /** Send the receipt to the sale's customer on Telegram (CRM messages). */
+  async telegramReceipt(id: string, deps: { telegram: TelegramApi; serverSecret: string; appUrl: string }) {
+    const r = await this.receipt(id);
+    if (!r.sale.customerId) throw new BusinessRuleError('This sale has no customer to send the receipt to');
+    const m = getCustomerMessenger();
+    if (!m) throw new BusinessRuleError('Telegram messages are not available');
+    return m.sendTo(this.scope, deps, r.sale.customerId, receiptText(r), `Receipt ${r.sale.saleNo}`);
+  }
+
   async receipt(id: string) {
     const sale = await this.get(id);
     const { org, settings } = await this.repo().receiptSettings();
@@ -832,7 +1038,7 @@ export class SaleService {
       business: { name: org.name, legalName: org.legalName, address: org.address, phone: org.phone, taxId: org.taxId },
       header: settings?.receiptHeader ?? null,
       footer: settings?.receiptFooter ?? 'Thank you for your purchase!',
-      sale: { ...sale, lines: sale.lines.map(({ costTotal: _c, ...l }) => l) },
+      sale: { ...sale, lines: sale.lines.map(({ costTotal: _c, ingredients: _i, ...l }) => l) },
       timezone: this.t.organization.timezone,
     };
   }

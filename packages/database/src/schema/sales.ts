@@ -41,6 +41,8 @@ export const sales = pgTable(
     loyaltyPointsEarned: integer().notNull().default(0),
     loyaltyPointsRedeemed: integer().notNull().default(0),
     loyaltyDiscount: money().notNull().default('0'),
+    /** Tip the customer added on top of the total (owed to staff, not revenue). Paid with the sale's payments. */
+    tipAmount: money().notNull().default('0'),
     note: text(),
     cashierId: text()
       .notNull()
@@ -93,6 +95,8 @@ export const saleLines = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: 'cascade' }),
     lineNo: integer().notNull(),
+    /** 'service_charge': the bill's service charge, priced as a percentage of the items. */
+    kind: text().$type<'item' | 'service_charge'>().notNull().default('item'),
     productId: uuid()
       .notNull()
       .references(() => products.id),
@@ -149,6 +153,31 @@ export const saleLineOptions = pgTable(
 );
 
 /**
+ * Ingredients a sale line used (recipes and option ingredients), with their cost at the time. Voids and
+ * restocked refunds put back the same ingredients at the same cost.
+ */
+export const saleLineIngredients = pgTable(
+  'sale_line_ingredients',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    saleLineId: uuid()
+      .notNull()
+      .references(() => saleLines.id, { onDelete: 'cascade' }),
+    productId: uuid()
+      .notNull()
+      .references(() => products.id),
+    /** For the whole line. */
+    quantity: quantity().notNull(),
+    /** Base currency; 0 when the ingredient's stock is not tracked. */
+    costTotal: money().notNull().default('0'),
+  },
+  (t) => [index().on(t.saleLineId), index().on(t.organizationId, t.productId)],
+);
+
+/**
  * Automatic discounts: "10% off these products from Dec 1 to Dec 31, first 100 units, max 2 per sale".
  * Applied at the POS before any manual discount (both stack). Dates are business days, inclusive.
  */
@@ -164,8 +193,8 @@ export const promotions = pgTable(
     /** percent: discountValue is a percentage of the unit price; amount: off each unit, in base currency. */
     discountType: text().$type<'percent' | 'amount'>().notNull(),
     discountValue: money().notNull(),
-    /** all: every product; otherwise the products / categories in promotion_targets. */
-    appliesTo: text().$type<'all' | 'products' | 'categories'>().notNull().default('products'),
+    /** all: every product; otherwise the products / categories / options in promotion_targets (options: off the options' price). */
+    appliesTo: text().$type<'all' | 'products' | 'categories' | 'options'>().notNull().default('products'),
     startsOn: date(),
     endsOn: date(),
     /** Total discounted units across all sales; NULL = unlimited. */
@@ -193,8 +222,10 @@ export const promotionTargets = pgTable(
       .references(() => promotions.id, { onDelete: 'cascade' }),
     productId: uuid().references(() => products.id),
     categoryId: uuid().references(() => categories.id),
+    /** A removed option leaves the promotion. */
+    optionId: uuid().references(() => options.id, { onDelete: 'cascade' }),
   },
-  (t) => [index().on(t.promotionId), index().on(t.organizationId, t.productId), index().on(t.organizationId, t.categoryId)],
+  (t) => [index().on(t.promotionId), index().on(t.organizationId, t.productId), index().on(t.organizationId, t.categoryId), index().on(t.optionId)],
 );
 
 export const salePayments = pgTable(
@@ -265,12 +296,19 @@ export const saleRefunds = pgTable(
     costTotal: money().notNull().default('0'),
     cashSessionId: uuid().references(() => cashSessions.id),
     businessDate: date().notNull(),
+    /** The till's key for this refund: sending it again (after a lost answer, or from offline) returns this refund. */
+    idempotencyKey: text(),
+    /** Done on a till while offline: when it happened (createdAt is when it arrived). */
+    refundedOfflineAt: tstz(),
     createdBy: text()
       .notNull()
       .references(() => user.id),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex().on(t.organizationId, t.refundNo), index().on(t.saleId), index().on(t.organizationId, t.businessDate)],
+  (t) => [
+    uniqueIndex().on(t.organizationId, t.refundNo), index().on(t.saleId), index().on(t.organizationId, t.businessDate),
+    uniqueIndex('sale_refunds_idempotency').on(t.organizationId, t.idempotencyKey).where(sql`${t.idempotencyKey} IS NOT NULL`),
+  ],
 );
 
 export const saleRefundLines = pgTable(
@@ -345,6 +383,13 @@ export const diningTables = pgTable(
     area: text().notNull().default(''),
     sortOrder: integer().notNull().default(0),
     active: boolean().notNull().default(true),
+    /** Floor plan: top-left cell on the area's grid (null = not placed yet), size in cells and shape. */
+    posX: integer(),
+    posY: integer(),
+    width: integer().notNull().default(2),
+    height: integer().notNull().default(2),
+    shape: text().$type<'square' | 'round'>().notNull().default('square'),
+    seats: integer(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -370,7 +415,9 @@ export const openOrders = pgTable(
     /** The table's name when the bill was opened or moved (kept if the table is renamed or deleted). */
     tableName: text(),
     name: text(),
-    status: text().$type<'open' | 'paid' | 'cancelled'>().notNull().default('open'),
+    status: text().$type<'open' | 'paid' | 'cancelled' | 'merged'>().notNull().default('open'),
+    /** Set when the bill was merged into another one (its items moved there). */
+    mergedIntoId: uuid().references((): AnyPgColumn => openOrders.id),
     version: integer().notNull().default(1),
     /** What the items came to when last saved (prices are set again when paid). */
     total: money().notNull().default('0'),
@@ -436,6 +483,8 @@ export const kitchenStations = pgTable(
     name: text().notNull(),
     categoryIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
     sortOrder: integer().notNull().default(0),
+    /** Shows its tickets on a kitchen screen (bumped when done) instead of printing them. */
+    display: boolean().notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -469,9 +518,12 @@ export const kitchenTickets = pgTable(
     label: text().notNull(),
     kind: text().$type<'order' | 'void'>().notNull().default('order'),
     items: jsonb().$type<KitchenTicketItem[]>().notNull(),
-    status: text().$type<'pending' | 'printed'>().notNull().default('pending'),
+    /** pending → printed (a printer collected it) or bumped (done on a kitchen screen). */
+    status: text().$type<'pending' | 'printed' | 'bumped'>().notNull().default('pending'),
     printedAt: tstz(),
     printedBy: text().references(() => user.id),
+    bumpedAt: tstz(),
+    bumpedBy: text().references(() => user.id),
     createdBy: text()
       .notNull()
       .references(() => user.id),

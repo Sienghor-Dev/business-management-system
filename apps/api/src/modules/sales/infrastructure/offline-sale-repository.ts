@@ -126,7 +126,7 @@ export class OfflineSnapshotRepository extends TenantRepository {
         FROM products p
         LEFT JOIN products parent ON parent.id = p.parent_id AND parent.organization_id = p.organization_id
         LEFT JOIN (SELECT product_id, sum(quantity) AS on_hand FROM inventory_balances WHERE organization_id = ${this.organizationId} GROUP BY product_id) s ON s.product_id = p.id
-        WHERE p.organization_id = ${this.organizationId} AND p.status = 'active' AND NOT p.has_variants
+        WHERE p.organization_id = ${this.organizationId} AND p.status = 'active' AND NOT p.has_variants AND p.for_sale
         ORDER BY p.name
         LIMIT 5000`),
     );

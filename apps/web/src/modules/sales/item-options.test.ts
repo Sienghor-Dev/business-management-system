@@ -33,4 +33,16 @@ describe('item options', () => {
   it('refuses an option that is not in the saved catalogue', () => {
     expect(() => priceOffline(snap, [{ productId: 'p1', quantity: '1', options: ['gone'] }], { orderDiscount: '0' })).toThrow(/not in the offline catalogue/);
   });
+
+  it('applies a promotion on options and an option\'s tax offline, as the server does', () => {
+    const withExtras: OfflineSnapshot = {
+      ...snap,
+      products: [{ ...snap.products[0]!, taxRate: '10', optionGroupIds: ['g1', 'g2'] }],
+      promotions: [{ id: 'free', name: 'Free large', discountType: 'percent', discountValue: '100', appliesTo: 'options', endsOn: null, productIds: [], categoryIds: [], optionIds: ['large'], remainingUnits: null, maxUnitsPerSale: null }],
+      optionGroups: [...snap.optionGroups!, { id: 'g2', name: 'Serve', minSelect: 0, maxSelect: 1, options: [{ id: 'away', name: 'Take away', priceDelta: '0', isDefault: false, taxCodeId: 't0', taxRate: '0' }] }],
+    };
+    // Large free: 6,000 + VAT 10% dine in; take away is zero-rated.
+    expect(priceOffline(withExtras, [{ productId: 'p1', quantity: '1', options: ['large'] }], { orderDiscount: '0' }).total).toBe('6600.0000');
+    expect(priceOffline(withExtras, [{ productId: 'p1', quantity: '1', options: ['large', 'away'] }], { orderDiscount: '0' }).total).toBe('6000.0000');
+  });
 });

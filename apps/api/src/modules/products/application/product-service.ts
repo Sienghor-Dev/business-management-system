@@ -9,6 +9,7 @@ import { StockOperationService } from '../../inventory/application/stock-operati
 import { parseProductCsv, toCsv, PRODUCT_CSV_COLUMNS, type CsvRowError } from '../domain/csv';
 import { CatalogRepository } from '../infrastructure/catalog-repository';
 import { ProductRepository, type ProductListFilter } from '../infrastructure/product-repository';
+import { RecipeRepository } from '../infrastructure/recipe-repository';
 
 type ProductPatch = Partial<Omit<CreateProductInput, 'initialStock' | 'initialStockLocationId'>>;
 
@@ -95,6 +96,7 @@ export class ProductService {
         sellingPrice: toMoney(input.sellingPrice),
         currency: this.priceCurrency(input.currency),
         trackInventory: isService ? false : input.trackInventory,
+        forSale: input.forSale,
         minStock: toQuantity(input.minStock),
         taxCodeId: input.taxCodeId ?? null,
         createdBy: this.scope.tenant.userId,
@@ -124,11 +126,15 @@ export class ProductService {
         const qty = await repo.onHand(id);
         if (!dec(qty).eq(0)) throw new BusinessRuleError('Bring stock to zero before disabling inventory tracking');
       }
+      // A product made from a recipe has no stock of its own: its ingredients are taken when it sells.
+      if (input.trackInventory === true && !before.trackInventory && input.productType !== 'service' && (await new RecipeRepository(tx, this.scope.tenant.organizationId).hasRecipe(id))) {
+        throw new BusinessRuleError('This product is made from a recipe, so its ingredients are counted instead. Remove the recipe to track its own stock.');
+      }
       if (input.productType === 'service' && before.productType === 'stock' && (await repo.hasMovements(id))) {
         throw new BusinessRuleError('Products with stock history cannot be converted to services');
       }
       const patch: Partial<typeof tables.products.$inferInsert> = {};
-      for (const k of ['name', 'sku', 'barcode', 'description', 'categoryId', 'unitId', 'productType', 'trackInventory', 'taxCodeId'] as const) {
+      for (const k of ['name', 'sku', 'barcode', 'description', 'categoryId', 'unitId', 'productType', 'trackInventory', 'forSale', 'taxCodeId'] as const) {
         if (input[k] !== undefined) (patch as Record<string, unknown>)[k] = input[k];
       }
       if (input.sellingPrice !== undefined) patch.sellingPrice = toMoney(input.sellingPrice);

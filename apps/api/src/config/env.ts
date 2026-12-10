@@ -3,6 +3,7 @@ import type { AuthInstance } from '../modules/identity/infrastructure/auth';
 import type { TenantContext } from '../shared/context';
 import type { FileStorage } from '../shared/storage';
 import type { EmailSender } from '../shared/email';
+import type { TelegramApi } from '../shared/telegram';
 
 /** Cloudflare bindings and secrets (see wrangler.jsonc and .dev.vars). */
 export interface Env {
@@ -50,6 +51,7 @@ export interface AppVariables {
   platformRole: 'super_admin' | 'support' | null;
   storage: FileStorage | null;
   email: EmailSender;
+  telegram: TelegramApi;
 }
 
 export type AppEnv = { Bindings: Env; Variables: AppVariables };

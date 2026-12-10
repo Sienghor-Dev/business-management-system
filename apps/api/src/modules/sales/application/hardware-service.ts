@@ -37,7 +37,7 @@ export class HardwareService {
 
   async createStation(input: StationInput) {
     return this.scope.db.transaction(async (tx) => {
-      const id = await this.repo(tx).insertStation({ name: input.name, categoryIds: [...new Set(input.categoryIds)], sortOrder: input.sortOrder ?? (await this.repo(tx).nextStationOrder()) });
+      const id = await this.repo(tx).insertStation({ name: input.name, categoryIds: [...new Set(input.categoryIds)], sortOrder: input.sortOrder ?? (await this.repo(tx).nextStationOrder()), display: input.display ?? false });
       await audit(tx, this.scope, { action: 'kitchen_station.created', entityType: 'kitchen_station', entityId: id, summary: `Station "${input.name}" added` });
       return (await this.repo(tx).findStation(id))!;
     });
@@ -47,7 +47,7 @@ export class HardwareService {
     return this.scope.db.transaction(async (tx) => {
       const station = await this.repo(tx).findStation(id);
       if (!station) throw new NotFoundError('Station');
-      await this.repo(tx).updateStation(id, { name: input.name, categoryIds: [...new Set(input.categoryIds)], ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}) });
+      await this.repo(tx).updateStation(id, { name: input.name, categoryIds: [...new Set(input.categoryIds)], display: input.display ?? false, ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}) });
       await audit(tx, this.scope, { action: 'kitchen_station.updated', entityType: 'kitchen_station', entityId: id, summary: `Station "${station.name}" changed${station.name !== input.name ? ` to "${input.name}"` : ''}` });
       return (await this.repo(tx).findStation(id))!;
     });
@@ -123,7 +123,11 @@ export class HardwareService {
   /** The device prints for these stations: the tickets waiting for them, now marked printed. */
   async claim(input: { stationIds: string[]; locationId?: string }) {
     const location = await resolveLocation(this.scope.db, this.t.organizationId, input.locationId);
-    const rows = await this.scope.db.transaction((tx) => this.repo(tx).claim(location.id, input.stationIds, this.t.userId));
+    // Stations shown on a kitchen screen are not printed (a printer set up for one before it moved gets nothing).
+    const printed = new Set((await this.repo().stations()).filter((s) => !s.display).map((s) => s.id));
+    const stationIds = input.stationIds.filter((id) => printed.has(id));
+    if (!stationIds.length) return [];
+    const rows = await this.scope.db.transaction((tx) => this.repo(tx).claim(location.id, stationIds, this.t.userId));
     return rows.map(view);
   }
 
@@ -134,7 +138,25 @@ export class HardwareService {
     return { locationId: location.id, date, tickets: rows.map(view) };
   }
 
-  /** Print a ticket again: it waits for its station's printer once more. */
+  // Kitchen screen
+  /** What a kitchen screen shows for its stations (those set to show on a screen). */
+  async screen(input: { stationIds: string[]; locationId?: string }) {
+    const location = await resolveLocation(this.scope.db, this.t.organizationId, input.locationId);
+    const shown = (await this.repo().stations()).filter((s) => s.display && input.stationIds.includes(s.id));
+    if (!shown.length) return { locationId: location.id, stations: [], open: [], done: [] };
+    const { open, done } = await this.repo().screen(location.id, shown.map((s) => s.id));
+    return { locationId: location.id, stations: shown.map((s) => ({ id: s.id, name: s.name })), open: open.map(view), done: done.map(view) };
+  }
+
+  /** Done: off the screen. Bumping again (two cooks at once, a retry) changes nothing. */
+  async bump(id: string) {
+    const ticket = await this.repo().findTicket(id);
+    if (!ticket) throw new NotFoundError('Ticket');
+    await this.repo().bump(id, this.t.userId);
+    return view((await this.repo().findTicket(id))!);
+  }
+
+  /** Print a ticket again, or bring a bumped one back to the kitchen screen: it waits once more. */
   async reprint(id: string) {
     const ticket = await this.repo().findTicket(id);
     if (!ticket) throw new NotFoundError('Ticket');

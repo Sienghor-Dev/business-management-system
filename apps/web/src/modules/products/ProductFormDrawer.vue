@@ -14,7 +14,7 @@ const emit = defineEmits<{ saved: [Product] }>();
 const session = useSession();
 const editing = computed(() => !!props.product);
 
-const blank = () => ({ name: '', sku: '', barcode: '', description: '', categoryId: null as string | null, unitId: null as string | null, productType: 'stock' as 'stock' | 'service', sellingPrice: '', currency: '', trackInventory: true, minStock: '0', initialStock: '' });
+const blank = () => ({ name: '', sku: '', barcode: '', description: '', categoryId: null as string | null, unitId: null as string | null, productType: 'stock' as 'stock' | 'service', sellingPrice: '', currency: '', trackInventory: true, forSale: true, minStock: '0', initialStock: '' });
 const form = reactive(blank());
 const errors = ref<Record<string, string>>({});
 watch(open, (v) => {
@@ -100,6 +100,7 @@ watch(save.error, (e) => {
           <UiFormField v-if="!editing && session.can('stock.receive')" label="Initial stock" hint="Recorded as opening stock" :error="errors.initialStock"><template #default="{ id, invalid }"><UiNumberInput :id="id" v-model="form.initialStock" :invalid="invalid" /></template></UiFormField>
         </div>
       </template>
+      <UiSwitch v-model="form.forSale" label="Sold at the till" description="Turn off for ingredients and supplies, such as milk or cups: they keep stock but are not offered for sale." />
       <UiFormField label="Description"><template #default="{ id }"><UiTextarea :id="id" v-model="form.description" :rows="3" /></template></UiFormField>
     </form>
     <template #footer>

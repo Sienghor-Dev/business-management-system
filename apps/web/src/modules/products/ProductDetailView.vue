@@ -6,7 +6,8 @@ import { UiButton, UiCard, UiDataTable, UiFormField, UiModal, UiPageHeader, UiPe
 import { api, type Paged } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Movement, OptionGroup, ProductDetail } from '@/app/types';
+import type { Movement, OptionGroup, ProductDetail, Recipe } from '@/app/types';
+import IngredientsEditor, { type IngredientRow } from './recipes/IngredientsEditor.vue';
 import ProductFormDrawer from './ProductFormDrawer.vue';
 import { MOVEMENT_LABELS } from '../inventory/labels';
 
@@ -35,6 +36,29 @@ const saveOptions = useApiMutation(() => api.put(`/products/${id.value}/option-g
   invalidate: [['product-options'], ['option-groups']],
   onSuccess: () => (editingOptions.value = false),
 });
+// Recipes (Pro): what one unit of a product made to order uses.
+const recipesOn = computed(() => session.hasFeature('pos_advanced.recipes'));
+const recipe = useApiQuery(computed(() => ['recipe', id.value]), () => api.get<{ data: Recipe }>(`/products/${id.value}/recipe`).then((r) => r.data), { enabled: () => recipesOn.value });
+const editingRecipe = ref(false);
+const recipeRows = ref<IngredientRow[]>([]);
+function startRecipe() {
+  recipeRows.value = (recipe.data.value?.lines ?? []).map((l) => ({ ingredientId: l.ingredientId, quantity: l.quantity }));
+  if (!recipeRows.value.length) recipeRows.value.push({ ingredientId: null, quantity: '' });
+  editingRecipe.value = true;
+}
+const recipeBody = computed(() => ({ lines: recipeRows.value.filter((r) => r.ingredientId && Number(r.quantity) > 0).map((r) => ({ ingredientId: r.ingredientId, quantity: r.quantity })) }));
+const saveRecipe = useApiMutation(() => api.put(`/products/${id.value}/recipe`, recipeBody.value), {
+  success: () => (recipeBody.value.lines.length ? 'Recipe saved' : 'Recipe removed'),
+  invalidate: [['recipe'], ['product'], ['products']],
+  onSuccess: () => (editingRecipe.value = false),
+});
+async function askSaveRecipe() {
+  if (recipeBody.value.lines.length && p.value?.trackInventory) {
+    const r = await confirm({ title: 'Count ingredients instead?', message: `"${p.value.name}" will stop keeping stock of its own: each sale takes its ingredients off stock instead.`, confirmLabel: 'Save recipe' });
+    if (!r.confirmed) return;
+  }
+  saveRecipe.mutate(undefined);
+}
 const p = computed(() => product.data.value);
 const total = computed(() => p.value?.balances.reduce((s, b) => s + Number(b.quantity), 0) ?? 0);
 
@@ -114,7 +138,8 @@ const createVariants = useApiMutation(
               <dt>SKU</dt><dd class="mono">{{ p.sku }}</dd>
               <dt>Barcode</dt><dd class="mono">{{ p.barcode ?? '—' }}</dd>
               <dt>Type</dt><dd>{{ p.productType === 'service' ? 'Service' : 'Stock item' }}</dd>
-              <dt>Inventory</dt><dd>{{ p.trackInventory ? 'Tracked' : 'Not tracked' }}</dd>
+              <dt>Inventory</dt><dd>{{ p.trackInventory ? 'Tracked' : recipe.data.value?.lines.length ? 'Made from its recipe' : 'Not tracked' }}</dd>
+              <dt>At the till</dt><dd>{{ p.forSale === false ? 'Not sold (ingredient or supply)' : 'Sold' }}</dd>
               <template v-if="p.variantAttributes"><dt>Options</dt><dd>{{ Object.entries(p.variantAttributes).map(([k, v]) => `${k}: ${v}`).join(', ') }}</dd></template>
             </dl>
             <p v-if="p.description" class="desc">{{ p.description }}</p>
@@ -149,6 +174,28 @@ const createVariants = useApiMutation(
               <div class="actions-row">
                 <UiButton size="sm" @click="editingOptions = false">Cancel</UiButton>
                 <UiButton size="sm" variant="primary" :loading="saveOptions.isPending.value" @click="saveOptions.mutate(undefined)">Save</UiButton>
+              </div>
+            </div>
+          </UiCard>
+          <UiCard v-if="recipesOn && !p.hasVariants && !recipe.data.value?.usedAsIngredient && (recipe.data.value?.lines.length || session.can('recipes.manage'))" title="Recipe" description="What one unit uses. Each sale takes these off the store's stock.">
+            <template #actions>
+              <UiPermissionGate permission="recipes.manage"><UiButton v-if="!editingRecipe" size="sm" variant="ghost" :icon="Pencil" @click="startRecipe">{{ recipe.data.value?.lines.length ? 'Change' : 'Add' }}</UiButton></UiPermissionGate>
+            </template>
+            <template v-if="!editingRecipe">
+              <ul v-if="recipe.data.value?.lines.length" class="locs recipe">
+                <li v-for="l in recipe.data.value.lines" :key="l.ingredientId">
+                  <RouterLink :to="`/products/${l.ingredientId}`">{{ l.name }}</RouterLink>
+                  <span class="tabular">{{ formatQuantity(l.quantity) }}{{ l.unitCode ? ` ${l.unitCode}` : '' }}<span v-if="l.cost !== undefined" class="muted"> · {{ formatMoney(l.cost, session.currency) }}</span></span>
+                </li>
+                <li v-if="recipe.data.value.cost !== undefined"><strong>Cost of one</strong><strong class="tabular">{{ formatMoney(recipe.data.value.cost, session.currency) }}</strong></li>
+              </ul>
+              <p v-else class="muted none">None. Add one for drinks and dishes made to order, so their ingredients are counted.</p>
+            </template>
+            <div v-else class="ui-stack">
+              <IngredientsEditor v-model="recipeRows" :exclude-id="p.id" />
+              <div class="actions-row">
+                <UiButton size="sm" @click="editingRecipe = false">Cancel</UiButton>
+                <UiButton size="sm" variant="primary" :loading="saveRecipe.isPending.value" @click="askSaveRecipe">Save</UiButton>
               </div>
             </div>
           </UiCard>
@@ -194,6 +241,7 @@ const createVariants = useApiMutation(
 .locs { list-style: none; margin: 0; padding: 0; }
 .locs li { display: flex; justify-content: space-between; padding: 10px var(--space-5); border-bottom: 1px solid var(--border); }
 .locs li:last-child { border-bottom: 0; }
+.recipe li { padding: 8px 0; gap: var(--space-3); }
 .variant-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.2fr) auto; gap: var(--space-2); align-items: end; }
 @media (max-width: 720px) { .variant-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 </style>

@@ -13,6 +13,7 @@ import { auditRoutes } from './modules/audit/presentation/routes';
 import { businessRoutes } from './modules/routes';
 import { generateOpenApi } from './shared/openapi';
 import { monitoringStatus } from './shared/monitoring';
+import { telegramWebhook } from './modules/crm/presentation/telegram-webhook';
 
 export function createApp(deps: AppDependencies = {}) {
   registerModuleIntegrations();
@@ -33,6 +34,8 @@ export function createApp(deps: AppDependencies = {}) {
   api.use('/auth/*', rateLimit('auth'));
   api.on(['GET', 'POST'], '/auth/*', (c) => c.get('auth').handler(c.req.raw));
 
+  // Telegram calls this for each business's bot: public, checked with the bot's secret (CRM messages).
+  api.route('/', telegramWebhook);
   api.route('/', createIdentityRoutes(createBusinessOnboarding()));
   api.use('/platform/*', requireUser(), rateLimit('api'));
   api.route('/platform', platformRoutes);

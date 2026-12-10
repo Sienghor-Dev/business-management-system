@@ -11,6 +11,8 @@ export interface CartLineInput {
   unitPrice: string;
   discountAmount: string;
   discountPercent?: string;
+  /** Item options chosen, for promotions on options. */
+  options?: readonly { id: string; priceDelta: string }[];
 }
 
 /**
@@ -25,7 +27,7 @@ export function discountCart(
 ): { promos: AppliedPromotion[]; manual: string[]; lineDiscounts: string[]; orderDiscount: string; amountLeft: string } {
   const { decimals } = opts;
   const promos = applyPromotions(
-    lines.map((l) => ({ productId: l.productId, parentId: l.parentId, categoryId: l.categoryId, quantity: l.quantity, unitPrice: l.unitPrice })),
+    lines.map((l) => ({ productId: l.productId, parentId: l.parentId, categoryId: l.categoryId, quantity: l.quantity, unitPrice: l.unitPrice, options: l.options })),
     promotions,
     decimals,
   );

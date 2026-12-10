@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { currencyCode, isoDate, moneyString, nonNegativeMoney, optionalText, paginationQuery, positiveMoney, positiveQuantity, rateString, requiredText, uuid } from './common';
+import { currencyCode, isoDate, moneyString, nonNegativeMoney, optionalText, paginationQuery, positiveMoney, positiveQuantity, quantityString, rateString, requiredText, uuid } from './common';
 
 /** A percentage from 0 to 100 as a decimal string, e.g. "12.5". */
 const percentString = z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a percentage such as 10 or 12.5').refine((v) => Number(v) <= 100, { message: 'Cannot exceed 100%' });
@@ -29,6 +29,8 @@ export const offlineSaleInfo = z.object({
   ref: z.string().regex(/^OFF-[A-Z0-9]{2,12}-\d{1,8}$/, 'Offline receipt number such as OFF-K3F9-12'),
   soldAt: z.iso.datetime({ offset: true }),
   chargedTotal: nonNegativeMoney,
+  /** The cashier voided the sale on the device before it was sent: it is recorded, then voided at that time. */
+  voided: z.object({ reason: requiredText(300), at: z.iso.datetime({ offset: true }) }).optional(),
 });
 export type OfflineSaleInfo = z.infer<typeof offlineSaleInfo>;
 
@@ -52,6 +54,11 @@ export const completeSaleSchema = z.object({
   orderDiscountPercent: percentString.optional(),
   customerId: uuid.optional().nullable(),
   customerName: optionalText(160),
+  /**
+   * Offline only: a customer added on the device while offline, under the id the device gave them (`customerId`
+   * is the same id). The server adds them when the sale arrives, or uses the customer who already has the phone.
+   */
+  newCustomer: z.object({ id: uuid, name: requiredText(160), phone: optionalText(40) }).optional(),
   /** Loyalty points the customer uses on this sale (CRM & Loyalty); needs `customerId`. */
   redeemPoints: z.coerce.number().int().min(0).max(100_000_000).default(0),
   note: optionalText(500),
@@ -60,6 +67,13 @@ export const completeSaleSchema = z.object({
    * riel ($7 + 1,300 ៛). Defaults to riel when the business handles riel, otherwise the sale currency.
    */
   changeIn: z.union([currencyCode, z.literal('split')]).optional(),
+  /**
+   * Service charge (tables): leave out for the business's rule (on open bills, or on every sale); false takes
+   * it off (needs the discount permission), true adds it where the rule would not.
+   */
+  serviceCharge: z.boolean().optional(),
+  /** A tip on top of the total, in the sale currency; the payments cover total + tip. */
+  tip: nonNegativeMoney.default('0'),
   offline: offlineSaleInfo.optional(),
   payments: z
     .array(
@@ -76,7 +90,7 @@ export const completeSaleSchema = z.object({
 });
 export type CompleteSaleInput = z.infer<typeof completeSaleSchema>;
 
-export const quoteSaleSchema = completeSaleSchema.omit({ payments: true, offline: true }).extend({ payments: completeSaleSchema.shape.payments.optional() });
+export const quoteSaleSchema = completeSaleSchema.omit({ payments: true, offline: true, newCustomer: true }).extend({ payments: completeSaleSchema.shape.payments.optional() });
 
 /** A manager has checked a flagged offline sale. */
 export const offlineReviewSchema = z.object({ note: optionalText(500) });
@@ -90,9 +104,11 @@ export const promotionSchema = z
     description: optionalText(500),
     discountType: z.enum(['percent', 'amount']),
     discountValue: positiveMoney,
-    appliesTo: z.enum(['all', 'products', 'categories']).default('products'),
+    appliesTo: z.enum(['all', 'products', 'categories', 'options']).default('products'),
     productIds: z.array(uuid).max(500).default([]),
     categoryIds: z.array(uuid).max(200).default([]),
+    /** Item options (Pro): the discount comes off the price these options add ("free topping"). */
+    optionIds: z.array(uuid).max(200).default([]),
     startsOn: isoDate.optional().nullable(),
     endsOn: isoDate.optional().nullable(),
     maxTotalUnits: positiveQuantity.optional().nullable(),
@@ -104,17 +120,22 @@ export const promotionSchema = z
     if (v.startsOn && v.endsOn && v.endsOn < v.startsOn) ctx.addIssue({ code: 'custom', path: ['endsOn'], message: 'Ends before it starts' });
     if (v.appliesTo === 'products' && !v.productIds.length) ctx.addIssue({ code: 'custom', path: ['productIds'], message: 'Choose at least one product' });
     if (v.appliesTo === 'categories' && !v.categoryIds.length) ctx.addIssue({ code: 'custom', path: ['categoryIds'], message: 'Choose at least one category' });
+    if (v.appliesTo === 'options' && !v.optionIds.length) ctx.addIssue({ code: 'custom', path: ['optionIds'], message: 'Choose at least one option' });
   });
 export type PromotionInput = z.infer<typeof promotionSchema>;
 export const promotionStatusSchema = z.object({ status: z.enum(['active', 'paused', 'archived']) });
 
-export const voidSaleSchema = z.object({ reason: requiredText(300) });
+/** A void or refund done on the till while offline, sent later: when it happened. */
+const offlineReturnInfo = z.object({ at: z.iso.datetime({ offset: true }) });
+
+export const voidSaleSchema = z.object({ reason: requiredText(300), offline: offlineReturnInfo.optional() });
 
 export const refundSchema = z.object({
   reason: requiredText(300),
   restock: z.boolean().default(true),
   method: z.enum(paymentMethods).default('cash'),
   lines: z.array(z.object({ saleLineId: uuid, quantity: positiveQuantity })).min(1),
+  offline: offlineReturnInfo.optional(),
 });
 
 export const saleListQuery = paginationQuery.extend({
@@ -149,6 +170,8 @@ export const optionGroupSchema = z
           priceDelta: signedMoney.default('0'),
           isDefault: z.boolean().default(false),
           active: z.boolean().default(true),
+          /** Tax the item with this code when the option is chosen (e.g. "Take away"); none = the item's own. */
+          taxCodeId: uuid.nullable().optional(),
         }),
       )
       .min(1, 'Add at least one option')
@@ -173,6 +196,22 @@ export const productOptionGroupsSchema = z.object({ groupIds: z.array(uuid).max(
 /** Offer a group on every product in a category (and its sub-categories). */
 export const attachOptionGroupSchema = z.object({ categoryId: uuid });
 
+/** Recipes (Pro): the ingredients one unit of a product uses. An empty list removes the recipe. */
+export const recipeSchema = z.object({
+  lines: z
+    .array(z.object({ ingredientId: uuid, quantity: positiveQuantity }))
+    .max(50)
+    .refine((l) => new Set(l.map((x) => x.ingredientId)).size === l.length, { message: 'Each ingredient can appear once' }),
+});
+/** Ingredients an option adds (positive) or takes away (negative), per unit of the item. */
+export const optionIngredientsSchema = z.object({
+  lines: z
+    .array(z.object({ ingredientId: uuid, quantity: quantityString.refine((v) => Number(v) !== 0, { message: 'Cannot be zero' }) }))
+    .max(20)
+    .refine((l) => new Set(l.map((x) => x.ingredientId)).size === l.length, { message: 'Each ingredient can appear once' }),
+});
+export type RecipeInput = z.infer<typeof recipeSchema>;
+
 /** A table at a store (Advanced POS: tables and open bills). */
 export const diningTableSchema = z.object({
   locationId: uuid.optional(),
@@ -180,6 +219,25 @@ export const diningTableSchema = z.object({
   area: optionalText(60),
   sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
   active: z.boolean().default(true),
+  shape: z.enum(['square', 'round']).optional(),
+  seats: z.coerce.number().int().min(1).max(99).optional().nullable(),
+});
+/** Floor plan: where each table sits on its area's grid (posX/posY null takes it off the plan). */
+export const FLOOR_COLUMNS = 24;
+export const FLOOR_ROWS = 16;
+export const diningTableLayoutSchema = z.object({
+  tables: z
+    .array(
+      z.object({
+        id: uuid,
+        posX: z.number().int().min(0).max(FLOOR_COLUMNS - 1).nullable(),
+        posY: z.number().int().min(0).max(FLOOR_ROWS - 1).nullable(),
+        width: z.number().int().min(1).max(8).default(2),
+        height: z.number().int().min(1).max(8).default(2),
+        shape: z.enum(['square', 'round']).default('square'),
+      }),
+    )
+    .max(500),
 });
 /** "Add tables 1 to 12 in Inside" (names get an optional prefix: "T1"…"T12"). */
 export const diningTableBulkSchema = z
@@ -205,6 +263,8 @@ export const openOrderCreateSchema = z
   .refine((v) => !!v.tableId || !!v.name, { message: 'Choose a table or give the bill a name', path: ['name'] });
 export const openOrderLinesSchema = z.object({ version: z.coerce.number().int().min(1), lines: z.array(openOrderLineInput).max(300) });
 export const openOrderMoveSchema = z.object({ version: z.coerce.number().int().min(1), tableId: uuid.nullable(), name: optionalText(60) });
+/** Move every item of this bill onto another open bill of the store (both at the versions the till shows). */
+export const openOrderMergeSchema = z.object({ version: z.coerce.number().int().min(1), intoId: uuid, intoVersion: z.coerce.number().int().min(1) });
 export const openOrderCancelSchema = z.object({ version: z.coerce.number().int().min(1), reason: optionalText(300) });
 export const openOrderListQuery = z.object({ locationId: uuid.optional() });
 export const cancelledOrderListQuery = paginationQuery.extend({ from: isoDate.optional(), to: isoDate.optional() });
@@ -215,6 +275,13 @@ export const kitchenStationSchema = z.object({
   name: requiredText(40),
   categoryIds: z.array(uuid).max(200).default([]),
   sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
+  /** Shown on a kitchen screen instead of printed. */
+  display: z.boolean().default(false),
+});
+/** A kitchen screen: the stations it shows (comma-separated ids). */
+export const kitchenDisplayQuery = z.object({
+  stationIds: z.string().max(800).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)).pipe(z.array(uuid).min(1).max(20)),
+  locationId: uuid.optional(),
 });
 /** A device collects the waiting tickets of the stations it prints for. */
 export const kitchenClaimSchema = z.object({ stationIds: z.array(uuid).min(1).max(20), locationId: uuid.optional() });

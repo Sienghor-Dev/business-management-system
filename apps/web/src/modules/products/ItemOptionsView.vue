@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { ArrowDown, ArrowUp, FolderPlus, ListChecks, Pencil, Plus, Trash2 } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, CookingPot, FolderPlus, ListChecks, Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiCurrencyInput, UiEmptyState, UiFormField, UiModal, UiNumberInput, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiSwitch, UiTextInput, formatMoney, useConfirm } from '@bms/ui';
 import { api } from '@/app/api';
 import { fieldErrors, useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
-import type { Category, OptionGroup } from '@/app/types';
+import type { Category, OptionGroup, RecipeLine } from '@/app/types';
+import IngredientsEditor, { type IngredientRow } from './recipes/IngredientsEditor.vue';
 
 /** Item options (Advanced POS): choices such as Size or Toppings, offered on products at the till. */
 const session = useSession();
@@ -18,23 +19,31 @@ const categoryOptions = computed(() => {
   return walk(null, 0);
 });
 
+// Tax by option (with the tax engine): an option such as "Take away" can tax the item with another code.
+const taxOn = computed(() => session.hasFeature('tax.engine') && session.can(['tax.view', 'tax.manage']));
+const tax = useApiQuery(['finance', 'tax'], () => api.get<{ data: { profile: { vatRegistered?: boolean } | null; codes: { id: string; code: string; name: string; appliesTo: string; active: boolean }[] } }>('/finance/tax').then((r) => r.data), { enabled: () => taxOn.value });
+const taxCodes = computed(() => (tax.data.value?.profile?.vatRegistered ? tax.data.value.codes.filter((c) => c.active && c.appliesTo !== 'purchases') : []));
+const taxColumn = computed(() => taxCodes.value.length > 0 || form.options.some((r) => r.taxCodeId));
+const taxOptions = computed(() => [{ value: '', label: "Item's own" }, ...taxCodes.value.map((c) => ({ value: c.id, label: c.code }))]);
+const taxName = (id: string | null | undefined) => (id ? (tax.data.value?.codes.find((c) => c.id === id)?.code ?? 'other tax') : '');
+
 const price = (v: string) => (Number(v) === 0 ? '' : `${Number(v) > 0 ? '+' : '−'}${formatMoney(String(Math.abs(Number(v))), session.currency)}`);
 const ruleOf = (g: { minSelect: number; maxSelect: number }) =>
   g.minSelect === 1 && g.maxSelect === 1 ? 'Choose 1' : g.minSelect === 0 && g.maxSelect === 1 ? 'Choose 1 or none' : g.minSelect === 0 ? `Up to ${g.maxSelect}` : `${g.minSelect} to ${g.maxSelect}`;
 
 // Create / edit a group. The rule is picked from plain choices; "several" shows the numbers.
 type Rule = 'one' | 'optional' | 'several';
-interface Row { id?: string; name: string; priceDelta: string; isDefault: boolean; active: boolean }
+interface Row { id?: string; name: string; priceDelta: string; isDefault: boolean; active: boolean; taxCodeId: string }
 const open = ref(false);
 const editingId = ref<string | null>(null);
 const form = reactive({ name: '', rule: 'one' as Rule, min: '0', max: '3', active: true, options: [] as Row[] });
-const blankRow = (): Row => ({ name: '', priceDelta: '', isDefault: false, active: true });
+const blankRow = (): Row => ({ name: '', priceDelta: '', isDefault: false, active: true, taxCodeId: '' });
 function edit(g?: OptionGroup) {
   editingId.value = g?.id ?? null;
   const rule: Rule = !g || (g.minSelect === 1 && g.maxSelect === 1) ? 'one' : g.minSelect === 0 && g.maxSelect === 1 ? 'optional' : 'several';
   Object.assign(form, {
     name: g?.name ?? '', rule, min: String(g?.minSelect ?? 0), max: String(g && rule === 'several' ? g.maxSelect : 3), active: g?.active ?? true,
-    options: g ? g.options.map((o) => ({ id: o.id, name: o.name, priceDelta: Number(o.priceDelta) ? String(Number(o.priceDelta)) : '', isDefault: o.isDefault, active: o.active })) : [blankRow(), blankRow()],
+    options: g ? g.options.map((o) => ({ id: o.id, name: o.name, priceDelta: Number(o.priceDelta) ? String(Number(o.priceDelta)) : '', isDefault: o.isDefault, active: o.active, taxCodeId: o.taxCodeId ?? '' })) : [blankRow(), blankRow()],
   });
   open.value = true;
 }
@@ -52,7 +61,7 @@ const body = computed(() => ({
   minSelect: form.rule === 'one' ? 1 : form.rule === 'optional' ? 0 : Number(form.min || 0),
   maxSelect: form.rule === 'several' ? Number(form.max || 1) : 1,
   active: form.active,
-  options: form.options.filter((r) => r.name.trim()).map((r) => ({ ...(r.id ? { id: r.id } : {}), name: r.name.trim(), priceDelta: r.priceDelta || '0', isDefault: r.isDefault, active: r.active })),
+  options: form.options.filter((r) => r.name.trim()).map((r) => ({ ...(r.id ? { id: r.id } : {}), name: r.name.trim(), priceDelta: r.priceDelta || '0', isDefault: r.isDefault, active: r.active, taxCodeId: r.taxCodeId || null })),
 }));
 const save = useApiMutation(() => (editingId.value ? api.put(`/option-groups/${editingId.value}`, body.value) : api.post('/option-groups', body.value)), {
   success: 'Options saved',
@@ -66,6 +75,30 @@ async function askRemove(g: OptionGroup) {
   const r = await confirm({ title: `Delete "${g.name}"?`, message: `It is taken off ${g.productCount} product${g.productCount === 1 ? '' : 's'}. Past sales keep the options they were sold with.`, confirmLabel: 'Delete', tone: 'danger' });
   if (r.confirmed) remove.mutate(g.id);
 }
+
+// Recipes (Pro): ingredients each option adds ("Large: +0.1 L milk") or swaps ("Oat: −0.2 L milk, +0.2 L oat milk").
+const recipesOn = computed(() => session.hasFeature('pos_advanced.recipes'));
+const ingGroup = ref<OptionGroup | null>(null);
+const ingRows = ref<Record<string, IngredientRow[]>>({});
+const ingLoading = ref(false);
+async function editIngredients(g: OptionGroup) {
+  ingGroup.value = g;
+  ingLoading.value = true;
+  ingRows.value = {};
+  try {
+    const current = (await api.get<{ data: Record<string, RecipeLine[]> }>(`/option-groups/${g.id}/ingredients`)).data;
+    ingRows.value = Object.fromEntries(g.options.map((o) => [o.id, (current[o.id] ?? []).map((l) => ({ ingredientId: l.ingredientId, quantity: l.quantity }))]));
+  } finally {
+    ingLoading.value = false;
+  }
+}
+const linesOf = (rows: IngredientRow[]) => rows.filter((r) => r.ingredientId && Number(r.quantity) !== 0).map((r) => ({ ingredientId: r.ingredientId, quantity: r.quantity }));
+const saveIngredients = useApiMutation(
+  async () => {
+    for (const [optionId, rows] of Object.entries(ingRows.value)) await api.put(`/options/${optionId}/ingredients`, { lines: linesOf(rows) });
+  },
+  { success: 'Ingredients saved', invalidate: [['recipe']], onSuccess: () => (ingGroup.value = null) },
+);
 
 // Offer a group on a whole category (and its sub-categories).
 const attaching = ref<OptionGroup | null>(null);
@@ -100,13 +133,18 @@ const attach = useApiMutation(() => api.post<{ data: { added: number } }>(`/opti
         <template #actions>
           <UiPermissionGate permission="options.manage">
             <UiButton size="sm" variant="ghost" :icon="FolderPlus" @click="attaching = g; attachCategory = null">Add to category</UiButton>
+          </UiPermissionGate>
+          <UiPermissionGate v-if="recipesOn" permission="recipes.manage">
+            <UiButton size="sm" variant="ghost" :icon="CookingPot" @click="editIngredients(g)">Ingredients</UiButton>
+          </UiPermissionGate>
+          <UiPermissionGate permission="options.manage">
             <UiButton size="sm" variant="ghost" icon-only :icon="Pencil" :label="`Edit ${g.name}`" @click="edit(g)" />
             <UiButton size="sm" variant="ghost" icon-only :icon="Trash2" :label="`Delete ${g.name}`" @click="askRemove(g)" />
           </UiPermissionGate>
         </template>
         <div class="chips">
           <span v-for="o in g.options" :key="o.id" class="chip" :class="{ off: !o.active }">
-            {{ o.name }}<span v-if="price(o.priceDelta)" class="chip__price tabular">{{ price(o.priceDelta) }}</span><span v-if="o.isDefault" class="chip__tag">default</span><span v-if="!o.active" class="chip__tag">hidden</span>
+            {{ o.name }}<span v-if="price(o.priceDelta)" class="chip__price tabular">{{ price(o.priceDelta) }}</span><span v-if="o.isDefault" class="chip__tag">default</span><span v-if="o.taxCodeId" class="chip__tag">{{ taxName(o.taxCodeId) }}</span><span v-if="!o.active" class="chip__tag">hidden</span>
           </span>
         </div>
         <p class="used">On {{ g.productCount }} product{{ g.productCount === 1 ? '' : 's' }}<template v-if="!g.productCount"> — add it to a category, or to a product from its page</template></p>
@@ -129,10 +167,11 @@ const attach = useApiMutation(() => api.post<{ data: { added: number } }>(`/opti
         </div>
         <fieldset class="rows">
           <legend>Options</legend>
-          <div class="row row--head" aria-hidden="true"><span>Name</span><span>Price change</span><span>Default</span><span>Shown</span><span /></div>
-          <div v-for="(r, i) in form.options" :key="i" class="row">
+          <div class="row row--head" :class="{ 'row--tax': taxColumn }" aria-hidden="true"><span>Name</span><span>Price change</span><span v-if="taxColumn">Tax</span><span>Default</span><span>Shown</span><span /></div>
+          <div v-for="(r, i) in form.options" :key="i" class="row" :class="{ 'row--tax': taxColumn }">
             <UiTextInput v-model="r.name" :aria-label="`Option ${i + 1} name`" placeholder="Large" />
             <UiCurrencyInput v-model="r.priceDelta" :currency="session.currency" allow-negative :aria-label="`Option ${i + 1} price change`" placeholder="0" />
+            <UiSelect v-if="taxColumn" v-model="r.taxCodeId" :options="taxOptions" :aria-label="`Option ${i + 1} tax`" />
             <UiCheckbox :model-value="r.isDefault" :aria-label="`Option ${i + 1} chosen by default`" @update:model-value="(v: boolean) => setDefault(r, v)" />
             <UiCheckbox v-model="r.active" :aria-label="`Option ${i + 1} shown at the till`" />
             <span class="row__act">
@@ -149,6 +188,20 @@ const attach = useApiMutation(() => api.post<{ data: { added: number } }>(`/opti
       <template #footer>
         <UiButton @click="open = false">Cancel</UiButton>
         <UiButton variant="primary" type="submit" form="og-form" :loading="save.isPending.value" :disabled="!form.name.trim() || !body.options.length">Save</UiButton>
+      </template>
+    </UiModal>
+
+    <UiModal :open="!!ingGroup" :title="`Ingredients for ${ingGroup?.name ?? ''}`" description="What each choice adds to the product's recipe, per item. Use a minus to take something out, e.g. oat milk: −0.2 milk and +0.2 oat milk." size="lg" @update:open="(v) => !v && (ingGroup = null)">
+      <UiSkeleton v-if="ingLoading" :lines="4" />
+      <div v-else class="ui-stack">
+        <section v-for="o in ingGroup?.options ?? []" :key="o.id" class="ing-opt">
+          <h3 class="ing-opt__name">{{ o.name }}</h3>
+          <IngredientsEditor v-if="ingRows[o.id]" v-model="ingRows[o.id]!" allow-negative label="Add or take out an ingredient" />
+        </section>
+      </div>
+      <template #footer>
+        <UiButton @click="ingGroup = null">Cancel</UiButton>
+        <UiButton variant="primary" :loading="saveIngredients.isPending.value" :disabled="ingLoading" @click="saveIngredients.mutate(undefined)">Save</UiButton>
       </template>
     </UiModal>
 
@@ -180,8 +233,12 @@ const attach = useApiMutation(() => api.post<{ data: { added: number } }>(`/opti
 .rows { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .rows legend { font-weight: var(--weight-medium); margin-bottom: var(--space-2); }
 .row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) 64px 56px 104px; gap: var(--space-2); align-items: center; }
+.row--tax { grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 64px 56px 104px; }
 .row--head { font-size: var(--text-xs, 12px); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .row__act { display: inline-flex; }
+.ing-opt { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+.ing-opt:last-child { border-bottom: 0; }
+.ing-opt__name { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold, 600); }
 .err { margin: 0; color: var(--danger-text); font-size: var(--text-sm); }
 @media (max-width: 640px) {
   .row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

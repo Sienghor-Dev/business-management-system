@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { Cable, ChefHat, Plus, Printer, Usb, Vault } from 'lucide-vue-next';
+import { Cable, ChefHat, Monitor, Plus, Printer, Scale, Usb, Vault } from 'lucide-vue-next';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiEmptyState, UiFormField, UiModal, UiPageHeader, UiSelect, UiSkeleton, UiStatusBadge, UiSwitch, UiTabs, UiTextInput, useConfirm, useToast } from '@bms/ui';
 import { api, errorMessage } from '@/app/api';
 import { fieldErrors, useApiMutation, useApiQuery } from '@/app/query';
@@ -10,6 +10,7 @@ import type { PaperWidth } from './escpos';
 import { usePrinters, type AutoPrint, type PrinterSetup } from './printers';
 import { chooseSerial, chooseUsb, serialSupported, usbSupported, type PrinterRef } from './transport';
 import OpenDrawerModal from './OpenDrawerModal.vue';
+import { chooseScale, readWeight, scaleSupported } from './scale';
 
 /**
  * Printers and cash drawer (Advanced POS). This device: its receipt printer, drawer and the stations it prints
@@ -86,6 +87,33 @@ async function connectStation(st: KitchenStation, kind: 'usb' | 'serial') {
 }
 const own = (id: string) => s.value.kitchen[id] as PrinterSetup;
 
+// Scale on this device
+const scaleOk = scaleSupported();
+const baudOptions = [2400, 4800, 9600, 19200].map((b) => ({ value: b, label: `${b} baud` }));
+const requestOptions = [{ value: 'W', label: 'Asks for it ("W")' }, { value: '', label: 'Sends it all the time' }];
+async function connectScale() {
+  try {
+    s.value.scale = await chooseScale(s.value.scale?.baudRate ?? 9600);
+    toast.success('Scale connected', s.value.scale.name);
+  } catch (e) {
+    if ((e as Error)?.name !== 'NotFoundError') toast.error('Scale not connected', errorMessage(e));
+  }
+}
+const reading = ref<string | null>(null);
+const weighing = ref(false);
+async function testScale() {
+  weighing.value = true;
+  try {
+    const w = await readWeight(s.value.scale!);
+    reading.value = `${(w.grams / 1000).toFixed(3)} kg`;
+  } catch (e) {
+    reading.value = null;
+    toast.error('No weight', errorMessage(e));
+  } finally {
+    weighing.value = false;
+  }
+}
+
 // Kitchen tickets
 const tickets = useApiQuery(['kitchen-tickets'], () => api.get<{ data: { tickets: KitchenTicket[] } }>('/kitchen-tickets').then((r) => r.data.tickets), {
   enabled: () => tab.value === 'tickets',
@@ -95,6 +123,7 @@ const reprint = useApiMutation((t: KitchenTicket) => api.post(`/kitchen-tickets/
   success: 'It prints again on its station’s printer',
   invalidate: [['kitchen-tickets']],
 });
+const screenIds = computed(() => new Set((stations.data.value ?? []).filter((x) => x.display).map((x) => x.id)));
 const time = (iso: string) => new Intl.DateTimeFormat('en-GB', { timeZone: session.timezone, hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 const qty = (q: string) => Number(q).toLocaleString();
 
@@ -103,10 +132,10 @@ const categories = useApiQuery(['categories'], () => api.get<{ data: Category[] 
 const catName = computed(() => new Map((categories.data.value ?? []).map((c) => [c.id, c.name])));
 const stOpen = ref(false);
 const stEditing = ref<KitchenStation | null>(null);
-const stForm = reactive({ name: '', categoryIds: [] as string[] });
+const stForm = reactive({ name: '', categoryIds: [] as string[], display: false });
 function editStation(st?: KitchenStation) {
   stEditing.value = st ?? null;
-  Object.assign(stForm, { name: st?.name ?? '', categoryIds: [...(st?.categoryIds ?? [])] });
+  Object.assign(stForm, { name: st?.name ?? '', categoryIds: [...(st?.categoryIds ?? [])], display: !!st?.display });
   stOpen.value = true;
 }
 const toggleCat = (id: string, on: boolean) => (stForm.categoryIds = on ? [...stForm.categoryIds, id] : stForm.categoryIds.filter((c) => c !== id));
@@ -124,7 +153,7 @@ async function askRemoveStation() {
 </script>
 <template>
   <div class="page page--narrow">
-    <UiPageHeader title="Printers" description="Receipts print straight to a USB receipt printer, the drawer opens on cash sales, and orders print in the kitchen and at the bar." />
+    <UiPageHeader title="Printers" description="Receipts print straight to a USB receipt printer, the drawer opens on cash sales, orders print in the kitchen or show on a kitchen screen, and a scale weighs items." />
     <UiTabs v-model="tab" :tabs="tabs" class="tabs" />
 
     <template v-if="tab === 'device'">
@@ -165,8 +194,9 @@ async function askRemoveStation() {
           <ul v-else class="stations">
             <li v-for="st in stations.data.value" :key="st.id" class="station">
               <div class="station__name"><ChefHat aria-hidden="true" /><strong>{{ st.name }}</strong></div>
-              <UiSelect :model-value="where(st.id)" :options="whereOptions" :aria-label="`Where ${st.name} tickets print`" @update:model-value="(v) => setWhere(st, String(v))" />
-              <div v-if="where(st.id) === 'own'" class="station__own">
+              <span v-if="st.display" class="muted small-inline"><Monitor aria-hidden="true" class="ico" /> On the kitchen screen</span>
+              <UiSelect v-else :model-value="where(st.id)" :options="whereOptions" :aria-label="`Where ${st.name} tickets print`" @update:model-value="(v) => setWhere(st, String(v))" />
+              <div v-if="!st.display && where(st.id) === 'own'" class="station__own">
                 <span class="muted">{{ own(st.id).ref.name }}</span>
                 <UiSelect v-model="own(st.id).paper" :options="paperOptions" :aria-label="`${st.name} paper`" />
                 <UiButton size="sm" @click="printers.printTest(own(st.id))">Test</UiButton>
@@ -175,6 +205,27 @@ async function askRemoveStation() {
           </ul>
           <p v-if="printers.kitchenError.value" class="err" role="alert">Kitchen printing paused: {{ printers.kitchenError.value }}</p>
           <p v-else-if="printers.kitchenPrinted.value" class="muted small">{{ printers.kitchenPrinted.value }} ticket{{ printers.kitchenPrinted.value === 1 ? '' : 's' }} printed here since the app opened.</p>
+          <p v-if="stations.data.value?.some((x) => x.display) && session.can('kitchen.display')" class="small"><RouterLink to="/kitchen">Open the kitchen screen</RouterLink> on the kitchen's tablet or screen.</p>
+        </UiCard>
+
+        <UiCard title="Scale" description="Items sold by weight (kg, g, lb) are weighed when added at the till. Most shop scales connect with a serial or USB-serial cable.">
+          <div v-if="s.scale" class="printer">
+            <div class="printer__name"><Scale aria-hidden="true" /><strong>{{ s.scale.name }}</strong><UiStatusBadge tone="success" label="Connected" dot /></div>
+            <div class="form-grid">
+              <UiFormField label="Speed" hint="As set on the scale"><template #default="{ id }"><UiSelect :id="id" v-model="s.scale.baudRate" :options="baudOptions" /></template></UiFormField>
+              <UiFormField label="The weight"><template #default="{ id }"><UiSelect :id="id" v-model="s.scale.request" :options="requestOptions" /></template></UiFormField>
+            </div>
+            <div class="actions">
+              <UiButton :icon="Scale" :loading="weighing" @click="testScale">Read the weight</UiButton>
+              <strong v-if="reading" class="tabular" role="status">{{ reading }}</strong>
+              <UiButton variant="ghost" class="danger-text" @click="s.scale = null">Remove</UiButton>
+            </div>
+          </div>
+          <div v-else class="none">
+            <p class="muted">No scale on this device: weights are typed in.</p>
+            <div v-if="scaleOk" class="actions"><UiButton :icon="Cable" @click="connectScale">Connect a scale</UiButton></div>
+            <p v-else class="hint">Open the app in Chrome or Edge on a computer to read a scale.</p>
+          </div>
         </UiCard>
       </div>
     </template>
@@ -191,8 +242,8 @@ async function askRemoveStation() {
               <strong>{{ t.label }}</strong>
               <span class="muted">{{ t.stationName }} · {{ time(t.createdAt) }}</span>
               <UiStatusBadge v-if="t.kind === 'void'" tone="danger" label="Void" />
-              <UiStatusBadge :tone="t.status === 'printed' ? 'success' : 'warning'" :label="t.status === 'printed' ? `Printed ${time(t.printedAt!)}` : 'Waiting for its printer'" dot />
-              <UiButton size="sm" variant="ghost" class="tk__again" :loading="reprint.isPending.value && reprint.variables.value?.id === t.id" :disabled="!t.stationId" @click="reprint.mutate(t)">Print again</UiButton>
+              <UiStatusBadge :tone="t.status === 'pending' ? 'warning' : 'success'" :label="t.status === 'printed' ? `Printed ${time(t.printedAt!)}` : t.status === 'bumped' ? `Done ${time(t.bumpedAt!)}` : screenIds.has(t.stationId ?? '') ? 'On the kitchen screen' : 'Waiting for its printer'" dot />
+              <UiButton size="sm" variant="ghost" class="tk__again" :loading="reprint.isPending.value && reprint.variables.value?.id === t.id" :disabled="!t.stationId" @click="reprint.mutate(t)">{{ screenIds.has(t.stationId ?? '') ? 'Show again' : 'Print again' }}</UiButton>
             </div>
             <ul class="tk__items">
               <li v-for="i in t.items" :key="i.key">
@@ -216,6 +267,7 @@ async function askRemoveStation() {
             <div class="tk__head">
               <strong>{{ st.name }}</strong>
               <span class="muted">{{ st.categoryIds.length ? st.categoryIds.map((c) => catName.get(c) ?? 'Deleted category').join(', ') : 'No categories: prints nothing' }}</span>
+              <UiStatusBadge v-if="st.display" tone="info" label="Kitchen screen" />
               <UiButton size="sm" variant="ghost" class="tk__again" @click="editStation(st)">Edit</UiButton>
             </div>
           </li>
@@ -231,6 +283,7 @@ async function askRemoveStation() {
           <p v-if="!categories.data.value?.length" class="muted small">No categories yet: add them under Stock → Categories.</p>
           <UiCheckbox v-for="c in categories.data.value ?? []" :key="c.id" :model-value="stForm.categoryIds.includes(c.id)" :label="c.name" @update:model-value="(v) => toggleCat(c.id, v)" />
         </fieldset>
+        <UiSwitch v-model="stForm.display" label="Show on a kitchen screen" description="Orders appear on a tablet or screen in the kitchen, and cooks tap them when done, instead of printing." />
       </form>
       <template #footer>
         <UiButton v-if="stEditing" class="danger-left" variant="ghost" :loading="removeStation.isPending.value" @click="askRemoveStation">Delete</UiButton>
@@ -271,4 +324,6 @@ async function askRemoveStation() {
 .danger-left { margin-right: auto; color: var(--danger-text); }
 .danger-text { color: var(--danger-text); }
 .pad { padding: var(--space-5); }
+.small-inline { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.ico { width: 16px; height: 16px; }
 </style>

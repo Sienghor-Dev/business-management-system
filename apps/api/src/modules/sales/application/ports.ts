@@ -1,3 +1,4 @@
+import type { TelegramApi } from '../../../shared/telegram';
 import type { DbExecutor } from '@bms/database';
 import type { ServiceScope } from '../../../shared/context';
 
@@ -35,6 +36,30 @@ export interface LoyaltyProgram {
   /** The customer's points; `lock` holds the customer row until the sale's transaction ends. */
   balance(tx: DbExecutor, scope: ServiceScope, customerId: string, opts: { lock: boolean }): Promise<number | null>;
 }
+/** Customers — implemented by CRM: one added on a till while offline, created when its sale arrives. */
+export interface CustomerDirectory {
+  /**
+   * The customer for an offline-added one: the existing customer with that id, else the one who already has
+   * the phone number, else a new customer under that id.
+   */
+  ensure(tx: DbExecutor, scope: ServiceScope, c: { id: string; name: string; phone: string | null }): Promise<{ id: string; name: string; created: boolean }>;
+}
+let customers: CustomerDirectory | null = null;
+export const registerCustomerDirectory = (d: CustomerDirectory) => {
+  customers = d;
+};
+export const getCustomerDirectory = () => customers;
+
+/** Messages to customers — implemented by CRM (Telegram). */
+export interface CustomerMessenger {
+  sendTo(scope: ServiceScope, deps: { telegram: TelegramApi; serverSecret: string; appUrl: string }, customerId: string, text: string, label: string): Promise<{ sent: boolean }>;
+}
+let messenger: CustomerMessenger | null = null;
+export const registerCustomerMessenger = (m: CustomerMessenger) => {
+  messenger = m;
+};
+export const getCustomerMessenger = () => messenger;
+
 let loyalty: LoyaltyProgram | null = null;
 export const registerLoyaltyProgram = (p: LoyaltyProgram) => {
   loyalty = p;

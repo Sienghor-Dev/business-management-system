@@ -11,16 +11,17 @@ import type { Customer, CustomerListItem } from '@/app/types';
  * The customer at the till: search by name or phone, add a new one without leaving the sale, or just put
  * a name on this receipt (a walk-in, no profile).
  */
-export interface PickedCustomer { id: string; name: string; phone: string | null; loyaltyPoints: number }
+export interface PickedCustomer { id: string; name: string; phone: string | null; loyaltyPoints: number; /** Added on this device while offline: sent with the sale. */ isNew?: boolean }
 const model = defineModel<PickedCustomer | null>({ required: true });
 const walkInName = defineModel<string>('name', { default: '' });
 const props = defineProps<{
   showPoints?: boolean;
-  /** Offline selling: search these saved customers on the device instead of the server (no adding). */
-  offlineCustomers?: { id: string; name: string; phone: string | null; loyaltyPoints: number }[] | null;
+  /** Offline selling: search these saved customers on the device instead of the server; one added goes to `addedOffline`. */
+  offlineCustomers?: PickedCustomer[] | null;
 }>();
+const emit = defineEmits<{ addedOffline: [customer: PickedCustomer] }>();
 const session = useSession();
-const canAdd = computed(() => !props.offlineCustomers && session.can(['customers.create', 'customers.manage']));
+const canAdd = computed(() => session.can(['customers.create', 'customers.manage']));
 
 const text = ref('');
 const debounced = ref('');
@@ -39,7 +40,7 @@ const results = useApiQuery(
   { enabled: () => debounced.value.length > 0 && !props.offlineCustomers, keepPrevious: true },
 );
 const digits = (v: string) => v.replace(/\D/g, '');
-type Option = { id: string; name: string; phone: string | null; email?: string | null; loyaltyPoints: number };
+type Option = { id: string; name: string; phone: string | null; email?: string | null; loyaltyPoints: number; isNew?: boolean };
 const items = computed<Option[]>(() => {
   if (!props.offlineCustomers) return results.data.value ?? [];
   const q = debounced.value.toLowerCase();
@@ -52,7 +53,7 @@ const nameIndex = computed(() => items.value.length + (canAdd.value ? 1 : 0));
 const optionCount = computed(() => nameIndex.value + 1);
 
 function choose(c: Option | CustomerListItem | Customer) {
-  model.value = { id: c.id, name: c.name, phone: c.phone, loyaltyPoints: c.loyaltyPoints };
+  model.value = { id: c.id, name: c.name, phone: c.phone, loyaltyPoints: c.loyaltyPoints, ...('isNew' in c && c.isNew ? { isNew: true } : {}) };
   walkInName.value = '';
   text.value = '';
   open.value = false;
@@ -84,10 +85,28 @@ function startAdd() {
   open.value = false;
   adding.value = true;
 }
+/**
+ * Offline: the customer gets their id on this device and is added on the server with their first sale
+ * (or matched to the customer who already has the phone number).
+ */
+function addOffline() {
+  const phone = draft.phone.trim() || null;
+  const key = digits(phone ?? '');
+  const taken = key ? props.offlineCustomers!.find((c) => digits(c.phone ?? '') === key) : null;
+  if (taken) {
+    addError.value = `${phone} already belongs to ${taken.name}`;
+    return;
+  }
+  const c: PickedCustomer = { id: crypto.randomUUID(), name: draft.name.trim(), phone, loyaltyPoints: 0, isNew: true };
+  emit('addedOffline', c);
+  choose(c);
+  adding.value = false;
+}
 async function saveNew() {
   saving.value = true;
   addError.value = null;
   try {
+    if (props.offlineCustomers) return addOffline();
     const c = (await api.post<{ data: Customer }>('/customers', { name: draft.name.trim(), phone: draft.phone.trim() || null })).data;
     choose(c);
     adding.value = false;
@@ -143,7 +162,7 @@ async function saveNew() {
       </ul>
     </template>
 
-    <UiModal v-model:open="adding" title="New customer" description="Saved to Customers; you can add more details there later." size="sm">
+    <UiModal v-model:open="adding" title="New customer" :description="props.offlineCustomers ? 'Offline: saved to Customers with this sale when the connection returns.' : 'Saved to Customers; you can add more details there later.'" size="sm">
       <form id="quick-customer" class="ui-stack" @submit.prevent="saveNew">
         <UiFormField label="Name" required><template #default="{ id }"><UiTextInput :id="id" v-model="draft.name" :autofocus="!draft.name" /></template></UiFormField>
         <UiFormField label="Phone" :error="addError"><template #default="{ id }"><UiTextInput :id="id" v-model="draft.phone" type="tel" inputmode="tel" /></template></UiFormField>

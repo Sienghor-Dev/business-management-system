@@ -5,9 +5,12 @@ import { rowsOf } from '../../../shared/sequences';
 
 const { diningTables, openOrders, openOrderLines } = tables;
 
-export interface TableRow { id: string; locationId: string; name: string; area: string; sortOrder: number; active: boolean }
+export interface TableRow {
+  id: string; locationId: string; name: string; area: string; sortOrder: number; active: boolean;
+  posX: number | null; posY: number | null; width: number; height: number; shape: 'square' | 'round'; seats: number | null;
+}
 export interface OrderRow {
-  id: string; locationId: string; tableId: string | null; tableName: string | null; name: string | null; status: 'open' | 'paid' | 'cancelled';
+  id: string; locationId: string; tableId: string | null; tableName: string | null; name: string | null; status: 'open' | 'paid' | 'cancelled' | 'merged';
   version: number; total: string; itemCount: string; openedBy: string; createdAt: Date; updatedAt: Date; closedAt: Date | null; cancelReason: string | null;
 }
 export interface OrderLineRow {
@@ -26,7 +29,10 @@ export class OpenOrderRepository extends TenantRepository {
   // Tables
   async tables(locationId?: string): Promise<TableRow[]> {
     return this.db
-      .select({ id: diningTables.id, locationId: diningTables.locationId, name: diningTables.name, area: diningTables.area, sortOrder: diningTables.sortOrder, active: diningTables.active })
+      .select({
+        id: diningTables.id, locationId: diningTables.locationId, name: diningTables.name, area: diningTables.area, sortOrder: diningTables.sortOrder, active: diningTables.active,
+        posX: diningTables.posX, posY: diningTables.posY, width: diningTables.width, height: diningTables.height, shape: diningTables.shape, seats: diningTables.seats,
+      })
       .from(diningTables)
       .where(and(eq(diningTables.organizationId, this.organizationId), locationId ? eq(diningTables.locationId, locationId) : undefined))
       .orderBy(asc(diningTables.area), asc(diningTables.sortOrder), asc(sql`length(${diningTables.name})`), asc(diningTables.name));
@@ -45,12 +51,12 @@ export class OpenOrderRepository extends TenantRepository {
     return Number(row?.n ?? 0);
   }
 
-  async insertTables(rows: { locationId: string; name: string; area: string; sortOrder: number; active: boolean }[]) {
+  async insertTables(rows: { locationId: string; name: string; area: string; sortOrder: number; active: boolean; shape?: 'square' | 'round'; seats?: number | null }[]) {
     if (!rows.length) return [];
     return this.db.insert(diningTables).values(rows.map((r) => ({ ...r, organizationId: this.organizationId }))).returning({ id: diningTables.id });
   }
 
-  async updateTable(id: string, patch: Partial<{ name: string; area: string; sortOrder: number; active: boolean }>) {
+  async updateTable(id: string, patch: Partial<{ name: string; area: string; sortOrder: number; active: boolean; posX: number | null; posY: number | null; width: number; height: number; shape: 'square' | 'round'; seats: number | null }>) {
     await this.db.update(diningTables).set({ ...patch, updatedAt: new Date() }).where(and(eq(diningTables.id, id), eq(diningTables.organizationId, this.organizationId)));
   }
 
@@ -123,7 +129,7 @@ export class OpenOrderRepository extends TenantRepository {
   async updateOrder(
     id: string,
     userId: string,
-    patch: Partial<{ tableId: string | null; tableName: string | null; name: string | null; status: 'open' | 'paid' | 'cancelled'; total: string; itemCount: string; closedAt: Date; cancelledBy: string; cancelReason: string | null }>,
+    patch: Partial<{ tableId: string | null; tableName: string | null; name: string | null; status: 'open' | 'paid' | 'cancelled' | 'merged'; mergedIntoId: string; total: string; itemCount: string; closedAt: Date; cancelledBy: string; cancelReason: string | null }>,
   ) {
     const [row] = await this.db
       .update(openOrders)

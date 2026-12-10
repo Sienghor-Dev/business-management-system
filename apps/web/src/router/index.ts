@@ -35,10 +35,14 @@ const routes: RouteRecordRaw[] = [
   { path: '/sales/:id/receipt', component: () => import('@/modules/sales/ReceiptView.vue'), meta: { permission: ['sales.view', 'sales.view_all'], layout: 'bare', title: 'Receipt' } },
 
   { path: '/customers', component: () => import('@/modules/crm/CustomersView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customers' } },
+  { path: '/customers/telegram', component: () => import('@/modules/crm/TelegramView.vue'), meta: { permission: ['customers.message'], feature: 'crm.messaging', title: 'Telegram' } },
   { path: '/customers/:id', component: () => import('@/modules/crm/CustomerDetailView.vue'), meta: { permission: ['customers.view'], feature: 'crm.customers', title: 'Customer' } },
   { path: '/products', component: () => import('@/modules/products/ProductsView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Products' } },
   { path: '/products/:id', component: () => import('@/modules/products/ProductDetailView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Product' } },
   { path: '/printers', component: () => import('@/modules/hardware/PrintersView.vue'), meta: { permission: ['sales.create', 'printers.manage'], feature: 'pos_advanced.hardware', title: 'Printers' } },
+  { path: '/kitchen', component: () => import('@/modules/hardware/KitchenScreenView.vue'), meta: { permission: ['kitchen.display'], feature: 'pos_advanced.hardware', layout: 'bare', title: 'Kitchen screen' } },
+  { path: '/customer-display', component: () => import('@/modules/hardware/CustomerDisplayView.vue'), meta: { permission: ['sales.create'], feature: 'pos_advanced.hardware', layout: 'bare', title: 'Customer screen' } },
+  { path: '/labels', component: () => import('@/modules/hardware/LabelsView.vue'), meta: { permission: ['products.view'], feature: 'pos_advanced.hardware', title: 'Labels' } },
   { path: '/tables', component: () => import('@/modules/sales/TablesView.vue'), meta: { permission: ['tables.manage'], feature: 'pos_advanced.tables', title: 'Tables' } },
   { path: '/item-options', component: () => import('@/modules/products/ItemOptionsView.vue'), meta: { permission: ['products.view'], feature: 'pos_advanced.options', title: 'Item options' } },
   { path: '/categories', component: () => import('@/modules/products/CategoriesView.vue'), meta: { permission: ['products.view'], feature: 'inventory.products', title: 'Categories' } },
@@ -116,7 +120,7 @@ router.beforeEach(async (to) => {
   if (to.meta.feature && session.feature(to.meta.feature) === 'none') return { path: '/upgrade', query: { feature: to.meta.feature, from: to.fullPath } };
   if (to.meta.permission && !session.can(to.meta.permission)) {
     // The dashboard is the default landing page; send users without it to their first permitted page.
-    if (to.path === '/') return session.can('sales.create') ? '/pos' : session.can('products.view') ? '/products' : '/account';
+    if (to.path === '/') return session.can('sales.create') ? '/pos' : session.can('kitchen.display') && session.hasFeature('pos_advanced.hardware') ? '/kitchen' : session.can('products.view') ? '/products' : '/account';
     return '/forbidden';
   }
   return true;

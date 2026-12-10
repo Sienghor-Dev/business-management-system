@@ -25,6 +25,8 @@ const productBase = z.object({
   sellingPrice: nonNegativeMoney,
   currency: currencyCode.optional(),
   trackInventory: z.boolean().default(true),
+  /** Off for ingredients and supplies: stocked, but not offered at the till. */
+  forSale: z.boolean().default(true),
   minStock: nonNegativeQuantity.default('0'),
   taxCodeId: uuid.optional().nullable(),
   parentId: uuid.optional().nullable(),
@@ -57,6 +59,8 @@ export const productListQuery = paginationQuery.extend({
   stock: z.enum(['all', 'low', 'out']).default('all'),
   locationId: uuid.optional(),
   includeVariantParents: z.coerce.boolean().default(true),
+  /** "true": only what the till sells; "false": only ingredients and supplies. */
+  forSale: z.enum(['true', 'false']).optional(),
 });
 
 export const stockMovementTypes = [

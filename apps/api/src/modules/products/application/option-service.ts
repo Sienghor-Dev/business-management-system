@@ -32,6 +32,11 @@ export class OptionService {
       const mine = new Set((await repo.optionsOf([id])).map((o) => o.id));
       if (input.options.some((o) => o.id && !mine.has(o.id))) throw new NotFoundError('Option');
     }
+    // An option may tax the item with another code (e.g. "Take away"): it must be one of this business's.
+    const catalog = new CatalogRepository(tx, this.scope.tenant.organizationId);
+    for (const code of new Set(input.options.map((o) => o.taxCodeId).filter((x): x is string => !!x))) {
+      if (!(await catalog.taxCodeExists(code))) throw new NotFoundError('Tax code');
+    }
     await repo.replaceOptions(id, input.options.map((o) => ({ ...o, priceDelta: dec(o.priceDelta).toFixed(4) })));
     return id;
   }
@@ -83,7 +88,7 @@ export class OptionService {
       if (offered.length) byProduct[productId] = offered;
     }
     return {
-      groups: groups.map((g) => ({ ...g, options: opts.filter((o) => o.groupId === g.id && o.active).map(({ id, name, priceDelta, isDefault }) => ({ id, name, priceDelta, isDefault })) })),
+      groups: groups.map((g) => ({ ...g, options: opts.filter((o) => o.groupId === g.id && o.active).map(({ id, name, priceDelta, isDefault, taxCodeId }) => ({ id, name, priceDelta, isDefault, taxCodeId })) })),
       byProduct,
     };
   }
@@ -123,7 +128,7 @@ export class OptionService {
   }
 }
 
-export interface ChosenOption { optionId: string; groupName: string; optionName: string; priceDelta: string; sortOrder: number }
+export interface ChosenOption { optionId: string; groupName: string; optionName: string; priceDelta: string; sortOrder: number; taxCodeId: string | null }
 
 /**
  * Check a sale line's chosen options against what the product offers (active groups and options, the
@@ -149,7 +154,7 @@ export async function resolveLineOptions(db: DbExecutor, organizationId: string,
       const picked = chosen.map((id) => optById.get(id)!).filter((o) => o.groupId === g.id).sort((a, b) => a.sortOrder - b.sortOrder);
       if (picked.length < g.minSelect) throw new BusinessRuleError(g.minSelect === 1 && g.maxSelect === 1 ? `Choose a ${g.name.toLowerCase()} for "${l.productName}"` : `Choose at least ${g.minSelect} ${g.name.toLowerCase()} for "${l.productName}"`);
       if (picked.length > g.maxSelect) throw new BusinessRuleError(`Choose at most ${g.maxSelect} ${g.name.toLowerCase()} for "${l.productName}"`);
-      for (const o of picked) result.push({ optionId: o.id, groupName: g.name, optionName: o.name, priceDelta: o.priceDelta, sortOrder: gi * 100 + o.sortOrder });
+      for (const o of picked) result.push({ optionId: o.id, groupName: g.name, optionName: o.name, priceDelta: o.priceDelta, sortOrder: gi * 100 + o.sortOrder, taxCodeId: o.taxCodeId });
     });
     return result;
   });

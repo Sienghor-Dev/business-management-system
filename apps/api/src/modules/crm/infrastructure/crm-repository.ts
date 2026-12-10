@@ -17,10 +17,12 @@ export class CrmRepository extends TenantRepository {
     return this.organizationId;
   }
 
-  async list(q: { page: number; pageSize: number; search?: string; tag?: string; sort: 'name' | 'recent' | 'spent'; status: 'active' | 'inactive' | 'all' }) {
+  async list(q: { page: number; pageSize: number; search?: string; tag?: string; groupId?: string; telegram?: 'linked' | 'not_linked'; sort: 'name' | 'recent' | 'spent'; status: 'active' | 'inactive' | 'all' }) {
     const conds: SQL[] = [sql`c.organization_id = ${this.org}`];
     if (q.status !== 'all') conds.push(sql`c.active = ${q.status === 'active'}`);
     if (q.tag) conds.push(sql`${q.tag} = ANY(c.tags)`);
+    if (q.groupId) conds.push(sql`EXISTS (SELECT 1 FROM customer_group_members m WHERE m.group_id = ${q.groupId} AND m.customer_id = c.id)`);
+    if (q.telegram) conds.push(q.telegram === 'linked' ? sql`c.telegram_chat_id IS NOT NULL` : sql`c.telegram_chat_id IS NULL`);
     if (q.search) {
       const like = likePattern(q.search);
       const digits = q.search.replace(/\D/g, '');
@@ -29,7 +31,7 @@ export class CrmRepository extends TenantRepository {
     const order = q.sort === 'recent' ? sql`last_visit DESC NULLS LAST, c.name` : q.sort === 'spent' ? sql`total_spent DESC, c.name` : sql`c.name`;
     const rows = rowsOf<Record<string, unknown>>(
       await this.db.execute(sql`
-        SELECT c.id, c.code, c.name, c.phone, c.email, c.tags, c.active, c.loyalty_points AS "loyaltyPoints",
+        SELECT c.id, c.code, c.name, c.phone, c.email, c.tags, c.active, c.loyalty_points AS "loyaltyPoints", (c.telegram_chat_id IS NOT NULL) AS "telegramLinked",
                coalesce(st.visits, 0)::int AS visits, coalesce(st.total_spent, 0)::text AS "totalSpent", st.last_visit AS "lastVisit",
                coalesce(st.balance_due, 0)::text AS "balanceDue",
                count(*) OVER()::int AS total_count, coalesce(st.total_spent, 0) AS total_spent, st.last_visit AS last_visit

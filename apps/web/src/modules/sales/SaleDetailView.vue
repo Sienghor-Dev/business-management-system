@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { Ban, Printer, Undo2 } from 'lucide-vue-next';
+import { Ban, Printer, Send, Undo2 } from 'lucide-vue-next';
 import { usePrinters } from '../hardware/printers';
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiDataTable, UiFormField, UiModal, UiNumberInput, UiPageHeader, UiPermissionGate, UiSelect, UiSkeleton, UiStatusBadge, UiTextarea, formatDateTime, formatMoney, formatQuantity, useConfirm, useToast } from '@bms/ui';
 import { dec, div, mul } from '@bms/shared';
-import { api } from '@/app/api';
+import { api, errorMessage } from '@/app/api';
 import { useApiMutation, useApiQuery } from '@/app/query';
 import { useSession } from '@/app/session';
 import { optionLabel } from './option-label';
@@ -58,11 +58,26 @@ function print() {
   }
   window.open(`/sales/${id.value}/receipt?print=1`, '_blank', 'noopener');
 }
+/** The receipt as a Telegram message to the sale's customer (Pro, when the customer joined the business's bot). */
+const sendingTelegram = ref(false);
+async function sendTelegram() {
+  sendingTelegram.value = true;
+  try {
+    await api.post(`/sales/${id.value}/telegram-receipt`);
+    toast.success('Receipt sent on Telegram', sale.value?.customerName ?? undefined);
+  } catch (e) {
+    toast.error('Receipt not sent', errorMessage(e));
+  } finally {
+    sendingTelegram.value = false;
+  }
+}
 const OFFLINE_FLAG: Record<string, string> = {
   stock_below_zero: 'stock went below zero',
   price_changed: 'a price changed while offline',
   total_differs: 'the total differs from what the till charged',
   register_closed: 'the register was closed before it synced',
+  points_short: 'the customer no longer had the points used',
+  void_failed: 'it was voided on the till but could not be voided when it synced',
 };
 </script>
 <template>
@@ -72,6 +87,7 @@ const OFFLINE_FLAG: Record<string, string> = {
         <template #badge><UiStatusBadge :status="sale.status" /></template>
         <template #actions>
           <UiButton :icon="Printer" @click="print">Receipt</UiButton>
+          <UiButton v-if="sale.customerId && session.hasFeature('crm.messaging')" :icon="Send" :loading="sendingTelegram" @click="sendTelegram">Send on Telegram</UiButton>
           <UiPermissionGate permission="sales.refund"><UiButton v-if="refundable" :icon="Undo2" @click="openRefund">Refund</UiButton></UiPermissionGate>
           <UiPermissionGate permission="sales.void"><UiButton v-if="canVoid" variant="danger" :icon="Ban" :loading="voidSale.isPending.value" @click="onVoid">Void sale</UiButton></UiPermissionGate>
         </template>
@@ -95,7 +111,7 @@ const OFFLINE_FLAG: Record<string, string> = {
         <div class="ui-stack">
           <UiCard title="Items" flush>
             <UiDataTable :columns="[{ key: 'productName', label: 'Item' }, { key: 'quantity', label: 'Qty', align: 'right' }, { key: 'unitPrice', label: 'Price', align: 'right', hideBelow: 'sm' }, { key: 'discountAmount', label: 'Discount', align: 'right', hideBelow: 'md' }, { key: 'lineTotal', label: 'Total', align: 'right' }]" :rows="sale.lines">
-              <template #cell-productName="{ row }"><div class="cell-title">{{ row.productName }}</div><div v-if="row.options?.length" class="cell-sub">{{ row.options.map((o: SaleLineOption) => optionLabel(o.groupName, o.optionName)).join(' · ') }}</div><div v-if="row.note" class="cell-sub note">“{{ row.note }}”</div><div class="cell-sub mono">{{ row.sku }}<template v-if="Number(row.refundedQuantity)"> · {{ formatQuantity(row.refundedQuantity) }} refunded</template></div></template>
+              <template #cell-productName="{ row }"><div class="cell-title">{{ row.productName }}</div><div v-if="row.options?.length" class="cell-sub">{{ row.options.map((o: SaleLineOption) => optionLabel(o.groupName, o.optionName)).join(' · ') }}</div><div v-if="row.note" class="cell-sub note">“{{ row.note }}”</div><div v-if="row.ingredients?.length" class="cell-sub">Used {{ row.ingredients.map((i: { name: string; quantity: string }) => `${formatQuantity(i.quantity)} ${i.name}`).join(', ') }}</div><div class="cell-sub mono">{{ row.sku }}<template v-if="Number(row.refundedQuantity)"> · {{ formatQuantity(row.refundedQuantity) }} refunded</template></div></template>
               <template #cell-quantity="{ row }">{{ formatQuantity(row.quantity) }}</template>
               <template #cell-unitPrice="{ row }">{{ formatMoney(row.unitPrice, sale.currency) }}<div v-if="row.priceCurrency && row.originalUnitPrice" class="cell-sub">{{ formatMoney(row.originalUnitPrice, row.priceCurrency) }}</div></template>
               <template #cell-discountAmount="{ row }"><span class="muted">{{ Number(row.discountAmount) ? formatMoney(row.discountAmount, sale.currency) : '—' }}</span></template>

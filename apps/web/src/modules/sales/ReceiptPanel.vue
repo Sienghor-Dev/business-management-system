@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { UiSkeleton, formatDateTime, formatMoney, formatQuantity } from '@bms/ui';
-import { dec, mul, sub } from '@bms/shared';
+import { add, dec, mul, sub } from '@bms/shared';
 import { api } from '@/app/api';
 import { useApiQuery } from '@/app/query';
 import { optionLabel } from './option-label';
@@ -58,6 +58,10 @@ defineExpose({ loaded: computed(() => !!r.value) });
       <div v-if="Number(r.sale.loyaltyDiscount)"><dt>Points used ({{ r.sale.loyaltyPointsRedeemed }})</dt><dd>−{{ formatMoney(r.sale.loyaltyDiscount!, r.sale.currency) }}</dd></div>
       <div v-if="Number(r.sale.taxTotal)"><dt>VAT {{ r.sale.pricesIncludeTax ? '(included)' : '' }}</dt><dd>{{ formatMoney(r.sale.taxTotal, r.sale.currency) }}</dd></div>
       <div class="total"><dt>Total</dt><dd>{{ formatMoney(r.sale.total, r.sale.currency) }}</dd></div>
+      <template v-if="Number(r.sale.tipAmount)">
+        <div><dt>Tip</dt><dd>{{ formatMoney(r.sale.tipAmount!, r.sale.currency) }}</dd></div>
+        <div><dt>Paid with tip</dt><dd>{{ formatMoney(add(r.sale.total, r.sale.tipAmount!).toFixed(4), r.sale.currency) }}</dd></div>
+      </template>
       <div v-if="r.sale.totalInSecond && r.sale.secondCurrency" class="alt"><dt>Total in {{ r.sale.secondCurrency }}<span class="rate">{{ rateLabel }}</span></dt><dd>{{ formatMoney(r.sale.totalInSecond, r.sale.secondCurrency) }}</dd></div>
       <div v-for="p in r.sale.payments" :key="p.id"><dt>{{ methodLabel[p.method] ?? p.method }}<template v-if="p.currency !== r.sale.currency"> ({{ formatMoney(p.amount, p.currency) }})</template></dt><dd>{{ formatMoney(p.currency === r.sale.currency ? p.amount : mul(p.amount, p.exchangeRate).toFixed(4), r.sale.currency) }}</dd></div>
       <div v-if="r.sale.change?.length"><dt>Change</dt><dd>{{ r.sale.change.map((c) => formatMoney(c.amount, c.currency)).join(' + ') }}</dd></div>

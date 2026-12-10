@@ -19,7 +19,7 @@ interface PlanSeed {
 
 /** Every paid feature: Pro sells all of them for one branch, and Multi-branch adds more branches. */
 const PAID_FEATURES = [
-  'pos_advanced.offline', 'pos_advanced.options', 'pos_advanced.tables', 'pos_advanced.hardware', 'crm.loyalty',
+  'pos_advanced.offline', 'pos_advanced.options', 'pos_advanced.tables', 'pos_advanced.hardware', 'pos_advanced.recipes', 'crm.loyalty', 'crm.groups', 'crm.messaging',
   'finance.purchasing', 'finance.costing', 'finance.expenses', 'finance.ledger', 'finance.cash_bank',
   'finance.cash_closing', 'finance.closing', 'finance.receivables', 'finance.reports',
   'tax.engine', 'tax.reports', 'payroll.core',

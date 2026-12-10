@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, index, integer, pgTable, text, uuid } from 'drizzle-orm/pg-core';
-import { createdAt, money, pk, updatedAt } from './_helpers';
+import { bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { createdAt, money, pk, tstz, updatedAt } from './_helpers';
 import { user } from './identity';
 import { organizations } from './tenancy';
 import { customers } from './finance';
@@ -57,4 +57,98 @@ export const loyaltyTransactions = pgTable(
     check('loyalty_transactions_points', sql`points <> 0`),
     check('loyalty_transactions_type', sql`type IN ('earn', 'redeem', 'earn_reversal', 'redeem_reversal', 'adjustment')`),
   ],
+);
+
+/** Customer groups (free with customer profiles): named lists of customers, e.g. VIP, Wholesale, Office lunch. */
+export const customerGroups = pgTable(
+  'customer_groups',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    description: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('customer_groups_unique_name').on(t.organizationId, sql`lower(${t.name})`)],
+);
+
+export const customerGroupMembers = pgTable(
+  'customer_group_members',
+  {
+    groupId: uuid()
+      .notNull()
+      .references(() => customerGroups.id, { onDelete: 'cascade' }),
+    customerId: uuid()
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    addedAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.customerId] }), index().on(t.customerId)],
+);
+
+/**
+ * The business's Telegram bot (Pro: customer messaging). The token is kept sealed (AES-GCM with a key from the
+ * server's secret); Telegram calls the webhook with `webhookSecret` so only it can post there.
+ */
+export const telegramBots = pgTable('telegram_bots', {
+  organizationId: uuid()
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  botId: text().notNull(),
+  username: text().notNull(),
+  tokenSealed: text().notNull(),
+  webhookSecret: text().notNull(),
+  connectedBy: text().references(() => user.id),
+  connectedAt: createdAt(),
+});
+
+/** A message to customers on Telegram: everyone linked, a group, or one customer. Sent in batches. */
+export const customerMessages = pgTable(
+  'customer_messages',
+  {
+    id: pk(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    body: text().notNull(),
+    audience: jsonb().$type<{ kind: 'all' | 'group' | 'customer'; groupId?: string; customerId?: string; label: string }>().notNull(),
+    /** sending → sent (every recipient tried). A receipt is a message of one. */
+    status: text().$type<'sending' | 'sent'>().notNull().default('sending'),
+    kind: text().$type<'message' | 'receipt'>().notNull().default('message'),
+    total: integer().notNull().default(0),
+    sent: integer().notNull().default(0),
+    failed: integer().notNull().default(0),
+    createdBy: text()
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+    finishedAt: tstz(),
+  },
+  (t) => [index().on(t.organizationId, t.createdAt)],
+);
+
+export const customerMessageRecipients = pgTable(
+  'customer_message_recipients',
+  {
+    messageId: uuid()
+      .notNull()
+      .references(() => customerMessages.id, { onDelete: 'cascade' }),
+    customerId: uuid()
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    chatId: text().notNull(),
+    status: text().$type<'pending' | 'sent' | 'failed'>().notNull().default('pending'),
+    error: text(),
+    sentAt: tstz(),
+  },
+  (t) => [primaryKey({ columns: [t.messageId, t.customerId] }), index().on(t.messageId, t.status)],
 );

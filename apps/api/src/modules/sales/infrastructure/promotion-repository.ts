@@ -26,10 +26,15 @@ export class PromotionRepository extends TenantRepository {
   targets(promotionIds: string[]) {
     if (!promotionIds.length) return Promise.resolve([]);
     return this.db
-      .select({ promotionId: T.promotionId, productId: T.productId, categoryId: T.categoryId, productName: tables.products.name, sku: tables.products.sku, categoryName: tables.categories.name })
+      .select({
+        promotionId: T.promotionId, productId: T.productId, categoryId: T.categoryId, optionId: T.optionId,
+        productName: tables.products.name, sku: tables.products.sku, categoryName: tables.categories.name, optionName: tables.options.name, optionGroupName: tables.optionGroups.name,
+      })
       .from(T)
       .leftJoin(tables.products, eq(tables.products.id, T.productId))
       .leftJoin(tables.categories, eq(tables.categories.id, T.categoryId))
+      .leftJoin(tables.options, eq(tables.options.id, T.optionId))
+      .leftJoin(tables.optionGroups, eq(tables.optionGroups.id, tables.options.groupId))
       .where(and(eq(T.organizationId, this.org), inArray(T.promotionId, promotionIds)));
   }
 
@@ -43,15 +48,25 @@ export class PromotionRepository extends TenantRepository {
     return row ?? null;
   }
 
-  async replaceTargets(promotionId: string, productIds: string[], categoryIds: string[]) {
+  async replaceTargets(promotionId: string, productIds: string[], categoryIds: string[], optionIds: string[] = []) {
     await this.db.delete(T).where(and(eq(T.promotionId, promotionId), eq(T.organizationId, this.org)));
-    const rows = [...productIds.map((productId) => ({ productId, categoryId: null })), ...categoryIds.map((categoryId) => ({ productId: null, categoryId }))];
+    const rows = [
+      ...productIds.map((productId) => ({ productId, categoryId: null, optionId: null })),
+      ...categoryIds.map((categoryId) => ({ productId: null, categoryId, optionId: null })),
+      ...optionIds.map((optionId) => ({ productId: null, categoryId: null, optionId })),
+    ];
     if (rows.length) await this.db.insert(T).values(rows.map((r) => ({ ...r, promotionId, organizationId: this.org })));
   }
 
   async existingProducts(ids: string[]) {
     if (!ids.length) return new Set<string>();
     const rows = await this.db.select({ id: tables.products.id }).from(tables.products).where(and(eq(tables.products.organizationId, this.org), inArray(tables.products.id, ids)));
+    return new Set(rows.map((r) => r.id));
+  }
+
+  async existingOptions(ids: string[]) {
+    if (!ids.length) return new Set<string>();
+    const rows = await this.db.select({ id: tables.options.id }).from(tables.options).where(and(eq(tables.options.organizationId, this.org), inArray(tables.options.id, ids)));
     return new Set(rows.map((r) => r.id));
   }
 

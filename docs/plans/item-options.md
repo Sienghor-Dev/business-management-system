@@ -99,8 +99,7 @@ Variants stay as they are. A product can have both: for example, a "Tumbler" var
 
 * Ingredients and recipes (stock used per option).
 * Kitchen tickets and printers.
-* Option-specific promotions (e.g. "free topping").
-* Per-option tax.
+* Option-specific promotions (e.g. "free topping") and tax by option: done later, `docs/plans/option-extras.md`.
 * Tables and open orders.
 
 ## Tests

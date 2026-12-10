@@ -59,4 +59,16 @@ describe('applyPromotions', () => {
   it('works with fractional quantities (sold by weight)', () => {
     expect(applyPromotions([line({ quantity: '1.5', unitPrice: '8000' })], [promo({ maxUnitsPerSale: '1' })], 0)[0]).toMatchObject({ units: '1', discount: '800.0000' });
   });
+
+  it('takes an options promotion off the price of the options it names ("free topping")', () => {
+    const tea = line({ productId: 'tea', quantity: '2', unitPrice: '9000', options: [{ id: 'pearls', priceDelta: '1500' }, { id: 'large', priceDelta: '2000' }] });
+    const free = promo({ id: 'free', name: 'Free pearls', discountValue: '100', appliesTo: 'options', productIds: new Set(), optionIds: new Set(['pearls']) });
+    expect(applyPromotions([tea], [free], 0)[0]).toMatchObject({ promotionId: 'free', units: '2', discount: '3000.0000' });
+    // An amount off is capped at the options' price; a line without the option does not match.
+    expect(applyPromotions([tea], [{ ...free, discountType: 'amount', discountValue: '5000' }], 0)[0]!.discount).toBe('3000.0000');
+    expect(applyPromotions([line({ options: [{ id: 'large', priceDelta: '2000' }] })], [free], 0)[0]!.promotionId).toBeNull();
+    // Still the best single promotion per line: 10% of the item (1,800) loses to free pearls (3,000).
+    const drinks = promo({ id: 'tenoff', appliesTo: 'all' });
+    expect(applyPromotions([tea], [drinks, free], 0)[0]!.promotionId).toBe('free');
+  });
 });

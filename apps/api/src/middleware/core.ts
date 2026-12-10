@@ -7,6 +7,7 @@ import type { RequestMeta } from '../shared/context';
 import { R2Storage, type FileStorage } from '../shared/storage';
 import { UserAccountRepository } from '../modules/identity/infrastructure/user-account-repository';
 import { emailSenderFromEnv, type EmailSender } from '../shared/email';
+import { telegramHttp, type TelegramApi } from '../shared/telegram';
 
 export interface AppDependencies {
   /** Inject a database (tests). Otherwise one is created per request from Hyperdrive / DATABASE_URL. */
@@ -15,6 +16,8 @@ export interface AppDependencies {
   storage?: FileStorage;
   /** Inject an email sender (tests). Otherwise configured from env. */
   email?: EmailSender;
+  /** Inject the Telegram Bot API (tests). Otherwise api.telegram.org. */
+  telegram?: TelegramApi;
 }
 
 export const requestId = () =>
@@ -38,6 +41,7 @@ export const database = (deps: AppDependencies) =>
   createMiddleware<AppEnv>(async (c, next) => {
     c.set('storage', deps.storage ?? (c.env.FILES ? new R2Storage(c.env.FILES) : null));
     c.set('email', deps.email ?? emailSenderFromEnv(c.env));
+    c.set('telegram', deps.telegram ?? telegramHttp);
     if (deps.db) {
       c.set('db', deps.db);
       return next();

@@ -103,23 +103,26 @@ export const MODULES = [
   {
     code: 'pos_advanced',
     name: 'Advanced POS',
-    description: 'Offline selling, item options, tables with open bills, and receipt, kitchen and drawer hardware.',
+    description: 'Offline selling, item options, recipes, tables with open bills, and receipt, kitchen and drawer hardware.',
     status: 'available',
     features: [
-      { code: 'pos_advanced.offline', name: 'Offline selling', description: 'Keep selling when the internet drops; sales sync when it returns.' },
-      { code: 'pos_advanced.options', name: 'Item options', description: 'Size, sugar level, toppings and other choices with their own prices, plus a note per item.' },
-      { code: 'pos_advanced.tables', name: 'Tables and open bills', description: 'Keep a bill open per table or name, add to it from any device, and pay at the end, whole or by item.' },
-      { code: 'pos_advanced.hardware', name: 'Printers and cash drawer', description: 'Print receipts straight to a USB receipt printer, open the cash drawer, and send orders to kitchen and bar printers.' },
+      { code: 'pos_advanced.offline', name: 'Offline selling', description: 'Keep selling when the internet drops: sales, voids, refunds, new customers, pay later and points sync when it returns.' },
+      { code: 'pos_advanced.options', name: 'Item options', description: 'Size, sugar level, toppings and other choices with their own prices, promotions and tax, plus a note per item.' },
+      { code: 'pos_advanced.tables', name: 'Tables and open bills', description: 'Tables on a floor plan, open bills shared across devices, merge and split bills, service charge and tips.' },
+      { code: 'pos_advanced.hardware', name: 'Printers and devices', description: 'Print receipts and labels, open the cash drawer, send orders to kitchen printers or kitchen screens, show the sale on a customer screen and weigh on a scale.' },
+      { code: 'pos_advanced.recipes', name: 'Recipes and ingredients', description: 'Products made to order use up their ingredients, and options can add or swap ingredients.' },
     ],
   },
   {
     code: 'crm',
     name: 'CRM & Customers',
-    description: 'Customer profiles, purchase history and loyalty points.',
+    description: 'Customer profiles and groups, purchase history, loyalty points and Telegram messages.',
     status: 'available',
     features: [
       { code: 'crm.customers', name: 'Customer profiles', description: 'Customer profiles, purchase history and finding customers at the till.' },
       { code: 'crm.loyalty', name: 'Loyalty points', description: 'Customers earn points on purchases and redeem them at the till.' },
+      { code: 'crm.groups', name: 'Customer groups', description: 'Named lists of customers such as VIP or Wholesale, to find them and message them together.' },
+      { code: 'crm.messaging', name: 'Telegram messages', description: "Customers join the business's Telegram bot; send them news, offers and receipts, to everyone or a group." },
     ],
   },
   {

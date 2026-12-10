@@ -1,5 +1,5 @@
 import { formatDateTime, formatMoney, formatQuantity } from '@bms/ui';
-import { dec, mul, sub } from '@bms/shared';
+import { add, dec, mul, sub } from '@bms/shared';
 import type { KitchenTicket, ReceiptData } from '@/app/types';
 import type { OfflineReceipt } from '../sales/offline/queue';
 import { optionLabel } from '../sales/option-label';
@@ -44,6 +44,7 @@ export function receiptDoc(r: ReceiptData): PrintDoc {
   if (Number(s.loyaltyDiscount)) doc.push({ t: 'row', left: `Points used (${s.loyaltyPointsRedeemed})`, right: `−${formatMoney(s.loyaltyDiscount!, cur)}` });
   if (Number(s.taxTotal)) doc.push({ t: 'row', left: `VAT${s.pricesIncludeTax ? ' (included)' : ''}`, right: formatMoney(s.taxTotal, cur) });
   doc.push({ t: 'row', left: 'Total', right: formatMoney(s.total, cur), size: 'large', bold: true });
+  if (Number(s.tipAmount)) doc.push({ t: 'row', left: 'Tip', right: formatMoney(s.tipAmount!, cur) }, { t: 'row', left: 'Paid with tip', right: formatMoney(add(s.total, s.tipAmount!).toFixed(4), cur), bold: true });
   if (s.totalInSecond && s.secondCurrency && s.secondRate) {
     const rate = s.secondCurrency === 'USD' ? `1 USD = ${formatMoney(s.secondRate, cur)}` : `1 ${cur} = ${formatMoney(dec(1).div(s.secondRate).round(2).toString(), s.secondCurrency)}`;
     doc.push({ t: 'row', left: `Total in ${s.secondCurrency}`, right: formatMoney(s.totalInSecond, s.secondCurrency), bold: true }, { t: 'text', text: rate });

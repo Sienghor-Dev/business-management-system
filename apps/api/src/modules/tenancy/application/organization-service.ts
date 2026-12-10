@@ -1,9 +1,9 @@
 import type { tables, DbExecutor } from '@bms/database';
-import { BusinessRuleError, NotFoundError, ValidationError, currencyDecimals, dec, toBusinessDate } from '@bms/shared';
+import { BusinessRuleError, FeatureLockedError, ForbiddenError, NotFoundError, ValidationError, currencyDecimals, dec, toBusinessDate } from '@bms/shared';
 import type { ThemeSettings } from '@bms/contracts';
 import { audit, diff } from '../../../shared/audit';
 import type { ServiceScope } from '../../../shared/context';
-import { can } from '../../../shared/context';
+import { can, hasFeature } from '../../../shared/context';
 import { assertWithinLimit } from '../domain/limits';
 import { OrganizationRepository } from '../infrastructure/organization-repository';
 
@@ -127,9 +127,17 @@ export class OrganizationService {
     });
   }
 
-  async updateSettings(input: { allowNegativeStock?: boolean; receiptHeader?: string | null; receiptFooter?: string | null; lowStockNotifications?: boolean }) {
+  async updateSettings(input: {
+    allowNegativeStock?: boolean; receiptHeader?: string | null; receiptFooter?: string | null; lowStockNotifications?: boolean;
+    serviceChargePercent?: string; serviceChargeScope?: 'bills' | 'all'; tipsEnabled?: boolean;
+  }) {
     if (input.allowNegativeStock !== undefined && !can(this.scope.tenant, 'stock.settings')) {
       throw new BusinessRuleError('Changing the negative stock policy requires the "stock.settings" permission');
+    }
+    // Service charge and tips belong to tables and open bills (Pro); managers who set up tables change them.
+    if (input.serviceChargePercent !== undefined || input.serviceChargeScope !== undefined || input.tipsEnabled !== undefined) {
+      if (!hasFeature(this.scope.tenant, 'pos_advanced.tables')) throw new FeatureLockedError('Tables and open bills');
+      if (!can(this.scope.tenant, 'tables.manage')) throw new ForbiddenError('Changing service charge and tips requires the "tables.manage" permission');
     }
     return this.scope.db.transaction(async (tx) => {
       const repo = this.repo(tx);

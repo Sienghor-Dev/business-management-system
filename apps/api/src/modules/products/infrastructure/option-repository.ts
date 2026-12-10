@@ -5,7 +5,7 @@ import { rowsOf } from '../../../shared/sequences';
 
 const { optionGroups, options, productOptionGroups } = tables;
 
-export interface OptionRow { id: string; groupId: string; name: string; priceDelta: string; isDefault: boolean; active: boolean; sortOrder: number }
+export interface OptionRow { id: string; groupId: string; name: string; priceDelta: string; isDefault: boolean; active: boolean; sortOrder: number; taxCodeId: string | null }
 export interface GroupRow { id: string; name: string; minSelect: number; maxSelect: number; active: boolean }
 
 /** Item options (Advanced POS): option groups, their options, and which products offer them. */
@@ -26,7 +26,7 @@ export class OptionRepository extends TenantRepository {
   async optionsOf(groupIds: string[]): Promise<OptionRow[]> {
     if (!groupIds.length) return [];
     return this.db
-      .select({ id: options.id, groupId: options.groupId, name: options.name, priceDelta: options.priceDelta, isDefault: options.isDefault, active: options.active, sortOrder: options.sortOrder })
+      .select({ id: options.id, groupId: options.groupId, name: options.name, priceDelta: options.priceDelta, isDefault: options.isDefault, active: options.active, sortOrder: options.sortOrder, taxCodeId: options.taxCodeId })
       .from(options)
       .where(and(eq(options.organizationId, this.organizationId), inArray(options.groupId, groupIds)))
       .orderBy(asc(options.groupId), asc(options.sortOrder));
@@ -52,13 +52,13 @@ export class OptionRepository extends TenantRepository {
   }
 
   /** Replace the group's options: listed ones are kept (by id) or added, in order; the rest are removed. */
-  async replaceOptions(groupId: string, list: { id?: string; name: string; priceDelta: string; isDefault: boolean; active: boolean }[]) {
+  async replaceOptions(groupId: string, list: { id?: string; name: string; priceDelta: string; isDefault: boolean; active: boolean; taxCodeId?: string | null }[]) {
     const keep = list.map((o) => o.id).filter((x): x is string => !!x);
     await this.db
       .delete(options)
       .where(and(eq(options.groupId, groupId), eq(options.organizationId, this.organizationId), keep.length ? notInArray(options.id, keep) : undefined));
     for (const [i, o] of list.entries()) {
-      const values = { name: o.name, priceDelta: o.priceDelta, isDefault: o.isDefault, active: o.active, sortOrder: i };
+      const values = { name: o.name, priceDelta: o.priceDelta, isDefault: o.isDefault, active: o.active, sortOrder: i, taxCodeId: o.taxCodeId ?? null };
       if (o.id) await this.db.update(options).set(values).where(and(eq(options.id, o.id), eq(options.groupId, groupId), eq(options.organizationId, this.organizationId)));
       else await this.db.insert(options).values({ ...values, groupId, organizationId: this.organizationId });
     }

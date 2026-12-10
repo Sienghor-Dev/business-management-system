@@ -54,11 +54,16 @@ test('tables and open bills', async ({ page, context }) => {
   await expect(other.locator('.bill-head__state')).toHaveText('Saved');
   await other.close();
 
-  // The first device's copy is out of date: its next change is refused and the bill reloads.
+  // The first device's copy is out of date: its next change is put on top of the bill as it is now.
   await page.locator('.tile', { hasText: 'Latte' }).click();
   await expect(page.getByText('Bill updated on another device')).toBeVisible();
   await expect(page.getByLabel('Quantity of Croissant')).toHaveValue('2');
+  await expect(page.getByLabel('Quantity of Latte')).toHaveValue('3');
+  await expect(page.locator('.bill-head__state')).toHaveText('Saved');
+  // Back to two lattes for the rest of the story.
+  await page.getByRole('button', { name: 'Decrease Latte' }).click();
   await expect(page.getByLabel('Quantity of Latte')).toHaveValue('2');
+  await expect(page.locator('.bill-head__state')).toHaveText('Saved');
 
   // The party moves to table 5.
   await page.getByRole('button', { name: 'Move bill' }).click();

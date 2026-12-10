@@ -412,10 +412,19 @@ export const customers = pgTable(
     notes: text(),
     /** Loyalty points balance; the ledger is `loyalty_transactions`. May go below zero after a refund. */
     loyaltyPoints: integer().notNull().default(0),
+    /** Telegram (Pro): the chat with the business's bot, once the customer pressed Start. Null = not linked. */
+    telegramChatId: text(),
+    telegramLinkedAt: tstz(),
+    /** One-time code in the customer's personal "open in Telegram" link. */
+    telegramLinkCode: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index().on(t.organizationId, t.name), index().on(t.organizationId, t.phone)],
+  (t) => [
+    index().on(t.organizationId, t.name), index().on(t.organizationId, t.phone),
+    uniqueIndex('customers_telegram_link_code').on(t.organizationId, t.telegramLinkCode).where(sql`${t.telegramLinkCode} IS NOT NULL`),
+    index('customers_telegram_chat').on(t.organizationId, t.telegramChatId).where(sql`${t.telegramChatId} IS NOT NULL`),
+  ],
 );
 
 export const customerPayments = pgTable(
