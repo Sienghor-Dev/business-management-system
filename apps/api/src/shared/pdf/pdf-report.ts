@@ -1,7 +1,8 @@
 import * as fontkit from 'fontkit';
 import { PDFDocument, PDFHexString, beginText, endText, popGraphicsState, pushGraphicsState, rgb, setFillingRgbColor, setFontAndSize, setTextMatrix, showText, type PDFFont, type PDFPage, type RGB } from 'pdf-lib';
-import { currencyDecimals, dec, type DecimalInput } from '@bms/shared';
 import { NOTO_SANS_KHMER_BOLD, NOTO_SANS_KHMER_REGULAR } from './fonts.generated';
+// The formatters moved to ./format (no PDF dependencies); re-exported so existing imports keep working.
+export { fmtAmount, fmtQty, moneyFormatter } from './format';
 
 /**
  * Server-generated PDF reports (A4). One font family (Noto Sans Khmer) covers
@@ -71,18 +72,6 @@ function shapedWidth(face: Face, text: string, size: number) {
   const run = face.shaper.layout(text);
   return (run.positions.reduce((s, p) => s + p.xAdvance, 0) * size) / face.shaper.unitsPerEm;
 }
-
-/** Format an amount with grouping; negatives in parentheses (accounting style). */
-export function fmtAmount(value: DecimalInput | null | undefined, decimals = 2, opts: { parens?: boolean; blankZero?: boolean } = {}): string {
-  if (value === null || value === undefined || value === '') return '';
-  const v = dec(value);
-  if (opts.blankZero && v.eq(0)) return '–';
-  const [int, frac] = v.abs().toFixed(decimals).split('.') as [string, string | undefined];
-  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (frac ? `.${frac}` : '');
-  return v.lt(0) ? ((opts.parens ?? true) ? `(${grouped})` : `-${grouped}`) : grouped;
-}
-export const moneyFormatter = (currency: string) => (v: DecimalInput | null | undefined, o?: { parens?: boolean; blankZero?: boolean }) => fmtAmount(v, currencyDecimals(currency), o);
-export const fmtQty = (v: DecimalInput | null | undefined) => (v === null || v === undefined ? '' : dec(v).toFixed(6).replace(/\.?0+$/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ','));
 
 export class PdfReport {
   private pages: PDFPage[] = [];

@@ -8,7 +8,9 @@ import { sql } from 'drizzle-orm';
 import { createDb, seedPlatformCatalog, type DbHandle } from '@bms/database';
 import { runMigrations } from '../../../packages/database/src/migrate';
 import { createApp } from '../src/app';
-import { Client, PASSWORD } from './helpers';
+import { Client, PASSWORD, TEST_ENV } from './helpers';
+import { parseServerTiming } from './server-timing-helpers';
+import { RequestTiming } from '../src/shared/server-timing';
 
 const url = process.env.TEST_DATABASE_URL ?? 'postgres://postgres@localhost:54329/bms_test';
 let handle: DbHandle | null = null;
@@ -105,5 +107,111 @@ describe('concurrency (real PostgreSQL)', () => {
     expect({ n, q, j }).toEqual({ n: 1, q: '9.000000', j: 1 });
     expect(res.map((r) => r.status).sort(), JSON.stringify(res.map((r) => r.body))).toEqual([200, 200, 200, 200, 200, 201]);
     expect(new Set(res.map((r) => r.body.data.id)).size).toBe(1);
+  });
+});
+
+/**
+ * Server-Timing database timing through the real driver path: the app creates its own postgres.js
+ * client per request (as on Workers with Hyperdrive) instead of an injected test database.
+ */
+describe('Server-Timing db-wait timing (real PostgreSQL, per-request client)', () => {
+  /** createApp() without deps.db: the database middleware connects with DATABASE_URL per request. */
+  const realApp = () => {
+    const app = createApp();
+    return { request: (path: string, init: RequestInit) => app.request(path, init, { ...TEST_ENV, DATABASE_URL: url }) } as unknown as ReturnType<typeof createApp>;
+  };
+
+  it('times queries, including inside transactions and failed ones; each collector counts only its own queries', async (t) => {
+    if (!available) return t.skip();
+    // Two collectors, two clients, queried concurrently (as two requests would be): no shared count.
+    const a = new RequestTiming();
+    const b = new RequestTiming();
+    const ha = createDb(url, { onQuery: a.queryStarted });
+    const hb = createDb(url, { onQuery: b.queryStarted });
+    try {
+      await Promise.all([
+        ...Array.from({ length: 5 }, () => ha.db.execute(sql`SELECT pg_sleep(0.005)`)),
+        ...Array.from({ length: 3 }, () => hb.db.execute(sql`SELECT 1`)),
+        // Queries inside a transaction go through the transaction-scoped client and are timed too.
+        hb.db.transaction(async (tx) => {
+          await tx.execute(sql`SELECT 1`);
+          await tx.execute(sql`SELECT 2`);
+        }),
+      ]);
+      await expect(ha.db.execute(sql`SELECT * FROM no_such_table`)).rejects.toThrow(); // failed query: still settles
+      expect(a.queryCount).toBe(6);
+      expect(b.queryCount).toBe(5);
+      const ma = parseServerTiming(a.header());
+      expect(ma['db-wait']!.dur).toBeGreaterThan(0);
+      expect(ma['db-wait']!.dur).toBeLessThanOrEqual(ma.io!.dur);
+      expect(a.header()).not.toMatch(/quer/i);
+    } finally {
+      await Promise.all([ha.close(), hb.close()]);
+    }
+  });
+
+  it('API responses: db-wait on DB routes, none without queries, tenant on /me/context; concurrent requests stay separate', async (t) => {
+    if (!available) return t.skip();
+    const app = realApp();
+    const owner = new Client(app);
+    const reg = await owner.post('/registration', { name: 'Timing Owner', email: `timing-${Date.now()}@example.com`, password: PASSWORD, businessName: 'Timing Shop' });
+    expect(reg.status).toBe(201);
+    expect(reg.headers.get('server-timing')).toBeNull(); // authentication endpoint (F-03)
+    owner.orgId = reg.body.data.organization.id;
+
+    const created = await owner.post('/products', { name: 'Timed', sku: `T-${Date.now()}`, sellingPrice: '1000', initialStock: '2' });
+    expect(created.status).toBe(201);
+    expect(parseServerTiming(created.headers.get('server-timing'))['db-wait']).toBeDefined();
+
+    const context = await owner.get('/me/context');
+    expect(context.status).toBe(200);
+    const mc = parseServerTiming(context.headers.get('server-timing'));
+    expect(mc.tenant!.dur).toBeGreaterThan(0); // F-04: its tenant queries are now inside a stage
+    expect(mc.tenant!.dur).toBeLessThanOrEqual(mc.io!.dur);
+    expect(mc['db-wait']!.dur).toBeGreaterThan(0);
+
+    const anon = new Client(app);
+    const results = await Promise.all(Array.from({ length: 16 }, (_, i) => (i % 2 ? anon.get('/health') : owner.get('/products'))));
+    results.forEach((r, i) => {
+      expect(r.status).toBe(200);
+      const value = r.headers.get('server-timing')!;
+      expect(value).not.toMatch(/quer/i);
+      const m = parseServerTiming(value);
+      if (i % 2) {
+        // /health without a session cookie sends no query: no db-wait entry, even while other requests query.
+        expect(m['db-wait'], `health #${i}: ${value}`).toBeUndefined();
+      } else {
+        expect(m.tenant).toBeDefined();
+        expect(m['db-wait']!.dur).toBeGreaterThan(0);
+        expect(m['db-wait']!.dur).toBeLessThanOrEqual(m.io!.dur);
+        expect(r.body.data.some((p: { name: string }) => p.name === 'Timed')).toBe(true);
+      }
+    });
+
+    // Failed queries are still timed and the error response is unchanged.
+    const dup = await owner.post('/products', { name: 'Timed again', sku: created.body.data.sku, sellingPrice: '1000' });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.code).toBe('CONFLICT');
+    expect(parseServerTiming(dup.headers.get('server-timing'))['db-wait']).toBeDefined();
+  });
+
+  it('F-03 with the real driver: sign-in and password reset for registered vs unknown email expose no Server-Timing', async (t) => {
+    if (!available) return t.skip();
+    const app = realApp();
+    const email = `oracle-${Date.now()}@example.com`;
+    expect((await new Client(app).post('/registration', { name: 'Oracle', email, password: PASSWORD, businessName: 'Oracle Shop' })).status).toBe(201);
+    const unknown = `nobody-${Date.now()}@example.com`;
+    for (const [path, body] of [
+      ['/auth/sign-in/email', (e: string) => ({ email: e, password: 'wrong-password-123' })],
+      ['/auth/request-password-reset', (e: string) => ({ email: e, redirectTo: `${TEST_ENV.APP_URL}/reset-password` })],
+    ] as const) {
+      const registered = await new Client(app).post(path, body(email));
+      const missing = await new Client(app).post(path, body(unknown));
+      expect(registered.status, path).toBe(missing.status);
+      expect(registered.body, path).toEqual(missing.body);
+      expect(registered.headers.get('server-timing'), path).toBeNull();
+      expect(missing.headers.get('server-timing'), path).toBeNull();
+      expect([...registered.headers.keys()].sort(), path).toEqual([...missing.headers.keys()].sort());
+    }
   });
 });

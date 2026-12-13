@@ -6,6 +6,7 @@ import { rateLimit, requestMeta, requireUser } from '../../../middleware/core';
 import { tenant } from '../../../middleware/tenant';
 import { created, ok } from '../../../shared/response';
 import { validate } from '../../../shared/validation';
+import { timed } from '../../../shared/server-timing';
 import { organizationContext } from '../../tenancy/application/organization-service';
 import { UserAccountRepository } from '../infrastructure/user-account-repository';
 import { googleSignInEnabled } from '../infrastructure/auth';
@@ -59,7 +60,7 @@ export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
   })
 
   /** Everything the UI needs to render for the active business: permissions, entitlements, theme. */
-  .get('/me/context', requireUser(), tenant(), async (c) => {
+  .get('/me/context', requireUser(), timed('tenant', tenant()), async (c) => {
     const t = c.get('tenant');
     const [{ organization: org, settings, theme }, preferences] = await Promise.all([
       organizationContext(c.get('db'), t.organizationId),
@@ -83,7 +84,7 @@ export const createIdentityRoutes = (businesses: BusinessProvisioner) =>
     });
   })
 
-  .patch('/me/preferences', requireUser(), tenant(), validate('json', userPreferencesSchema), async (c) => {
+  .patch('/me/preferences', requireUser(), timed('tenant', tenant()), validate('json', userPreferencesSchema), async (c) => {
     const t = c.get('tenant');
     const prefs = c.req.valid('json');
     await new UserAccountRepository(c.get('db'), t.userId).setPreferences(t.memberId, prefs);

@@ -5,6 +5,10 @@
   "compatibility_date": "2026-11-01",
   // postgres.js (TCP sockets) and Better Auth (AsyncLocalStorage) need Node.js compatibility.
   "compatibility_flags": ["nodejs_compat"],
+  // Minify the deployed bundle (smaller upload, less script for the runtime to load on a cold start).
+  // Inherited by env.staging and env.production. Wrangler's keep_names (default true) keeps function
+  // and class names, so stack traces in Workers logs and Sentry stay readable.
+  "minify": true,
   "observability": {
     "enabled": true,
     // Cloudflare Workers real-time Issues (Phase 8, F-18) — alongside Sentry, not instead of it.

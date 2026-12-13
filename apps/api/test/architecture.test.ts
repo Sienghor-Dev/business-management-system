@@ -28,12 +28,16 @@ describe('architecture', () => {
     expect(roots.filter((f) => DIRECT_DB.test(readFileSync(f, 'utf8'))).map((f) => relative(src, f))).toEqual([]);
   });
 
-  /** Relative imports of a source file: specifier, resolved file and whether it survives compilation. */
+  /**
+   * Relative imports of a source file: specifier, resolved file and whether it survives compilation.
+   * A dynamic import('./x') with a literal path is a runtime (value) import too, so the cycle checks follow it.
+   */
   const importsOf = (f: string) =>
-    [...readFileSync(f, 'utf8').matchAll(/^\s*(import|export)\s+(type\s+)?[^;]*?\bfrom\s+'(\.[^']+)'/gm)].map(([, , typeOnly, spec]) => {
+    [...readFileSync(f, 'utf8').matchAll(/^\s*(import|export)\s+(type\s+)?[^;]*?\bfrom\s+'(\.[^']+)'|\bimport\(\s*'(\.[^']+)'\s*\)/gm)].map(([, , typeOnly, staticSpec, dynamicSpec]) => {
+      const spec = staticSpec ?? dynamicSpec;
       const base = join(f, '..', spec!);
       const target = [`${base}.ts`, join(base, 'index.ts'), base].find((p) => { try { return statSync(p).isFile(); } catch { return false; } }) ?? `${base}.ts`;
-      return { spec: spec!, target, typeOnly: !!typeOnly };
+      return { spec: spec!, target, typeOnly: !!typeOnly, dynamic: !!dynamicSpec };
     });
   const moduleOf = (f: string) => {
     const parts = relative(join(src, 'modules'), f).split('/');
@@ -99,9 +103,30 @@ describe('architecture', () => {
     expect(cyclesOf(graph)).toEqual([]);
   });
 
+  /**
+   * Allowed lazy imports, each with its reason. Every other dynamic import fails here. The allowed ones
+   * use a literal relative path, which importsOf() resolves, so the cycle checks above still see them.
+   */
+  const LAZY_IMPORTS: Record<string, string[]> = {
+    // Performance (2026-12-13): pdf-lib, fontkit and the embedded Khmer fonts load on the first PDF, not at Worker startup.
+    'shared/pdf/respond.ts': ["import('./pdf-report')"],
+  };
   it('no lazy/dynamic imports hide a dependency from these checks', () => {
-    const offenders = files(src).filter((f) => /\bimport\s*\(/.test(readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, ''))).map((f) => relative(src, f));
+    const offenders = files(src).flatMap((f) => {
+      const code = readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
+      const allowed = LAZY_IMPORTS[relative(src, f)] ?? [];
+      return [...code.matchAll(/\bimport\s*\([^)]*\)/g)].map(([m]) => m).filter((m) => !allowed.includes(m)).map((m) => `${relative(src, f)}: ${m}`);
+    });
     expect(offenders).toEqual([]);
+    // The allowed ones resolve to real files, i.e. the cycle checks follow them.
+    for (const f of Object.keys(LAZY_IMPORTS)) {
+      const dynamic = importsOf(join(src, f)).filter((i) => i.dynamic);
+      expect(dynamic.length, f).toBe(LAZY_IMPORTS[f]!.length);
+      for (const i of dynamic) {
+        expect(LAZY_IMPORTS[f]).toContain(`import('${i.spec}')`);
+        expect(statSync(i.target).isFile(), i.target).toBe(true);
+      }
+    }
   });
 
   /**

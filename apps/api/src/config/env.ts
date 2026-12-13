@@ -4,6 +4,7 @@ import type { TenantContext } from '../shared/context';
 import type { FileStorage } from '../shared/storage';
 import type { EmailSender } from '../shared/email';
 import type { TelegramApi } from '../shared/telegram';
+import type { RequestTiming } from '../shared/server-timing';
 
 /** Cloudflare bindings and secrets (see wrangler.jsonc and .dev.vars). */
 export interface Env {
@@ -52,6 +53,8 @@ export interface AppVariables {
   storage: FileStorage | null;
   email: EmailSender;
   telegram: TelegramApi;
+  /** Per-request Server-Timing collector (absent when serverTiming() did not run, e.g. middleware unit tests). */
+  timing: RequestTiming | undefined;
 }
 
 export type AppEnv = { Bindings: Env; Variables: AppVariables };
