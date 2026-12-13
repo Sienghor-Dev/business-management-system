@@ -48,7 +48,8 @@ export const database = (deps: AppDependencies) =>
     }
     const url = c.env.HYPERDRIVE?.connectionString ?? c.env.DATABASE_URL;
     if (!url) throw new Error('No database configured (HYPERDRIVE binding or DATABASE_URL)');
-    const handle = createDb(url);
+    // Server-Timing: the request's own collector times this request's queries (observation only).
+    const handle = createDb(url, { onQuery: c.get('timing')?.queryStarted });
     c.set('db', handle.db);
     try {
       await next();

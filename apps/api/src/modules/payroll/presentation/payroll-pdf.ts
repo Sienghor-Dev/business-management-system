@@ -2,7 +2,7 @@ import { dec, sum } from '@bms/shared';
 
 const PAYMENT_METHODS: Record<string, string> = { bank_transfer: 'Bank transfer', cash: 'Cash', cheque: 'Cheque', e_wallet: 'E-wallet' };
 import type { ServiceScope } from '../../../shared/context';
-import { fmtQty, moneyFormatter } from '../../../shared/pdf/pdf-report';
+import { fmtQty, moneyFormatter } from '../../../shared/pdf/format';
 import { fmtDate, periodLabel, startReport } from '../../../shared/pdf/respond';
 import type { PayrollRunService } from '../application/payroll-run-service';
 

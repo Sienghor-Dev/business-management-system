@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from 'drizzle-orm/pg-core';
 import type { ExtractTablesWithRelations } from 'drizzle-orm';
 import * as schema from './schema';
+import { timedClient, type QueryTimer } from './query-timing';
 
 export type Schema = typeof schema;
 /** Any Drizzle PostgreSQL database (postgres-js in production, PGlite in tests). */
@@ -19,6 +20,12 @@ export interface DbHandle {
 export interface CreateDbOptions {
   /** Max pool size. Workers + Hyperdrive: keep small (Hyperdrive pools upstream). */
   max?: number;
+  /**
+   * Optional timing hook (Server-Timing): called when a query starts executing; the function it
+   * returns is called once when that query settles (result or error). Observes only: queries,
+   * transactions and results are untouched. See ./query-timing.
+   */
+  onQuery?: QueryTimer;
 }
 
 export function createDb(connectionString: string, options: CreateDbOptions = {}): DbHandle {
@@ -29,8 +36,9 @@ export function createDb(connectionString: string, options: CreateDbOptions = {}
     prepare: true,
     onnotice: () => {},
   });
-  const db = drizzle({ client, schema, casing: 'snake_case' }) as unknown as Database;
+  const db = drizzle({ client: options.onQuery ? timedClient(client, options.onQuery) : client, schema, casing: 'snake_case' }) as unknown as Database;
   return { db, close: () => client.end({ timeout: 5 }) };
 }
 
 export { schema };
+export type { QueryTimer } from './query-timing';

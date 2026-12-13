@@ -14,6 +14,10 @@ import { businessRoutes } from './modules/routes';
 import { generateOpenApi } from './shared/openapi';
 import { monitoringStatus } from './shared/monitoring';
 import { telegramWebhook } from './modules/crm/presentation/telegram-webhook';
+import { serverTiming, timed, withoutServerTiming } from './shared/server-timing';
+
+/** Routes that sign in, register or handle passwords (Better Auth under /auth, and the identity router's own). */
+export const AUTHENTICATION_PATHS = ['/auth/*', '/registration', '/sign-in-options', '/me/password', '/me/password/new'] as const;
 
 export function createApp(deps: AppDependencies = {}) {
   registerModuleIntegrations();
@@ -27,7 +31,12 @@ export function createApp(deps: AppDependencies = {}) {
   app.get('/api/v1/openapi.json', (c) => c.json((spec ??= generateOpenApi(app.routes as never))));
 
   const api = new Hono<AppEnv>();
-  api.use('*', requestId(), securityHeaders(), originCheck(), database(deps), session());
+  // serverTiming first, so the Server-Timing header covers every API middleware and error responses.
+  api.use('*', serverTiming());
+  // Authentication endpoints send no Server-Timing at all: how much work a sign-in, registration or
+  // password request did can reveal whether an account exists. Same path patterns as their routes.
+  for (const path of AUTHENTICATION_PATHS) api.use(path, withoutServerTiming());
+  api.use('*', requestId(), securityHeaders(), originCheck(), database(deps), timed('session', session()));
   api.get('/health', (c) => c.json({ data: { status: 'ok', environment: c.env.ENVIRONMENT, release: c.env.SENTRY_RELEASE ?? null, monitoring: monitoringStatus(c.env) } }));
 
   // Better Auth endpoints (sign-in, sign-out, session) — rate limited per IP.
@@ -42,7 +51,7 @@ export function createApp(deps: AppDependencies = {}) {
 
   // Tenant-scoped business API: authentication → tenant membership → per-route permission + entitlement guards.
   const business = new Hono<AppEnv>();
-  business.use('*', requireUser(), rateLimit('api'), tenant());
+  business.use('*', requireUser(), rateLimit('api'), timed('tenant', tenant()));
   business.route('/', tenancyRoutes);
   business.route('/', accessControlRoutes);
   business.route('/', subscriptionRoutes);
