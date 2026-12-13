@@ -129,7 +129,7 @@ const onCreated = (c: Customer) => router.push(`/customers/${c.id}`);
 <style scoped>
 .tg { width: 14px; height: 14px; color: var(--info-text, var(--primary-text)); vertical-align: -2px; }
 .bulk { display: flex; justify-content: flex-end; }
-.upsell { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--accent-soft, var(--primary-soft)); color: var(--text); text-decoration: none !important; box-shadow: inset 0 0 0 1px var(--primary-soft-border); transition: transform var(--duration-fast) var(--ease-out); }
+.upsell { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--accent-soft, var(--primary-soft)); color: var(--text); text-decoration: none !important; box-shadow: inset 0 0 0 1px var(--primary-soft-border); transition: transform var(--duration-fast) var(--ease-out); }
 @media (hover: hover) { .upsell:hover { transform: translateY(-1px); } }
 .upsell__icon { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: var(--radius-md); background: var(--primary); color: var(--on-primary); }
 .upsell__icon svg { width: 16px; height: 16px; }
