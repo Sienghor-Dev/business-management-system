@@ -22,7 +22,9 @@ import { UiThemeSwitcher } from '@bms/ui';
 .public { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 .public__top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; padding: var(--space-4) var(--space-6); border-bottom: 1px solid var(--border); }
 .public__brand { font-weight: var(--weight-semibold); color: inherit; text-decoration: none; }
-.public__nav { display: flex; align-items: center; gap: var(--space-4); font-size: var(--text-sm); }
+/* Wraps on phones: the links stay on one line each and the theme switcher drops below, instead of overflowing. */
+.public__nav { display: flex; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; font-size: var(--text-sm); }
+.public__nav a { white-space: nowrap; }
 .public__main { width: 100%; max-width: 760px; margin: 0 auto; padding: var(--space-10) var(--space-6) var(--space-16); line-height: 1.6; }
 .public__main :deep(h1) { font-size: var(--text-3xl); letter-spacing: -0.03em; margin-bottom: var(--space-2); }
 .public__main :deep(h2) { font-size: var(--text-xl); margin: var(--space-8) 0 var(--space-2); }
