@@ -88,9 +88,10 @@ async function resume(m: CustomerMessage) {
           <li>Give it your business's name, then a username ending in “bot”, e.g. <code>cornercafe_bot</code>.</li>
           <li>BotFather answers with a token. Paste it here.</li>
         </ol>
-        <form class="connect" @submit.prevent="connect.mutate(undefined)">
-          <UiFormField label="Bot token" :error="connectErrors.token" hint="Kept encrypted. Only this business's messages use it."><template #default="{ id }"><UiTextInput :id="id" v-model="token" autocomplete="off" placeholder="123456789:AA…" /></template></UiFormField>
-          <UiButton variant="primary" type="submit" :disabled="!token.trim()" :loading="connect.isPending.value">Connect</UiButton>
+        <form @submit.prevent="connect.mutate(undefined)">
+          <UiFormField label="Bot token" :error="connectErrors.token" hint="Kept encrypted. Only this business's messages use it."><template #default="{ id }">
+            <div class="copy"><UiTextInput :id="id" v-model="token" autocomplete="off" placeholder="123456789:AA…" /><UiButton variant="primary" type="submit" :disabled="!token.trim()" :loading="connect.isPending.value">Connect</UiButton></div>
+          </template></UiFormField>
         </form>
         <UiAlert v-if="connect.error.value && !connectErrors.token" tone="danger">{{ errorMessage(connect.error.value) }}</UiAlert>
       </UiCard>
@@ -104,7 +105,7 @@ async function resume(m: CustomerMessage) {
               <div class="copy"><UiTextInput :id="id" :model-value="s.joinLink ?? ''" readonly /><UiButton :icon="Copy" @click="copy(s.joinLink!)">Copy</UiButton></div>
             </template></UiFormField>
             <p class="muted small">To link one customer, open their profile and send them their personal link. Customers send /stop to the bot to stop messages.</p>
-            <div><UiButton variant="ghost" class="danger-text" :icon="Unplug" @click="disconnect">Disconnect</UiButton></div>
+            <div><UiButton variant="ghost" class="danger-text disconnect" :icon="Unplug" @click="disconnect">Disconnect</UiButton></div>
           </div>
         </UiCard>
 
@@ -137,16 +138,16 @@ async function resume(m: CustomerMessage) {
 </template>
 <style scoped>
 .steps { margin: 0 0 var(--space-4); padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); }
-.connect { display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
-.connect > :first-child { flex: 1; min-width: 240px; }
 .bot { display: flex; flex-direction: column; gap: var(--space-3); }
 .bot p { margin: 0; }
 .bot__name { display: flex; align-items: center; gap: var(--space-2); }
 .bot__name svg { width: 18px; height: 18px; color: var(--primary-text); }
 .copy { display: flex; gap: var(--space-2); }
-.copy > :first-child { flex: 1; }
+.copy > :first-child { flex: 1; min-width: 0; }
 .send { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); }
 .small { font-size: var(--text-sm); }
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .danger-text { color: var(--danger-text); }
+/* Ghost button: pull it left by its own padding so its icon lines up with the card text. */
+.disconnect { margin-left: calc(-1 * var(--space-4)); }
 </style>

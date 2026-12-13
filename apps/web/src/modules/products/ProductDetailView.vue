@@ -224,9 +224,11 @@ const createVariants = useApiMutation(
             <UiFormField label="Option"><template #default="{ id: fid }"><UiTextInput :id="fid" v-model="v.attr" placeholder="Size" /></template></UiFormField>
             <UiFormField label="Value"><template #default="{ id: fid }"><UiTextInput :id="fid" v-model="v.value" placeholder="M" /></template></UiFormField>
             <UiFormField label="SKU"><template #default="{ id: fid }"><UiTextInput :id="fid" v-model="v.sku" class="mono" /></template></UiFormField>
-            <UiFormField label="Price" hint="Blank = same as parent"><template #default="{ id: fid }"><UiCurrencyInput :id="fid" v-model="v.price" :currency="session.currency" /></template></UiFormField>
+            <UiFormField label="Price"><template #default="{ id: fid }"><UiCurrencyInput :id="fid" v-model="v.price" :currency="session.currency" /></template></UiFormField>
             <UiButton variant="ghost" icon-only :icon="Trash2" label="Remove" :disabled="variantRows.length === 1" @click="variantRows.splice(i, 1)" />
           </div>
+          <!-- One note for all rows: a hint inside the row would push its input out of line with the others (align-items: end). -->
+          <p class="muted variant-note">Leave Price blank to use the parent's price.</p>
           <UiButton variant="ghost" :icon="Plus" @click="variantRows.push({ sku: `${p.sku}-`, attr: variantRows[0]?.attr ?? 'Size', value: '', price: '' })">Add another</UiButton>
         </div>
         <template #footer>
@@ -253,5 +255,6 @@ const createVariants = useApiMutation(
 .locs li:last-child { border-bottom: 0; }
 .recipe li { padding: 8px 0; gap: var(--space-3); }
 .variant-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.2fr) auto; gap: var(--space-2); align-items: end; }
+.variant-note { margin: 0; font-size: var(--text-xs); }
 @media (max-width: 720px) { .variant-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 </style>
